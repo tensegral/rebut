@@ -1,0 +1,29 @@
+# Rust build artifacts
+/target/
+
+# Local runtime state & caches
+.rebut/
+.agents/
+skills/rebut/bin/
+
+# Python caches & virtual environments
+__pycache__/
+*.py[codz]
+.pytest_cache/
+.venv/
+venv/
+
+# Secrets & local environment files
+.env
+*.env
+.env.*
+!.env.example
+secrets.*
+*.key
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.log

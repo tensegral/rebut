@@ -1,0 +1,23 @@
+{
+  "version": "1.0",
+  "skills": [
+    {
+      "name": "rebut",
+      "version": "0.1.0",
+      "description": "Rebut AI-written tests before production does — polyglot AST call-graph, anti-tamper guardrails, failure memory, and sandboxed mutation testing.",
+      "path": "skills/rebut",
+      "entry": "SKILL.md",
+      "scripts_dir": "skills/rebut/scripts",
+      "bin_dir": "skills/rebut/bin",
+      "targets": [
+        "claude-code",
+        "openclaw",
+        "cursor",
+        "codex",
+        "windsurf"
+      ],
+      "install_command": "python skills/rebut/scripts/install_skill.py --target all",
+      "license": "MIT OR Apache-2.0"
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+name: "Rebut — AI Test & Mutation Gate"
+description: "Verify AI-authored code and tests with AST call-graph analysis, anti-tamper guardrails, and sandboxed mutation testing."
+author: "Tensegral"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  base-branch:
+    description: "The base branch or SHA to diff against (e.g., main)."
+    required: false
+    default: "main"
+  head-branch:
+    description: "The head branch or SHA to diff against (e.g., HEAD)."
+    required: false
+    default: "HEAD"
+  fan-out:
+    description: "Generate subagent fan-out tasks in scan output."
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Toolchain
+      uses: dtolnay/rust-toolchain@stable
+
+    - name: Build Rebut Binary
+      shell: bash
+      run: |
+        cargo build --release --manifest-path "${{ github.action_path }}/Cargo.toml"
+
+    - name: Run Rebut PR Impact Scan
+      shell: bash
+      run: |
+        FAN_OUT_FLAG=""
+        if [ "${{ inputs.fan-out }}" = "true" ]; then
+          FAN_OUT_FLAG="--fan-out"
+        fi
+        "${{ github.action_path }}/target/release/rebut" scan \
+          --path . \
+          --base "${{ inputs.base-branch }}" \
+          --head "${{ inputs.head-branch }}" \
+          $FAN_OUT_FLAG \
+          --json
