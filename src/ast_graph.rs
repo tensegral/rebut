@@ -1,3 +1,4 @@
+use crate::graph_cache::{CachedFileSummary, CachedGitCommit, load_or_update_graph_inputs};
 use crate::graph_rag::CodeGraphRAG;
 use crate::memory_cls::GraphMemoryManager;
 use crate::models::{FunctionSpan, GraphEdge, GraphNode, RepoGraph, TargetContext};
@@ -7,7 +8,6 @@ use crate::oracle::{
     infer_signature_invariants,
 };
 use rayon::prelude::*;
-use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -286,10 +286,6 @@ pub fn mask_line_with_block_comment(line: &str, in_block_comment: &mut bool) -> 
     } else {
         mask_python_line(line)
     }
-}
-
-pub fn mask_strings_and_comments(line: &str) -> String {
-    mask_python_line(line)
 }
 
 /// Strips optional Python string literal prefixes (`r`, `u`, `b`, `f`, `fr`, `rf`, `br`, `rb`)
@@ -683,11 +679,11 @@ pub fn detect_language_for_ext(ext: &str) -> Option<&'static str> {
     match ext.to_lowercase().as_str() {
         "py" => Some("python"),
         "rs" => Some("rust"),
-        "ts" | "tsx" => Some("typescript"),
-        "js" | "jsx" | "mjs" => Some("javascript"),
+        "ts" | "tsx" | "mts" | "cts" => Some("typescript"),
+        "js" | "jsx" | "mjs" | "cjs" => Some("javascript"),
         "go" => Some("go"),
         "java" => Some("java"),
-        "c" | "cpp" | "cc" | "h" | "hpp" => Some("cpp"),
+        "c" | "cpp" | "cc" | "cxx" | "h" | "hpp" => Some("cpp"),
         "cs" => Some("csharp"),
         _ => None,
     }
@@ -738,10 +734,14 @@ pub struct ParsedFileSummary {
 
 pub fn parse_source_content(content: &str, rel_path: &str, lang: &str) -> ParsedFileSummary {
     crate::ts_parser::parse_file_with_treesitter(content, rel_path, lang).unwrap_or_else(|| {
-        if lang == "python" {
-            parse_python_source(content, rel_path)
-        } else {
-            parse_brace_source(content, rel_path, lang)
+        ParsedFileSummary {
+            rel_path: rel_path.to_string(),
+            language: lang.to_string(),
+            imports: Vec::new(),
+            classes: Vec::new(),
+            class_signatures: HashMap::new(),
+            class_uses: HashMap::new(),
+            functions: Vec::new(),
         }
     })
 }
@@ -791,778 +791,6 @@ fn strip_python_inline_comment(line: &str) -> &str {
         }
     }
     line
-}
-
-fn extract_calls_from_masked(
-    masked_body: &str,
-    call_re: &Regex,
-    calls: &mut Vec<String>,
-    uses: &mut Vec<String>,
-) {
-    for cap in call_re.captures_iter(masked_body) {
-        let Some(sym_match) = cap.get(1) else {
-            continue;
-        };
-        let sym = sym_match.as_str();
-        if !matches!(
-            sym,
-            "if" | "for"
-                | "while"
-                | "return"
-                | "print"
-                | "len"
-                | "range"
-                | "isinstance"
-                | "super"
-        ) {
-            let clean_sym = sym.strip_prefix("self.").unwrap_or(sym).to_string();
-            if clean_sym
-                .chars()
-                .next()
-                .map(|c| c.is_uppercase())
-                .unwrap_or(false)
-                && !uses.contains(&clean_sym)
-            {
-                uses.push(clean_sym.clone());
-            }
-            if !calls.contains(&clean_sym) {
-                calls.push(clean_sym);
-            }
-        }
-    }
-}
-
-fn update_delim_depth(masked_line: &str, depth: &mut i32) {
-    for ch in masked_line.chars() {
-        if matches!(ch, '(' | '[' | '{') {
-            *depth += 1;
-        } else if matches!(ch, ')' | ']' | '}') {
-            *depth = (*depth - 1).max(0);
-        }
-    }
-}
-
-fn parse_python_source(content: &str, rel_path: &str) -> ParsedFileSummary {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut imports = Vec::new();
-    let mut classes = Vec::new();
-    let mut functions = Vec::new();
-
-    let (Ok(class_re), Ok(func_start_re), Ok(call_re)) = (
-        Regex::new(r"^(\s*)class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\((.*?)\))?\s*:"),
-        Regex::new(r"^(\s*)(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)$"),
-        Regex::new(r"\b([A-Za-z_][A-Za-z0-9_.]*)\s*\("),
-    ) else {
-        return ParsedFileSummary {
-            rel_path: rel_path.to_string(),
-            language: "python".to_string(),
-            imports,
-            classes,
-            class_signatures: HashMap::new(),
-            class_uses: HashMap::new(),
-            functions,
-        };
-    };
-
-    let mut class_stack: Vec<(String, usize)> = Vec::new();
-    let mut in_triple: Option<&str> = None;
-    let mut outer_delim_depth: i32 = 0;
-    let mut idx = 0usize;
-
-    while idx < lines.len() {
-        let line = lines[idx];
-        let prev_triple = in_triple;
-        in_triple = update_triple_quote_state(line, in_triple);
-        if prev_triple.is_some() {
-            idx += 1;
-            continue;
-        }
-
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            idx += 1;
-            continue;
-        }
-        let indent = line.len() - line.trim_start().len();
-        let was_in_outer_delim = outer_delim_depth > 0;
-        let masked_current = mask_strings_and_comments(line);
-        update_delim_depth(&masked_current, &mut outer_delim_depth);
-
-        if was_in_outer_delim {
-            idx += 1;
-            continue;
-        }
-
-        while let Some((_, cls_indent)) = class_stack.last() {
-            if indent <= *cls_indent {
-                class_stack.pop();
-            } else {
-                break;
-            }
-        }
-
-        if trimmed.starts_with("import ") || trimmed.starts_with("from ") {
-            imports.push(trimmed.to_string());
-            idx += 1;
-            continue;
-        }
-
-        if let Some(caps) = class_re.captures(line) {
-            let cls_indent = caps.get(1).map(|m| m.as_str().len()).unwrap_or(0);
-            if let Some(cls_m) = caps.get(2) {
-                let cls_name = cls_m.as_str().to_string();
-                classes.push(cls_name.clone());
-                class_stack.push((cls_name, cls_indent));
-            }
-            idx += 1;
-            continue;
-        }
-
-        if let Some(caps) = func_start_re.captures(line) {
-            let fn_indent = caps.get(1).map(|m| m.as_str().len()).unwrap_or(0);
-            let Some(name_m) = caps.get(2) else {
-                idx += 1;
-                continue;
-            };
-            let raw_name = name_m.as_str();
-            let start_line = idx + 1;
-
-            // Handle both single-line, multi-line, and one-liner Python def signatures
-            let mut sig_end_idx = idx;
-            let mut paren_depth: i32 = 0;
-            let mut seen_open_paren = false;
-            let mut sig_accum = Vec::new();
-            let mut inline_body_masked = String::new();
-            for (s_idx, &s_line) in lines.iter().enumerate().skip(idx) {
-                let code_part = mask_strings_and_comments(s_line);
-                sig_end_idx = s_idx;
-                if let Some(colon_idx) =
-                    scan_python_signature_colon(&code_part, &mut paren_depth, &mut seen_open_paren)
-                {
-                    sig_accum.push(s_line[..colon_idx].trim());
-                    let rem = code_part[colon_idx + 1..].trim();
-                    if !rem.is_empty() {
-                        inline_body_masked = rem.to_string();
-                    }
-                    break;
-                } else {
-                    let raw_no_comment = strip_python_inline_comment(s_line);
-                    sig_accum.push(raw_no_comment.trim());
-                }
-                if s_idx - idx > 15 {
-                    break;
-                }
-            }
-
-            let joined_sig = sig_accum.join(" ");
-            let masked_sig = mask_strings_and_comments(&joined_sig);
-            let args = masked_sig
-                .find('(')
-                .and_then(|open| {
-                    let mut depth = 0i32;
-                    let mut close_idx = None;
-                    for (rel_i, ch) in masked_sig[open..].char_indices() {
-                        if ch == '(' {
-                            depth += 1;
-                        } else if ch == ')' {
-                            depth -= 1;
-                            if depth == 0 {
-                                close_idx = Some(open + rel_i);
-                                break;
-                            }
-                        }
-                    }
-                    close_idx.map(|close| joined_sig[open + 1..close].trim().to_string())
-                })
-                .unwrap_or_default();
-
-            let mut end_line = sig_end_idx + 1;
-            if inline_body_masked.is_empty() {
-                let mut sub_triple: Option<&str> = None;
-                let mut body_delim_depth: i32 = 0;
-                for (sub_idx, &sub_line) in lines.iter().enumerate().skip(sig_end_idx + 1) {
-                    let was_in_triple = sub_triple.is_some();
-                    if was_in_triple {
-                        sub_triple = update_triple_quote_state(sub_line, sub_triple);
-                        end_line = sub_idx + 1;
-                        continue;
-                    }
-                    let sub_trim = sub_line.trim();
-                    if sub_trim.is_empty() || sub_trim.starts_with('#') {
-                        continue;
-                    }
-                    if body_delim_depth > 0 {
-                        sub_triple = update_triple_quote_state(sub_line, sub_triple);
-                        if sub_triple.is_none() {
-                            update_delim_depth(&mask_strings_and_comments(sub_line), &mut body_delim_depth);
-                        }
-                        end_line = sub_idx + 1;
-                        continue;
-                    }
-                    let sub_indent = sub_line.len() - sub_line.trim_start().len();
-                    if sub_indent <= fn_indent {
-                        break;
-                    }
-                    sub_triple = update_triple_quote_state(sub_line, sub_triple);
-                    if sub_triple.is_none() {
-                        update_delim_depth(&mask_strings_and_comments(sub_line), &mut body_delim_depth);
-                    }
-                    end_line = sub_idx + 1;
-                }
-            }
-
-            let qual_name = if let Some((cls_name, cls_indent)) = class_stack.last() {
-                if fn_indent > *cls_indent {
-                    format!("{}.{}", cls_name, raw_name)
-                } else {
-                    raw_name.to_string()
-                }
-            } else {
-                raw_name.to_string()
-            };
-
-            let fn_slice = &lines[start_line - 1..end_line];
-            let fn_source = fn_slice.join("\n");
-            let mut docstring = String::new();
-            let body_start_offset = (sig_end_idx + 1).saturating_sub(start_line - 1);
-            let mut code_start_offset = body_start_offset;
-
-            if fn_slice.len() > body_start_offset {
-                let first_body = strip_python_string_prefix(fn_slice[body_start_offset].trim());
-                let delim = if first_body.starts_with("\"\"\"") {
-                    Some("\"\"\"")
-                } else if first_body.starts_with("'''") {
-                    Some("'''")
-                } else {
-                    None
-                };
-                if let Some(d) = delim {
-                    let after_open = &first_body[3..];
-                    if let Some(close_pos) = after_open.find(d) {
-                        docstring = after_open[..close_pos].trim().to_string();
-                        code_start_offset = body_start_offset + 1;
-                    } else {
-                        let mut doc_lines = Vec::new();
-                        if !after_open.trim().is_empty() {
-                            doc_lines.push(after_open.trim());
-                        }
-                        code_start_offset = body_start_offset + 1;
-                        for (d_idx, &d_line) in fn_slice.iter().enumerate().skip(body_start_offset + 1)
-                        {
-                            code_start_offset = d_idx + 1;
-                            if let Some(c_pos) = d_line.find(d) {
-                                let before = d_line[..c_pos].trim();
-                                if !before.is_empty() {
-                                    doc_lines.push(before);
-                                }
-                                break;
-                            } else {
-                                let t = d_line.trim();
-                                if !t.is_empty() {
-                                    doc_lines.push(t);
-                                }
-                            }
-                        }
-                        docstring = doc_lines.join(" ");
-                    }
-                }
-            }
-
-            let mut calls = Vec::new();
-            let mut uses = Vec::new();
-            if !inline_body_masked.is_empty() {
-                extract_calls_from_masked(&inline_body_masked, &call_re, &mut calls, &mut uses);
-            }
-            let mut body_triple: Option<&str> = None;
-            for body_line in fn_slice.iter().skip(code_start_offset) {
-                let was_triple = body_triple.is_some();
-                body_triple = update_triple_quote_state(body_line, body_triple);
-                if was_triple || body_triple.is_some() {
-                    continue;
-                }
-                let masked_body = mask_strings_and_comments(body_line);
-                extract_calls_from_masked(&masked_body, &call_re, &mut calls, &mut uses);
-            }
-
-            functions.push(FunctionSpan {
-                function_id: format!("FUNC:{}", qual_name),
-                name: qual_name,
-                start: start_line,
-                end: end_line,
-                signature: format!("def {}({})", raw_name, args),
-                docstring,
-                source: fn_source,
-                language: "python".to_string(),
-                calls,
-                uses,
-            });
-        }
-        idx += 1;
-    }
-
-    ParsedFileSummary {
-        rel_path: rel_path.to_string(),
-        language: "python".to_string(),
-        imports,
-        classes,
-        class_signatures: HashMap::new(),
-        class_uses: HashMap::new(),
-        functions,
-    }
-}
-
-fn parse_brace_source(content: &str, rel_path: &str, lang: &str) -> ParsedFileSummary {
-    let lines: Vec<&str> = content.lines().collect();
-    let mut imports = Vec::new();
-    let mut classes = Vec::new();
-    let mut functions = Vec::new();
-
-    let (Ok(class_re), Ok(fn_re), Ok(arrow_fn_re), Ok(ts_method_re), Ok(typed_method_re), Ok(call_re)) = (
-        Regex::new(
-            r"^(?:pub(?:\([^)]*\))?\s+|public\s+|private\s+|protected\s+|internal\s+|export\s+|default\s+|abstract\s+|final\s+|static\s+|sealed\s+|partial\s+)*(?:class|struct)\s+([A-Za-z_][A-Za-z0-9_]*)",
-        ),
-        Regex::new(
-            r"(?:pub(?:\([^)]*\))?\s+)?(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:fn|function|func)\s+(?:\([^)]*\)\s*)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:<.*>)?\s*\(",
-        ),
-        Regex::new(
-            r"^(?:export\s+)?(?:default\s+)?(?:const|let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=\s*\(*\s*(?:async\s+)?(?:\([^)]*\)|[A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=]+)?=>",
-        ),
-        Regex::new(
-            r"^(?:public\s+|private\s+|protected\s+|readonly\s+|static\s+|async\s+)*([A-Za-z_][A-Za-z0-9_]*)\s*(?:<.*>)?\s*\([^;]*\{\s*$",
-        ),
-        Regex::new(
-            r"^(?:(?:public|private|protected|internal|static|final|virtual|override|inline|constexpr|extern|unsigned|signed|const|struct)\s+)*(?:[A-Z_]+_PUBLIC\([^)]*\)\s*|[A-Za-z_][A-Za-z0-9_<>:,\[\]\*\?&\s]*?\s+|\*+)(?:[A-Za-z_][A-Za-z0-9_]*::)?([A-Za-z_][A-Za-z0-9_]*)\s*\([^;]*$",
-        ),
-        Regex::new(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\("),
-    ) else {
-        return ParsedFileSummary {
-            rel_path: rel_path.to_string(),
-            language: lang.to_string(),
-            imports,
-            classes,
-            class_signatures: HashMap::new(),
-            class_uses: HashMap::new(),
-            functions,
-        };
-    };
-
-    let mut in_block_comment = false;
-    for (idx, &line) in lines.iter().enumerate() {
-        let masked_line = mask_brace_line(line, &mut in_block_comment);
-        let masked_trimmed = masked_line.trim();
-        if masked_trimmed.is_empty() {
-            continue;
-        }
-        let trimmed = line.trim();
-        if masked_trimmed.starts_with("use ")
-            || masked_trimmed.starts_with("import ")
-            || masked_trimmed.starts_with("#include ")
-        {
-            imports.push(trimmed.to_string());
-            continue;
-        }
-        if let Some(cls_cap) = class_re.captures(masked_trimmed)
-            && let Some(cls_m) = cls_cap.get(1) {
-                let cls_name = cls_m.as_str().to_string();
-                if !classes.contains(&cls_name) {
-                    classes.push(cls_name);
-                }
-            }
-        let mut sig_start_idx = idx;
-        let mut combined_buf = String::new();
-        let matched_name = fn_re
-            .captures(masked_trimmed)
-            .and_then(|c| c.get(1).map(|m| m.as_str()))
-            .or_else(|| {
-                if matches!(lang, "typescript" | "javascript") {
-                    arrow_fn_re
-                        .captures(masked_trimmed)
-                        .and_then(|c| c.get(1).map(|m| m.as_str()))
-                        .or_else(|| {
-                            ts_method_re
-                                .captures(masked_trimmed)
-                                .and_then(|c| c.get(1).map(|m| m.as_str()))
-                        })
-                } else if matches!(lang, "java" | "cpp" | "c" | "csharp") {
-                    typed_method_re
-                        .captures(masked_trimmed)
-                        .and_then(|c| c.get(1).map(|m| m.as_str()))
-                        .or_else(|| {
-                            if idx > 0
-                                && !line.starts_with(' ')
-                                && !line.starts_with('\t')
-                                && masked_trimmed.contains('(')
-                                && !masked_trimmed.starts_with('#')
-                            {
-                                let mut dummy_bc = false;
-                                let prev_masked = mask_brace_line(lines[idx - 1], &mut dummy_bc);
-                                let prev_t = prev_masked.trim();
-                                if !prev_t.is_empty()
-                                    && !prev_t.starts_with('#')
-                                    && !prev_t.starts_with('*')
-                                    && !prev_t.ends_with(';')
-                                    && !prev_t.ends_with('{')
-                                    && !prev_t.ends_with('}')
-                                    && !prev_t.ends_with(')')
-                                    && !matches!(prev_t, "else" | "do")
-                                {
-                                    combined_buf = format!("{} {}", prev_t, masked_trimmed);
-                                    if let Some(m) = typed_method_re
-                                        .captures(&combined_buf)
-                                        .and_then(|c| c.get(1).map(|m| m.as_str()))
-                                    {
-                                        sig_start_idx = idx - 1;
-                                        return Some(m);
-                                    }
-                                }
-                            }
-                            None
-                        })
-                } else {
-                    None
-                }
-            });
-
-        if let Some(fn_name) = matched_name {
-            if matches!(
-                fn_name,
-                "if" | "else"
-                    | "for"
-                    | "while"
-                    | "switch"
-                    | "catch"
-                    | "match"
-                    | "return"
-                    | "sizeof"
-                    | "constructor"
-                    | "function"
-                    | "fn"
-                    | "func"
-                    | "delete"
-                    | "new"
-                    | "throw"
-                    | "typedef"
-                    | "defined"
-            ) {
-                continue;
-            }
-            let start_line = sig_start_idx + 1;
-            let is_arrow = matches!(lang, "typescript" | "javascript")
-                && arrow_fn_re.is_match(masked_trimmed);
-            let Some(end_line) = find_matching_brace_end(&lines, idx)
-                .or(if is_arrow { Some(start_line) } else { None })
-            else {
-                continue;
-            };
-            let fn_slice = &lines[start_line - 1..end_line];
-            let (sig, header_lines) = extract_brace_full_signature(
-                fn_slice,
-                is_arrow,
-                (idx - sig_start_idx) + 1,
-            );
-            let mut calls = Vec::new();
-            let mut body_block_comment = false;
-            for h_line in fn_slice.iter().take(header_lines) {
-                let _ = mask_brace_line(h_line, &mut body_block_comment);
-            }
-            for body_line in fn_slice.iter().skip(header_lines) {
-                let masked_body = mask_brace_line(body_line, &mut body_block_comment);
-                for cap in call_re.captures_iter(&masked_body) {
-                    let Some(sym_m) = cap.get(1) else {
-                        continue;
-                    };
-                    let sym = sym_m.as_str();
-                    if !matches!(sym, "if" | "for" | "while" | "match" | "Some" | "Ok" | "Err")
-                        && !calls.contains(&sym.to_string())
-                    {
-                        calls.push(sym.to_string());
-                    }
-                }
-            }
-            let docstring = extract_brace_docstring(&lines, sig_start_idx);
-            functions.push(FunctionSpan {
-                function_id: format!("FUNC:{}", fn_name),
-                name: fn_name.to_string(),
-                start: start_line,
-                end: end_line,
-                signature: sig,
-                docstring,
-                source: fn_slice.join("\n"),
-                language: lang.to_string(),
-                calls,
-                uses: Vec::new(),
-            });
-        }
-    }
-
-    ParsedFileSummary {
-        rel_path: rel_path.to_string(),
-        language: lang.to_string(),
-        imports,
-        classes,
-        class_signatures: HashMap::new(),
-        class_uses: HashMap::new(),
-        functions,
-    }
-}
-
-fn extract_brace_full_signature(
-    fn_slice: &[&str],
-    is_arrow: bool,
-    min_header_lines: usize,
-) -> (String, usize) {
-    let mut parts: Vec<String> = Vec::new();
-    let mut paren_depth: i32 = 0;
-    let mut in_block_comment = false;
-    let mut last_header_lines = min_header_lines.max(1);
-    let max_scan = fn_slice.len().min(28);
-
-    for (rel_idx, &raw_line) in fn_slice.iter().enumerate().take(max_scan) {
-        let mut line_buf = String::with_capacity(raw_line.len());
-        let raw_bytes = raw_line.as_bytes();
-        let mut chars = raw_line.char_indices().peekable();
-        let mut in_quote: Option<char> = None;
-        let mut hit_body_start = false;
-
-        while let Some((byte_idx, ch)) = chars.next() {
-            if in_block_comment {
-                if ch == '*' && chars.peek().map(|&(_, c)| c) == Some('/') {
-                    let _ = chars.next();
-                    in_block_comment = false;
-                }
-                continue;
-            }
-            if let Some(q) = in_quote {
-                line_buf.push(ch);
-                if ch == '\\' {
-                    if let Some((_, esc)) = chars.next() {
-                        line_buf.push(esc);
-                    }
-                    continue;
-                }
-                if ch == q {
-                    in_quote = None;
-                }
-                continue;
-            }
-            if ch == '/' && chars.peek().map(|&(_, c)| c) == Some('/') {
-                break;
-            }
-            if ch == '/' && chars.peek().map(|&(_, c)| c) == Some('*') {
-                let _ = chars.next();
-                in_block_comment = true;
-                continue;
-            }
-            if ch == '\''
-                && let Some(tok_len) = non_quote_apostrophe_len(raw_bytes, byte_idx)
-            {
-                line_buf.push(ch);
-                while let Some(&(next_idx, _)) = chars.peek() {
-                    if next_idx >= byte_idx + tok_len {
-                        break;
-                    }
-                    if let Some((_, tc)) = chars.next() {
-                        line_buf.push(tc);
-                    }
-                }
-                continue;
-            }
-            if matches!(ch, '"' | '\'' | '`') {
-                in_quote = Some(ch);
-                line_buf.push(ch);
-                continue;
-            }
-            if ch == '(' {
-                paren_depth += 1;
-                line_buf.push(ch);
-                continue;
-            }
-            if ch == ')' {
-                paren_depth = (paren_depth - 1).max(0);
-                line_buf.push(ch);
-                continue;
-            }
-            if paren_depth == 0 && (rel_idx + 1) >= min_header_lines {
-                if ch == '{' {
-                    hit_body_start = true;
-                    break;
-                }
-                if is_arrow && ch == '=' && chars.peek().map(|&(_, c)| c) == Some('>') {
-                    let _ = chars.next();
-                    line_buf.push_str("=>");
-                    hit_body_start = true;
-                    break;
-                }
-            }
-            line_buf.push(ch);
-        }
-
-        let piece = line_buf.trim();
-        if !piece.is_empty() {
-            parts.push(piece.to_string());
-        }
-        last_header_lines = rel_idx + 1;
-        if hit_body_start {
-            break;
-        }
-    }
-
-    let joined = parts
-        .join(" ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    (joined, last_header_lines)
-}
-
-/// Extracts contiguous doc comments (`///`, `//!`, `//`, `/** ... */`, `/* ... */`) immediately
-/// preceding `sig_start_idx` in brace-delimited languages, skipping intermediate attributes/annotations.
-pub fn extract_brace_docstring(lines: &[&str], sig_start_idx: usize) -> String {
-    let mut cursor = sig_start_idx;
-
-    // Skip single-line or multi-line attributes/decorators (`#[...]`, `@...`, `[[...]]`, `[...]`)
-    while cursor > 0 {
-        let prev = lines[cursor - 1].trim();
-        if prev.starts_with("#[")
-            || prev.starts_with('@')
-            || prev.starts_with("[[")
-            || (prev.starts_with('[') && prev.ends_with(']') && !prev.starts_with("/*"))
-        {
-            cursor -= 1;
-            continue;
-        }
-        if (prev.ends_with(")]") || prev.ends_with(']'))
-            && !prev.starts_with("//")
-            && !prev.ends_with("*/")
-        {
-            let min_attr = cursor.saturating_sub(10);
-            let mut probe = cursor - 1;
-            let mut attr_start = None;
-            while probe >= min_attr {
-                let pt = lines[probe].trim();
-                if pt.starts_with("#[") || pt.starts_with("[[") || pt.starts_with('[') {
-                    attr_start = Some(probe);
-                    break;
-                }
-                if pt.ends_with(';') || pt.ends_with('{') || pt.ends_with('}') || probe == 0 {
-                    break;
-                }
-                probe -= 1;
-            }
-            if let Some(a_start) = attr_start {
-                cursor = a_start;
-                continue;
-            }
-        }
-        break;
-    }
-
-    if cursor == 0 {
-        return String::new();
-    }
-
-    let top_prev = lines[cursor - 1].trim();
-    if top_prev.starts_with("//") {
-        let mut rev_lines = Vec::new();
-        let mut i = cursor;
-        while i > 0 {
-            let t = lines[i - 1].trim();
-            if let Some(rest) = t
-                .strip_prefix("///")
-                .or_else(|| t.strip_prefix("//!"))
-                .or_else(|| t.strip_prefix("//"))
-            {
-                let cleaned = rest
-                    .trim()
-                    .replace("<summary>", "")
-                    .replace("</summary>", "");
-                let cleaned_trim = cleaned.trim();
-                if !cleaned_trim.is_empty() {
-                    rev_lines.push(cleaned_trim.to_string());
-                }
-                i -= 1;
-            } else {
-                break;
-            }
-        }
-        rev_lines.reverse();
-        return rev_lines.join(" ");
-    }
-
-    if top_prev.ends_with("*/") {
-        let min_i = cursor.saturating_sub(60);
-        let mut i = cursor;
-        let mut block_start = None;
-        while i > min_i {
-            i -= 1;
-            if lines[i].contains("/*") {
-                block_start = Some(i);
-                break;
-            }
-        }
-        if let Some(b_start) = block_start
-            && lines[b_start].trim().starts_with("/*")
-        {
-            let mut parts = Vec::new();
-            for &b_line in &lines[b_start..cursor] {
-                let mut s = b_line.trim();
-                if let Some(pos) = s.find("/*") {
-                    s = &s[pos + 2..];
-                    s = s.trim_start_matches('*');
-                }
-                if let Some(end_pos) = s.rfind("*/") {
-                    s = &s[..end_pos];
-                }
-                s = s.trim().trim_start_matches('*').trim();
-                if !s.is_empty() {
-                    parts.push(s.to_string());
-                }
-            }
-            return parts.join(" ");
-        }
-    }
-
-    String::new()
-}
-
-fn find_matching_brace_end(lines: &[&str], start_idx: usize) -> Option<usize> {
-    let mut open_braces: i32 = 0;
-    let mut paren_depth: i32 = 0;
-    let mut found_first = false;
-    let mut in_block_comment = false;
-
-    for (idx, &line) in lines.iter().enumerate().skip(start_idx) {
-        let masked = mask_brace_line(line, &mut in_block_comment);
-        for &b in masked.as_bytes() {
-            if !found_first {
-                if b == b'(' {
-                    paren_depth += 1;
-                } else if b == b')' {
-                    paren_depth = (paren_depth - 1).max(0);
-                } else if (b == b';' || b == b'}') && paren_depth == 0 {
-                    // Trait method prototype, extern declaration, or TypeScript overload without body
-                    return None;
-                }
-                if paren_depth > 0 {
-                    continue;
-                }
-            }
-            if b == b'{' {
-                open_braces += 1;
-                found_first = true;
-            } else if b == b'}' {
-                open_braces -= 1;
-                if found_first && open_braces <= 0 {
-                    return Some(idx + 1);
-                }
-            }
-        }
-    }
-    if found_first {
-        Some((start_idx + 10).min(lines.len().max(1)))
-    } else {
-        None
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -1624,7 +852,7 @@ fn resolve_relative_module_path(src_rel: &str, rel_spec: &str) -> String {
     stack.join("/")
 }
 
-fn import_line_targets_file(
+pub fn import_line_targets_file(
     imp: &str,
     src_rel: &str,
     cand_rel: &str,
@@ -2103,6 +1331,398 @@ impl ScopedSymbolIndex {
     }
 }
 
+/// Precomputed incoming and outgoing edge lists for O(V + E) graph traversals.
+#[derive(Debug, Default)]
+pub struct GraphAdjacency<'a> {
+    pub outgoing: HashMap<&'a str, Vec<&'a GraphEdge>>,
+    pub incoming: HashMap<&'a str, Vec<&'a GraphEdge>>,
+}
+
+impl<'a> GraphAdjacency<'a> {
+    pub fn outgoing_edges(&self, node_id: &str) -> &[&'a GraphEdge] {
+        self.outgoing
+            .get(node_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn incoming_edges(&self, node_id: &str) -> &[&'a GraphEdge] {
+        self.incoming
+            .get(node_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+}
+
+impl RepoGraph {
+    /// Builds incoming and outgoing adjacency indexes in O(E) time so BFS traversals run in O(V + E).
+    pub fn build_adjacency(&self) -> GraphAdjacency<'_> {
+        let mut outgoing: HashMap<&str, Vec<&GraphEdge>> = HashMap::with_capacity(self.nodes.len());
+        let mut incoming: HashMap<&str, Vec<&GraphEdge>> = HashMap::with_capacity(self.nodes.len());
+        for edge in &self.edges {
+            outgoing.entry(edge.src.as_str()).or_default().push(edge);
+            incoming.entry(edge.dst.as_str()).or_default().push(edge);
+        }
+        GraphAdjacency { outgoing, incoming }
+    }
+}
+
+struct FileImportMeta {
+    file_id: String,
+    rel_path: String,
+    module_name: String,
+    stem: String,
+}
+
+struct ImportCandidateIndex {
+    by_rel_no_ext: HashMap<String, Vec<usize>>,
+    by_dir: HashMap<String, Vec<usize>>,
+    by_dir_tail: HashMap<String, Vec<usize>>,
+    by_stem: HashMap<String, Vec<usize>>,
+    by_mod_suffix: HashMap<String, Vec<usize>>,
+}
+
+fn strip_ext_rel(path: &str) -> String {
+    path.rsplit_once('.')
+        .map(|(lhs, _)| lhs)
+        .unwrap_or(path)
+        .replace('\\', "/")
+}
+
+fn insert_dotted_suffixes(map: &mut HashMap<String, Vec<usize>>, dotted: &str, idx: usize) {
+    if dotted.is_empty() {
+        return;
+    }
+    map.entry(dotted.to_string()).or_default().push(idx);
+    let mut rest = dotted;
+    while let Some((_, tail)) = rest.split_once('.') {
+        if tail.is_empty() {
+            break;
+        }
+        map.entry(tail.to_string()).or_default().push(idx);
+        rest = tail;
+    }
+}
+
+impl ImportCandidateIndex {
+    fn build(files: &[FileImportMeta]) -> Self {
+        let mut by_rel_no_ext: HashMap<String, Vec<usize>> = HashMap::with_capacity(files.len());
+        let mut by_dir: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_dir_tail: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_stem: HashMap<String, Vec<usize>> = HashMap::with_capacity(files.len());
+        let mut by_mod_suffix: HashMap<String, Vec<usize>> = HashMap::with_capacity(files.len() * 2);
+
+        for (idx, meta) in files.iter().enumerate() {
+            let clean_rel_no_ext = strip_ext_rel(&meta.rel_path);
+            let full_dotted = clean_rel_no_ext
+                .trim_end_matches("/__init__")
+                .replace('/', ".");
+            let cand_dir = dir_from_rel(&meta.rel_path);
+            let cand_dir_tail = cand_dir.rsplit('/').next().unwrap_or("");
+
+            by_rel_no_ext
+                .entry(clean_rel_no_ext)
+                .or_default()
+                .push(idx);
+            by_dir.entry(cand_dir.clone()).or_default().push(idx);
+            if !cand_dir_tail.is_empty() {
+                by_dir_tail
+                    .entry(cand_dir_tail.to_string())
+                    .or_default()
+                    .push(idx);
+            }
+            if !meta.stem.is_empty() {
+                by_stem.entry(meta.stem.clone()).or_default().push(idx);
+            }
+
+            if !meta.module_name.is_empty() {
+                insert_dotted_suffixes(&mut by_mod_suffix, &meta.module_name, idx);
+                by_mod_suffix
+                    .entry(format!("src.{}", meta.module_name))
+                    .or_default()
+                    .push(idx);
+                by_mod_suffix
+                    .entry(format!("lib.{}", meta.module_name))
+                    .or_default()
+                    .push(idx);
+            }
+            if !full_dotted.is_empty() {
+                insert_dotted_suffixes(&mut by_mod_suffix, &full_dotted, idx);
+            }
+        }
+
+        Self {
+            by_rel_no_ext,
+            by_dir,
+            by_dir_tail,
+            by_stem,
+            by_mod_suffix,
+        }
+    }
+
+    fn push_bucket(
+        bucket: Option<&Vec<usize>>,
+        stamps: &mut [u32],
+        cur_stamp: u32,
+        out: &mut Vec<usize>,
+    ) {
+        if let Some(indices) = bucket {
+            for &idx in indices {
+                if stamps[idx] != cur_stamp {
+                    stamps[idx] = cur_stamp;
+                    out.push(idx);
+                }
+            }
+        }
+    }
+
+    fn collect_candidates(
+        &self,
+        imp: &str,
+        src_rel: &str,
+        stamps: &mut [u32],
+        cur_stamp: u32,
+        out: &mut Vec<usize>,
+    ) {
+        out.clear();
+        let norm_imp = imp.trim();
+        if norm_imp.is_empty() {
+            return;
+        }
+
+        if let Some(after_from) = norm_imp.strip_prefix("from ") {
+            let mod_raw = after_from.split(" import ").next().unwrap_or("").trim();
+            let sym_spec = after_from.split(" import ").nth(1).unwrap_or("").trim();
+            let leading_dots = mod_raw.chars().take_while(|&c| c == '.').count();
+            if leading_dots > 0 {
+                let src_dir_owned = dir_from_rel(src_rel);
+                let mut base_parts: Vec<&str> = src_dir_owned
+                    .split('/')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                for _ in 1..leading_dots {
+                    base_parts.pop();
+                }
+                let mod_after_dots = mod_raw.trim_start_matches('.');
+                if mod_after_dots.is_empty() {
+                    let base_dir = base_parts.join("/");
+                    Self::push_bucket(self.by_dir.get(&base_dir), stamps, cur_stamp, out);
+                    return;
+                }
+                let rel_mod_path = mod_after_dots.replace('.', "/");
+                if !base_parts.is_empty() {
+                    base_parts.push(&rel_mod_path);
+                } else {
+                    base_parts = rel_mod_path.split('/').collect();
+                }
+                let target_prefix = base_parts.join("/");
+                Self::push_bucket(
+                    self.by_rel_no_ext.get(&target_prefix),
+                    stamps,
+                    cur_stamp,
+                    out,
+                );
+                Self::push_bucket(
+                    self.by_rel_no_ext.get(&format!("{}/__init__", target_prefix)),
+                    stamps,
+                    cur_stamp,
+                    out,
+                );
+                Self::push_bucket(self.by_dir.get(&target_prefix), stamps, cur_stamp, out);
+                return;
+            }
+
+            if !mod_raw.is_empty() {
+                Self::push_bucket(self.by_mod_suffix.get(mod_raw), stamps, cur_stamp, out);
+                if !sym_spec.is_empty() {
+                    for w in split_ident_words(sym_spec) {
+                        Self::push_bucket(self.by_stem.get(w), stamps, cur_stamp, out);
+                    }
+                }
+            }
+            return;
+        }
+
+        if norm_imp.starts_with("#include") {
+            if let Some(q_start) = norm_imp.find('"')
+                && let Some(q_end) = norm_imp[q_start + 1..].find('"')
+            {
+                let inc = norm_imp[q_start + 1..q_start + 1 + q_end].replace('\\', "/");
+                let resolved = resolve_relative_module_path(src_rel, &inc);
+                let resolved_no_ext = strip_ext_rel(&resolved);
+                let inc_no_ext = strip_ext_rel(&inc);
+                let inc_stem = stem_from_rel(&inc);
+                Self::push_bucket(
+                    self.by_rel_no_ext.get(&resolved_no_ext),
+                    stamps,
+                    cur_stamp,
+                    out,
+                );
+                Self::push_bucket(self.by_rel_no_ext.get(&inc_no_ext), stamps, cur_stamp, out);
+                if !inc_stem.is_empty() {
+                    Self::push_bucket(self.by_stem.get(&inc_stem), stamps, cur_stamp, out);
+                }
+                return;
+            }
+            if let Some(a_start) = norm_imp.find('<')
+                && let Some(a_end) = norm_imp[a_start + 1..].find('>')
+            {
+                let inc = norm_imp[a_start + 1..a_start + 1 + a_end].replace('\\', "/");
+                let inc_no_ext = strip_ext_rel(&inc);
+                let inc_stem = stem_from_rel(&inc);
+                Self::push_bucket(self.by_rel_no_ext.get(&inc_no_ext), stamps, cur_stamp, out);
+                if !inc_stem.is_empty() {
+                    Self::push_bucket(self.by_stem.get(&inc_stem), stamps, cur_stamp, out);
+                }
+            }
+            for w in split_ident_words(norm_imp) {
+                Self::push_bucket(self.by_stem.get(w), stamps, cur_stamp, out);
+            }
+            return;
+        }
+
+        if let Some(after_use) = norm_imp.strip_prefix("use ") {
+            let use_clean = after_use.trim_end_matches(';').trim();
+            if use_clean.starts_with("std::") || use_clean.starts_with("core::") {
+                return;
+            }
+            let path_part = use_clean.split('{').next().unwrap_or(use_clean);
+            for seg in path_part
+                .split("::")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Self::push_bucket(self.by_stem.get(seg), stamps, cur_stamp, out);
+                Self::push_bucket(self.by_dir_tail.get(seg), stamps, cur_stamp, out);
+            }
+            if let Some(brace_start) = use_clean.find('{') {
+                for w in split_ident_words(&use_clean[brace_start..]) {
+                    Self::push_bucket(self.by_stem.get(w), stamps, cur_stamp, out);
+                    Self::push_bucket(self.by_dir_tail.get(w), stamps, cur_stamp, out);
+                }
+            }
+            return;
+        }
+
+        if let Some(after_import) = norm_imp.strip_prefix("import ") {
+            let imp_body = after_import.trim_end_matches(';').trim();
+            if let Some((_, from_part)) = imp_body.split_once(" from ") {
+                let from_clean = from_part
+                    .trim()
+                    .trim_matches(|c| matches!(c, '\'' | '"'));
+                if from_clean.starts_with('.') {
+                    let resolved = resolve_relative_module_path(src_rel, from_clean);
+                    Self::push_bucket(self.by_rel_no_ext.get(&resolved), stamps, cur_stamp, out);
+                    Self::push_bucket(
+                        self.by_rel_no_ext.get(&format!("{}/index", resolved)),
+                        stamps,
+                        cur_stamp,
+                        out,
+                    );
+                    return;
+                }
+                let from_norm = from_clean.trim_start_matches('/');
+                if !from_norm.is_empty() {
+                    Self::push_bucket(self.by_rel_no_ext.get(from_norm), stamps, cur_stamp, out);
+                    Self::push_bucket(
+                        self.by_rel_no_ext.get(&format!("{}/index", from_norm)),
+                        stamps,
+                        cur_stamp,
+                        out,
+                    );
+                    if let Some((_, tail)) = from_norm.rsplit_once('/') {
+                        Self::push_bucket(self.by_stem.get(tail), stamps, cur_stamp, out);
+                    }
+                }
+                return;
+            }
+            if imp_body.starts_with('"') || imp_body.starts_with('`') {
+                let q = imp_body.trim_matches(|c| matches!(c, '"' | '`')).trim();
+                if !q.is_empty() {
+                    Self::push_bucket(self.by_dir.get(q), stamps, cur_stamp, out);
+                    let tail = q.rsplit('/').next().unwrap_or(q);
+                    Self::push_bucket(self.by_dir_tail.get(tail), stamps, cur_stamp, out);
+                }
+                return;
+            }
+            if norm_imp.ends_with(';') {
+                let java_body = imp_body.strip_prefix("static ").unwrap_or(imp_body).trim();
+                let mut prefix = String::new();
+                for (i, seg) in java_body.split('.').enumerate() {
+                    if i > 0 {
+                        prefix.push('.');
+                    }
+                    prefix.push_str(seg);
+                    Self::push_bucket(self.by_mod_suffix.get(&prefix), stamps, cur_stamp, out);
+                }
+                if let Some(tail) = java_body.rsplit('.').next() {
+                    Self::push_bucket(self.by_stem.get(tail), stamps, cur_stamp, out);
+                }
+                return;
+            }
+            for part in imp_body.split(',') {
+                let mod_tok = part
+                    .split(" as ")
+                    .next()
+                    .unwrap_or(part)
+                    .trim();
+                if !mod_tok.is_empty() {
+                    Self::push_bucket(self.by_mod_suffix.get(mod_tok), stamps, cur_stamp, out);
+                }
+            }
+        }
+    }
+}
+
+/// Computes `(src_file_id, dst_file_id)` import edges in O(N) using the 5-key candidate index
+/// verified by [`import_line_targets_file`].
+pub fn match_import_edges_indexed(summaries: &[CachedFileSummary]) -> Vec<(String, String)> {
+    let file_meta_list: Vec<FileImportMeta> = summaries
+        .iter()
+        .map(|s| FileImportMeta {
+            file_id: format!("FILE:{}", s.rel_path),
+            rel_path: s.rel_path.clone(),
+            module_name: module_path_from_rel(&s.rel_path),
+            stem: stem_from_rel(&s.rel_path),
+        })
+        .collect();
+
+    let index = ImportCandidateIndex::build(&file_meta_list);
+    let mut stamps: Vec<u32> = vec![0; file_meta_list.len()];
+    let mut cur_stamp: u32 = 0;
+    let mut candidates: Vec<usize> = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut edges: Vec<(String, String)> = Vec::new();
+
+    for summary in summaries {
+        let src_file_id = format!("FILE:{}", summary.rel_path);
+        for imp in &summary.imports {
+            cur_stamp = cur_stamp.wrapping_add(1);
+            if cur_stamp == 0 {
+                stamps.fill(0);
+                cur_stamp = 1;
+            }
+            index.collect_candidates(imp, &summary.rel_path, &mut stamps, cur_stamp, &mut candidates);
+            for &cand_idx in &candidates {
+                let meta = &file_meta_list[cand_idx];
+                if meta.rel_path != summary.rel_path
+                    && import_line_targets_file(
+                        imp,
+                        &summary.rel_path,
+                        &meta.rel_path,
+                        &meta.module_name,
+                        &meta.stem,
+                    )
+                    && seen.insert((src_file_id.clone(), meta.file_id.clone()))
+                {
+                    edges.push((src_file_id.clone(), meta.file_id.clone()));
+                }
+            }
+        }
+    }
+    edges
+}
+
 pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
     let mut source_files: Vec<(PathBuf, String, String)> = Vec::new();
 
@@ -2144,21 +1764,21 @@ pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
 
     source_files.sort_by(|a, b| a.1.cmp(&b.1));
 
-    let summaries: Vec<ParsedFileSummary> = source_files
-        .par_iter()
-        .filter_map(|(abs_p, rel_p, lang)| {
-            let content = read_bounded_source_file(abs_p)?;
-            Some(parse_source_content(&content, rel_p, lang))
-        })
-        .collect();
+    let loaded = load_or_update_graph_inputs(repo_path, &source_files);
+    build_repo_graph_from_cached(&loaded.summaries, &loaded.git_commits)
+}
 
+pub fn build_repo_graph_from_cached(
+    summaries: &[CachedFileSummary],
+    git_commits: &[CachedGitCommit],
+) -> RepoGraph {
     let mut graph = RepoGraph::default();
     let mut symbol_index = ScopedSymbolIndex::new();
     let mut seen_edges: HashSet<(String, String, String)> = HashSet::new();
 
     let mut fn_name_counts: HashMap<String, usize> = HashMap::new();
     let mut cls_name_counts: HashMap<String, usize> = HashMap::new();
-    for summary in &summaries {
+    for summary in summaries {
         for cls in &summary.classes {
             *cls_name_counts.entry(cls.clone()).or_insert(0) += 1;
         }
@@ -2167,7 +1787,7 @@ pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
         }
     }
 
-    for summary in &summaries {
+    for summary in summaries {
         let file_id = format!("FILE:{}", summary.rel_path);
         let mod_name = module_path_from_rel(&summary.rel_path);
         let dir_path = dir_from_rel(&summary.rel_path);
@@ -2284,45 +1904,21 @@ pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
         }
     }
 
-    let file_meta_list: Vec<(String, String, String, String)> = summaries
-        .iter()
-        .map(|s| {
-            (
-                format!("FILE:{}", s.rel_path),
-                s.rel_path.clone(),
-                module_path_from_rel(&s.rel_path),
-                stem_from_rel(&s.rel_path),
-            )
-        })
-        .collect();
-
-    for summary in &summaries {
-        let src_file_id = format!("FILE:{}", summary.rel_path);
-        for imp in &summary.imports {
-            for (dst_file_id, cand_rel, cand_mod, cand_stem) in &file_meta_list {
-                if cand_rel != &summary.rel_path
-                    && import_line_targets_file(
-                        imp,
-                        &summary.rel_path,
-                        cand_rel,
-                        cand_mod,
-                        cand_stem,
-                    )
-                    && seen_edges.insert((
-                        src_file_id.clone(),
-                        dst_file_id.clone(),
-                        "imports".to_string(),
-                    ))
-                {
-                    graph.edges.push(GraphEdge {
-                        src: src_file_id.clone(),
-                        dst: dst_file_id.clone(),
-                        relation: "imports".to_string(),
-                    });
-                }
-            }
+    for (src_file_id, dst_file_id) in match_import_edges_indexed(summaries) {
+        if seen_edges.insert((
+            src_file_id.clone(),
+            dst_file_id.clone(),
+            "imports".to_string(),
+        )) {
+            graph.edges.push(GraphEdge {
+                src: src_file_id,
+                dst: dst_file_id,
+                relation: "imports".to_string(),
+            });
         }
+    }
 
+    for summary in summaries {
         let caller_dir = dir_from_rel(&summary.rel_path);
         for cls in &summary.classes {
             if let Some(cls_uses) = summary.class_uses.get(cls) {
@@ -2416,52 +2012,37 @@ pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
         }
     }
 
-    enrich_graph_with_git_history(repo_path, &mut graph, &mut seen_edges);
+    enrich_graph_with_cached_git_commits(git_commits, &mut graph, &mut seen_edges);
     graph
 }
 
-fn enrich_graph_with_git_history(
-    repo_path: &Path,
+fn enrich_graph_with_cached_git_commits(
+    commits: &[CachedGitCommit],
     graph: &mut RepoGraph,
     seen_edges: &mut HashSet<(String, String, String)>,
 ) {
-    let output = Command::new("git")
-        .args([
-            "log",
-            "-n",
-            "50",
-            "--pretty=format:COMMIT:%h|%an",
-            "--name-only",
-        ])
-        .current_dir(repo_path)
-        .output();
+    for commit in commits {
+        let commit_id = format!("COMMIT:{}", commit.hash);
+        let dev_id = format!("DEV:{}", commit.author);
 
-    let Ok(out) = output else {
-        return;
-    };
-    if !out.status.success() {
-        return;
-    }
-
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut current_commit: Option<String> = None;
-
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("COMMIT:") {
-            let mut parts = rest.splitn(2, '|');
-            let hash = parts.next().unwrap_or("unknown").trim();
-            let author = parts.next().unwrap_or("unknown").trim();
-            let commit_id = format!("COMMIT:{}", hash);
-            let dev_id = format!("DEV:{}", author);
-
-            graph.nodes.entry(dev_id.clone()).or_insert(GraphNode {
-                id: dev_id.clone(),
-                node_type: "Developer".to_string(),
-                name: author.to_string(),
+        graph.nodes.entry(dev_id.clone()).or_insert(GraphNode {
+            id: dev_id.clone(),
+            node_type: "Developer".to_string(),
+            name: commit.author.clone(),
+            kind: "git".to_string(),
+            is_project_defined: true,
+            defined_in: None,
+            module: None,
+            start_line: None,
+            end_line: None,
+            signature: None,
+        });
+        graph.nodes.insert(
+            commit_id.clone(),
+            GraphNode {
+                id: commit_id.clone(),
+                node_type: "Commit".to_string(),
+                name: commit.hash.clone(),
                 kind: "git".to_string(),
                 is_project_defined: true,
                 defined_in: None,
@@ -2469,32 +2050,16 @@ fn enrich_graph_with_git_history(
                 start_line: None,
                 end_line: None,
                 signature: None,
+            },
+        );
+        if seen_edges.insert((dev_id.clone(), commit_id.clone(), "authored_by".to_string())) {
+            graph.edges.push(GraphEdge {
+                src: dev_id,
+                dst: commit_id.clone(),
+                relation: "authored_by".to_string(),
             });
-            graph.nodes.insert(
-                commit_id.clone(),
-                GraphNode {
-                    id: commit_id.clone(),
-                    node_type: "Commit".to_string(),
-                    name: hash.to_string(),
-                    kind: "git".to_string(),
-                    is_project_defined: true,
-                    defined_in: None,
-                    module: None,
-                    start_line: None,
-                    end_line: None,
-                    signature: None,
-                },
-            );
-            if seen_edges.insert((dev_id.clone(), commit_id.clone(), "authored_by".to_string())) {
-                graph.edges.push(GraphEdge {
-                    src: dev_id,
-                    dst: commit_id.clone(),
-                    relation: "authored_by".to_string(),
-                });
-            }
-            current_commit = Some(commit_id);
-        } else if let Some(commit_id) = &current_commit {
-            let norm_file = line.replace('\\', "/");
+        }
+        for norm_file in &commit.files {
             let file_id = format!("FILE:{}", norm_file);
             if graph.nodes.contains_key(&file_id)
                 && seen_edges.insert((commit_id.clone(), file_id.clone(), "modifies".to_string()))
@@ -2520,14 +2085,19 @@ pub fn module_path_from_rel(rel_path: &str) -> String {
         "/__init__.py",
         ".py",
         ".rs",
-        ".ts",
         ".tsx",
-        ".js",
+        ".mts",
+        ".cts",
+        ".ts",
         ".jsx",
         ".mjs",
+        ".cjs",
+        ".js",
         ".go",
         ".java",
+        ".cs",
         ".cpp",
+        ".cxx",
         ".cc",
         ".c",
         ".hpp",
@@ -2547,11 +2117,128 @@ pub fn suggest_test_file(source_file: &str) -> String {
     let Some(&filename) = parts.last() else {
         return "tests/test_generated.py".to_string();
     };
-    let (stem, ext) = filename.rsplit_once('.').unwrap_or((filename, "py"));
-    match ext {
-        "ts" | "tsx" => format!("tests/{}.test.ts", stem),
-        "js" | "jsx" | "mjs" => format!("tests/{}.test.js", stem),
-        "go" => format!("{}_test.go", stem),
+    let parent_dir = if parts.len() > 1 {
+        parts[..parts.len() - 1].join("/")
+    } else {
+        String::new()
+    };
+    let (stem, raw_ext) = filename.rsplit_once('.').unwrap_or((filename, "py"));
+    let ext = raw_ext.to_ascii_lowercase();
+    match ext.as_str() {
+        "rs" => {
+            if stem.ends_with("_test") {
+                format!("tests/{}.rs", stem)
+            } else {
+                format!("tests/{}_test.rs", stem)
+            }
+        }
+        "ts" | "tsx" => {
+            if stem.ends_with(".test") || stem.ends_with(".spec") {
+                format!("tests/{}.ts", stem)
+            } else {
+                format!("tests/{}.test.ts", stem)
+            }
+        }
+        "mts" => {
+            if stem.ends_with(".test") || stem.ends_with(".spec") {
+                format!("tests/{}.mts", stem)
+            } else {
+                format!("tests/{}.test.mts", stem)
+            }
+        }
+        "cts" => {
+            if stem.ends_with(".test") || stem.ends_with(".spec") {
+                format!("tests/{}.cts", stem)
+            } else {
+                format!("tests/{}.test.cts", stem)
+            }
+        }
+        "js" | "jsx" => {
+            if stem.ends_with(".test") || stem.ends_with(".spec") {
+                format!("tests/{}.js", stem)
+            } else {
+                format!("tests/{}.test.js", stem)
+            }
+        }
+        "mjs" => {
+            if stem.ends_with(".test") || stem.ends_with(".spec") {
+                format!("tests/{}.mjs", stem)
+            } else {
+                format!("tests/{}.test.mjs", stem)
+            }
+        }
+        "cjs" => {
+            if stem.ends_with(".test") || stem.ends_with(".spec") {
+                format!("tests/{}.cjs", stem)
+            } else {
+                format!("tests/{}.test.cjs", stem)
+            }
+        }
+        "go" => {
+            let test_name = if stem.ends_with("_test") {
+                format!("{}.go", stem)
+            } else {
+                format!("{}_test.go", stem)
+            };
+            if parent_dir.is_empty() {
+                test_name
+            } else {
+                format!("{}/{}", parent_dir, test_name)
+            }
+        }
+        "java" => {
+            let test_name = if stem.ends_with("Test") || stem.ends_with("Tests") {
+                format!("{}.java", stem)
+            } else {
+                format!("{}Test.java", stem)
+            };
+            if let Some(rest) = parent_dir.strip_prefix("src/main/java") {
+                let sub = rest.trim_start_matches('/');
+                if sub.is_empty() {
+                    format!("src/test/java/{}", test_name)
+                } else {
+                    format!("src/test/java/{}/{}", sub, test_name)
+                }
+            } else {
+                format!("tests/{}", test_name)
+            }
+        }
+        "cs" => {
+            let test_name = if stem.ends_with("Tests") || stem.ends_with("Test") {
+                format!("{}.cs", stem)
+            } else {
+                format!("{}Tests.cs", stem)
+            };
+            format!("tests/{}", test_name)
+        }
+        "c" => {
+            if stem.ends_with("_test") {
+                format!("tests/{}.c", stem)
+            } else {
+                format!("tests/{}_test.c", stem)
+            }
+        }
+        "cpp" | "h" | "hpp" => {
+            if stem.ends_with("_test") {
+                format!("tests/{}.cpp", stem)
+            } else {
+                format!("tests/{}_test.cpp", stem)
+            }
+        }
+        "cc" => {
+            if stem.ends_with("_test") {
+                format!("tests/{}.cc", stem)
+            } else {
+                format!("tests/{}_test.cc", stem)
+            }
+        }
+        "cxx" => {
+            if stem.ends_with("_test") {
+                format!("tests/{}.cxx", stem)
+            } else {
+                format!("tests/{}_test.cxx", stem)
+            }
+        }
         _ => {
             let test_name = if stem.starts_with("test_") {
                 format!("{}.py", stem)
@@ -3362,14 +3049,16 @@ pub fn extract_scoped_context_with_options(
         None
     };
     let relevant_skills = if !resolved_rel.is_empty() {
-        let insp = crate::skill_graph::inspect_skills_for_target(
-            repo_path,
+        let skill_ctx = crate::skill_graph::SkillInspectionContext::new(repo_path);
+        let insp = skill_ctx.inspect_target_with_parsed(
             &resolved_rel,
             if matched_fn.is_some() {
                 Some(short_sym)
             } else {
                 None
             },
+            &content,
+            &parsed,
         );
         let mut combined = Vec::new();
         let mut seen_sk = HashSet::new();
@@ -3439,22 +3128,57 @@ pub fn is_test_file_path(rel_path: &str) -> bool {
     let lower = norm.to_lowercase();
     if lower.starts_with("tests/")
         || lower.starts_with("test/")
+        || lower.starts_with("__tests__/")
         || lower.contains("/tests/")
         || lower.contains("/test/")
+        || lower.contains("/__tests__/")
     {
         return true;
     }
+    let raw_file_name = norm.rsplit('/').next().unwrap_or(&norm);
     let file_name = lower.rsplit('/').next().unwrap_or(&lower);
-    file_name.starts_with("test_")
+    if file_name.starts_with("test_")
         || file_name.ends_with("_test.py")
         || file_name.ends_with("_test.go")
         || file_name.ends_with("_test.rs")
+        || file_name.ends_with("_test.c")
+        || file_name.ends_with("_test.cpp")
+        || file_name.ends_with("_test.cc")
+        || file_name.ends_with("_test.cxx")
         || file_name.ends_with(".test.ts")
         || file_name.ends_with(".test.tsx")
+        || file_name.ends_with(".test.mts")
+        || file_name.ends_with(".test.cts")
         || file_name.ends_with(".test.js")
         || file_name.ends_with(".test.jsx")
+        || file_name.ends_with(".test.mjs")
+        || file_name.ends_with(".test.cjs")
         || file_name.ends_with(".spec.ts")
+        || file_name.ends_with(".spec.tsx")
+        || file_name.ends_with(".spec.mts")
+        || file_name.ends_with(".spec.cts")
         || file_name.ends_with(".spec.js")
+        || file_name.ends_with(".spec.jsx")
+        || file_name.ends_with(".spec.mjs")
+        || file_name.ends_with(".spec.cjs")
+    {
+        return true;
+    }
+    if let Some((raw_stem, raw_ext)) = raw_file_name.rsplit_once('.') {
+        let lower_ext = raw_ext.to_ascii_lowercase();
+        let lower_stem = raw_stem.to_ascii_lowercase();
+        if lower_ext == "java" {
+            return raw_stem.ends_with("Test")
+                || raw_stem.ends_with("Tests")
+                || lower_stem.ends_with("_test");
+        }
+        if lower_ext == "cs" {
+            return raw_stem.ends_with("Tests")
+                || raw_stem.ends_with("Test")
+                || lower_stem.ends_with("_test");
+        }
+    }
+    false
 }
 
 pub fn scan_repository_changes(repo_path: &Path, base: &str, head: &str) -> Value {
@@ -3934,5 +3658,113 @@ mod tests {
             .collect();
         assert!(!missing_ids.contains(&"FUNC:calc"), "certified fn must be excluded: {:?}", missing_ids);
         assert!(missing_ids.contains(&"FUNC:run"), "{:?}", missing_ids);
+    }
+
+    #[test]
+    fn test_nine_language_extensions_test_paths_and_unknown_lang_parse() {
+        assert_eq!(detect_language_for_ext("mts"), Some("typescript"));
+        assert_eq!(detect_language_for_ext("cts"), Some("typescript"));
+        assert_eq!(detect_language_for_ext("cjs"), Some("javascript"));
+        assert_eq!(detect_language_for_ext("cxx"), Some("cpp"));
+        assert_eq!(detect_language_for_ext("cs"), Some("csharp"));
+
+        assert_eq!(module_path_from_rel("src/app/util.mts"), "app.util");
+        assert_eq!(module_path_from_rel("src/app/util.cts"), "app.util");
+        assert_eq!(module_path_from_rel("lib/app/util.cjs"), "app.util");
+        assert_eq!(module_path_from_rel("src/native/math.cxx"), "native.math");
+        assert_eq!(module_path_from_rel("src/Services/Order.cs"), "Services.Order");
+
+        // suggest_test_file across all 9 languages
+        assert_eq!(suggest_test_file("src/pkg/calc.py"), "tests/pkg/test_calc.py");
+        assert_eq!(suggest_test_file("src/engine.rs"), "tests/engine_test.rs");
+        assert_eq!(suggest_test_file("src/app.ts"), "tests/app.test.ts");
+        assert_eq!(suggest_test_file("src/app.mts"), "tests/app.test.mts");
+        assert_eq!(suggest_test_file("src/app.cts"), "tests/app.test.cts");
+        assert_eq!(suggest_test_file("src/app.js"), "tests/app.test.js");
+        assert_eq!(suggest_test_file("src/app.mjs"), "tests/app.test.mjs");
+        assert_eq!(suggest_test_file("src/app.cjs"), "tests/app.test.cjs");
+        assert_eq!(suggest_test_file("pkg/billing/foo.go"), "pkg/billing/foo_test.go");
+        assert_eq!(suggest_test_file("foo.go"), "foo_test.go");
+        assert_eq!(
+            suggest_test_file("src/main/java/com/acme/Foo.java"),
+            "src/test/java/com/acme/FooTest.java"
+        );
+        assert_eq!(suggest_test_file("src/Foo.java"), "tests/FooTest.java");
+        assert_eq!(suggest_test_file("src/Order.cs"), "tests/OrderTests.cs");
+        assert_eq!(suggest_test_file("src/hash.c"), "tests/hash_test.c");
+        assert_eq!(suggest_test_file("src/hash.cpp"), "tests/hash_test.cpp");
+        assert_eq!(suggest_test_file("src/hash.cc"), "tests/hash_test.cc");
+        assert_eq!(suggest_test_file("src/hash.cxx"), "tests/hash_test.cxx");
+
+        for non_py in [
+            "src/engine.rs",
+            "src/app.ts",
+            "src/app.js",
+            "pkg/foo.go",
+            "src/Foo.java",
+            "src/Order.cs",
+            "src/hash.c",
+            "src/hash.cpp",
+            "src/hash.cxx",
+        ] {
+            let suggested = suggest_test_file(non_py);
+            assert!(
+                !suggested.ends_with(".py"),
+                "non-Python file {non_py} must never suggest .py: {suggested}"
+            );
+            assert!(
+                is_test_file_path(&suggested),
+                "suggested test file {suggested} for {non_py} must be recognized as test path"
+            );
+        }
+
+        // Expanded is_test_file_path patterns
+        for test_path in [
+            "__tests__/app.ts",
+            "src/__tests__/app.tsx",
+            "src/app.test.mts",
+            "src/app.test.cts",
+            "src/app.test.mjs",
+            "src/app.test.cjs",
+            "src/app.spec.tsx",
+            "src/app.spec.jsx",
+            "src/app.spec.ts",
+            "src/app.spec.js",
+            "src/app.spec.mts",
+            "src/app.spec.cts",
+            "src/app.spec.mjs",
+            "src/app.spec.cjs",
+            "src/UserServiceTest.java",
+            "src/OrderTests.cs",
+            "src/math_test.c",
+            "src/math_test.cpp",
+            "src/math_test.cc",
+            "src/math_test.cxx",
+        ] {
+            assert!(
+                is_test_file_path(test_path),
+                "expected {test_path} to be detected as a test file"
+            );
+        }
+        for non_test in [
+            "src/Contest.java",
+            "src/Latest.java",
+            "src/Contests.cs",
+            "src/math.cpp",
+            "pkg/foo.go",
+        ] {
+            assert!(
+                !is_test_file_path(non_test),
+                "expected {non_test} NOT to be detected as a test file"
+            );
+        }
+
+        // Unknown language returns empty ParsedFileSummary without regex fallback
+        let unknown = parse_source_content("def foo\n  1\nend\n", "script.rb", "ruby");
+        assert_eq!(unknown.rel_path, "script.rb");
+        assert_eq!(unknown.language, "ruby");
+        assert!(unknown.functions.is_empty());
+        assert!(unknown.classes.is_empty());
+        assert!(unknown.imports.is_empty());
     }
 }

@@ -12,9 +12,10 @@ use crate::models::{
     DoctorIssue, DoctorReport, FunctionSpecContract, FunctionSpan, LessonEntry, ParsedModuleSpec,
 };
 use crate::skill_graph::{
-    DiscoveredSkill, SkillGraphBinding, discover_skills_with_global_roots, inspect_skills_for_target,
+    DiscoveredSkill, SkillGraphBinding, SkillInspectionContext, discover_skills_with_global_roots,
     load_skill_graph_store, save_skill_graph_store, symbols_match,
 };
+use rayon::prelude::*;
 use crate::spec_manager::{
     load_all_module_specs, load_module_spec, load_snapshots_for_source,
     record_spec_snapshot_with_lineage, render_module_spec_markdown, spec_file_for_source,
@@ -37,7 +38,6 @@ struct ScannedFnRecord {
 
 fn collect_repo_functions(repo_path: &Path) -> (HashSet<String>, Vec<ScannedFnRecord>) {
     let mut existing_files = HashSet::new();
-    let mut records = Vec::new();
     let mut source_files: Vec<(PathBuf, String, String)> = Vec::new();
 
     let walker = WalkDir::new(repo_path)
@@ -79,24 +79,29 @@ fn collect_repo_functions(repo_path: &Path) -> (HashSet<String>, Vec<ScannedFnRe
     }
     source_files.sort_by(|a, b| a.1.cmp(&b.1));
 
-    for (abs_p, rel, lang) in source_files {
-        let Some(content) = read_bounded_source_file(&abs_p) else {
-            continue;
-        };
-        let parsed = parse_source_content(&content, &rel, &lang);
-        for span in parsed.functions {
-            let short = span.name.split('.').next_back().unwrap_or(&span.name);
-            if short.starts_with("test_") {
-                continue;
+    let records: Vec<ScannedFnRecord> = source_files
+        .par_iter()
+        .flat_map(|(abs_p, rel, lang)| {
+            let Some(content) = read_bounded_source_file(abs_p) else {
+                return Vec::new();
+            };
+            let parsed = parse_source_content(&content, rel, lang);
+            let mut file_records = Vec::new();
+            for span in parsed.functions {
+                let short = span.name.split('.').next_back().unwrap_or(&span.name);
+                if short.starts_with("test_") {
+                    continue;
+                }
+                let hash = normalized_ast_sha256(&span.source, lang);
+                file_records.push(ScannedFnRecord {
+                    rel_file: rel.clone(),
+                    span,
+                    ast_sha256: hash,
+                });
             }
-            let hash = normalized_ast_sha256(&span.source, &lang);
-            records.push(ScannedFnRecord {
-                rel_file: rel.clone(),
-                span,
-                ast_sha256: hash,
-            });
-        }
-    }
+            file_records
+        })
+        .collect();
 
     (existing_files, records)
 }
@@ -870,7 +875,7 @@ pub fn run_doctor_with_roots_and_options(
     let mut issues: Vec<DoctorIssue> = Vec::new();
     let mut fixed_count = 0usize;
 
-    let (_cfg, toml_warn) = RebutConfig::load_diagnostic(repo_path);
+    let (cfg, toml_warn) = RebutConfig::load_diagnostic(repo_path);
     if let Some(warn) = toml_warn {
         issues.push(DoctorIssue {
             code: "INVALID_REBUT_TOML".to_string(),
@@ -885,7 +890,7 @@ pub fn run_doctor_with_roots_and_options(
         });
     }
 
-    let (mut existing_files, mut scanned_fns) = collect_repo_functions(repo_path);
+    let (existing_files, scanned_fns) = collect_repo_functions(repo_path);
     let mut specs = load_all_module_specs(repo_path);
     let mut skill_store = load_skill_graph_store(repo_path);
     let mut test_store = load_test_graph_store(repo_path);
@@ -1083,9 +1088,8 @@ pub fn run_doctor_with_roots_and_options(
     }
 
     if fixed_count > 0 {
-        let refreshed = collect_repo_functions(repo_path);
-        existing_files = refreshed.0;
-        scanned_fns = refreshed.1;
+        // `--fix` only mutates spec/skill/test graph stores; source files on disk are unchanged,
+        // so reload the stores without re-walking or re-parsing repository source files.
         specs = load_all_module_specs(repo_path);
         skill_store = load_skill_graph_store(repo_path);
         test_store = load_test_graph_store(repo_path);
@@ -1233,40 +1237,48 @@ pub fn run_doctor_with_roots_and_options(
     }
 
     // 5. SKILL_CONFLICT (warning with excerpt)
-    let mut seen_conflicts = HashSet::new();
-    let mut inspected_files: Vec<String> = scanned_fns
-        .iter()
-        .map(|r| r.rel_file.clone())
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect();
-    inspected_files.sort();
-    for rel_f in inspected_files {
-        let insp = inspect_skills_for_target(repo_path, &rel_f, None);
-        if insp.file_bound_skills.len() >= 2 {
-            let fb_ids: Vec<String> = insp
-                .file_bound_skills
-                .iter()
-                .map(|b| b.skill_id.clone())
-                .collect();
-            audit_skill_conflicts_for_group(
-                &rel_f,
-                &fb_ids,
-                &discovered_map,
-                &mut issues,
-                &mut seen_conflicts,
-            );
-        }
-        for fm in &insp.functions {
-            if fm.bound_skills.len() >= 2 {
-                let ids: Vec<String> = fm.bound_skills.iter().map(|b| b.skill_id.clone()).collect();
+    if !discovered.is_empty() {
+        let mut seen_conflicts = HashSet::new();
+        let mut inspected_files: Vec<String> = scanned_fns
+            .iter()
+            .map(|r| r.rel_file.clone())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        inspected_files.sort();
+        let skill_ctx =
+            SkillInspectionContext::from_parts(repo_path, &discovered, cfg, &skill_store);
+        let inspections: Vec<(String, crate::models::FileSkillInspection)> = inspected_files
+            .par_iter()
+            .map(|rel_f| (rel_f.clone(), skill_ctx.inspect_target(rel_f, None)))
+            .collect();
+        for (rel_f, insp) in inspections {
+            if insp.file_bound_skills.len() >= 2 {
+                let fb_ids: Vec<String> = insp
+                    .file_bound_skills
+                    .iter()
+                    .map(|b| b.skill_id.clone())
+                    .collect();
                 audit_skill_conflicts_for_group(
-                    &format!("{}::{}", rel_f, fm.symbol),
-                    &ids,
+                    &rel_f,
+                    &fb_ids,
                     &discovered_map,
                     &mut issues,
                     &mut seen_conflicts,
                 );
+            }
+            for fm in &insp.functions {
+                if fm.bound_skills.len() >= 2 {
+                    let ids: Vec<String> =
+                        fm.bound_skills.iter().map(|b| b.skill_id.clone()).collect();
+                    audit_skill_conflicts_for_group(
+                        &format!("{}::{}", rel_f, fm.symbol),
+                        &ids,
+                        &discovered_map,
+                        &mut issues,
+                        &mut seen_conflicts,
+                    );
+                }
             }
         }
     }

@@ -62,9 +62,10 @@ impl CodeGraphRAG {
         let resolved_id = Self::resolve_node_id(&graph, &clean_target);
         let mut attended_nodes = Vec::new();
         let mut total_subgraph_nodes = 0;
-        let mut engine_used = "topological_ppr".to_string();
+        let mut engine_used = "weighted_callgraph_bfs".to_string();
 
         if let Some(root_id) = resolved_id {
+            let adj = graph.build_adjacency();
             let mut visited: HashSet<String> = HashSet::new();
             visited.insert(root_id.clone());
 
@@ -77,66 +78,72 @@ impl CodeGraphRAG {
                     continue;
                 }
 
-                for edge in &graph.edges {
-                    if edge.src == curr_id && edge.dst != root_id {
-                        if let Some(dst_node) = graph.nodes.get(&edge.dst)
-                            && matches!(
-                                dst_node.node_type.as_str(),
-                                "Function" | "Class" | "File"
-                            ) {
-                                let w = Self::relation_weight(&edge.relation);
-                                let decayed = curr_w * w * 0.75_f64.powi(curr_hop as i32);
-                                let mut next_path = curr_path.clone();
-                                next_path.push(format!("--({})--> {}", edge.relation, edge.dst));
+                for edge in adj.outgoing_edges(&curr_id) {
+                    if edge.dst != root_id
+                        && let Some(dst_node) = graph.nodes.get(&edge.dst)
+                        && matches!(
+                            dst_node.node_type.as_str(),
+                            "Function" | "Class" | "File"
+                        )
+                    {
+                        let w = Self::relation_weight(&edge.relation);
+                        let decayed = curr_w * w * 0.75_f64.powi(curr_hop as i32);
+                        let mut next_path = curr_path.clone();
+                        next_path.push(format!("--({})--> {}", edge.relation, edge.dst));
 
-                                let entry = scores.entry(edge.dst.clone()).or_insert((
-                                    0.0,
-                                    curr_hop + 1,
-                                    edge.relation.clone(),
-                                    next_path.join(" "),
-                                ));
-                                entry.0 += decayed;
+                        let entry = scores.entry(edge.dst.clone()).or_insert((
+                            0.0,
+                            curr_hop + 1,
+                            edge.relation.clone(),
+                            next_path.join(" "),
+                        ));
+                        entry.0 += decayed;
 
-                                if !visited.contains(&edge.dst) && curr_hop + 1 < hops {
-                                    visited.insert(edge.dst.clone());
-                                    queue.push_back((
-                                        edge.dst.clone(),
-                                        curr_hop + 1,
-                                        decayed,
-                                        next_path,
-                                    ));
-                                }
-                            }
-                    } else if edge.dst == curr_id && edge.src != root_id
+                        if !visited.contains(&edge.dst) && curr_hop + 1 < hops {
+                            visited.insert(edge.dst.clone());
+                            queue.push_back((
+                                edge.dst.clone(),
+                                curr_hop + 1,
+                                decayed,
+                                next_path,
+                            ));
+                        }
+                    }
+                }
+
+                for edge in adj.incoming_edges(&curr_id) {
+                    if edge.src != curr_id
+                        && edge.src != root_id
                         && let Some(src_node) = graph.nodes.get(&edge.src)
-                            && matches!(
-                                src_node.node_type.as_str(),
-                                "Function" | "Class" | "File"
-                            ) {
-                                let w = Self::relation_weight(&edge.relation);
-                                let decayed = curr_w * w * 0.75_f64.powi(curr_hop as i32);
-                                let mut next_path =
-                                    vec![format!("{} --({})-->", edge.src, edge.relation)];
-                                next_path.extend(curr_path.clone());
+                        && matches!(
+                            src_node.node_type.as_str(),
+                            "Function" | "Class" | "File"
+                        )
+                    {
+                        let w = Self::relation_weight(&edge.relation);
+                        let decayed = curr_w * w * 0.75_f64.powi(curr_hop as i32);
+                        let mut next_path =
+                            vec![format!("{} --({})-->", edge.src, edge.relation)];
+                        next_path.extend(curr_path.clone());
 
-                                let entry = scores.entry(edge.src.clone()).or_insert((
-                                    0.0,
-                                    curr_hop + 1,
-                                    edge.relation.clone(),
-                                    next_path.join(" "),
-                                ));
-                                entry.0 += decayed;
+                        let entry = scores.entry(edge.src.clone()).or_insert((
+                            0.0,
+                            curr_hop + 1,
+                            edge.relation.clone(),
+                            next_path.join(" "),
+                        ));
+                        entry.0 += decayed;
 
-                                if !visited.contains(&edge.src) && curr_hop + 1 < hops {
-                                    visited.insert(edge.src.clone());
-                                    queue.push_back((
-                                        edge.src.clone(),
-                                        curr_hop + 1,
-                                        decayed,
-                                        next_path,
-                                    ));
-                                }
-                            }
+                        if !visited.contains(&edge.src) && curr_hop + 1 < hops {
+                            visited.insert(edge.src.clone());
+                            queue.push_back((
+                                edge.src.clone(),
+                                curr_hop + 1,
+                                decayed,
+                                next_path,
+                            ));
+                        }
+                    }
                 }
             }
 
@@ -298,6 +305,7 @@ impl CodeGraphRAG {
         let mut two_hop_nodes = Vec::new();
         let graph = build_repo_graph_parallel(repo_path);
         if let Some(root_id) = Self::resolve_node_id(&graph, target_id) {
+            let adj = graph.build_adjacency();
             seen.insert(root_id.clone());
             let mut visited: HashSet<String> = HashSet::new();
             visited.insert(root_id.clone());
@@ -309,7 +317,19 @@ impl CodeGraphRAG {
                 if curr_hop >= 2 {
                     continue;
                 }
-                for edge in &graph.edges {
+                let incident = adj
+                    .outgoing_edges(&curr_id)
+                    .iter()
+                    .copied()
+                    .map(|e| (e, true))
+                    .chain(
+                        adj.incoming_edges(&curr_id)
+                            .iter()
+                            .copied()
+                            .filter(|e| e.src != curr_id)
+                            .map(|e| (e, false)),
+                    );
+                for (edge, is_outgoing) in incident {
                     let is_dep = matches!(
                         edge.relation.to_ascii_lowercase().as_str(),
                         "calls" | "imports" | "uses" | "instantiates"
@@ -317,9 +337,9 @@ impl CodeGraphRAG {
                     if !is_dep {
                         continue;
                     }
-                    let next_opt = if edge.src == curr_id && edge.dst != root_id {
+                    let next_opt = if is_outgoing && edge.dst != root_id {
                         Some((edge.dst.clone(), format!("{} --({})--> {}", curr_path, edge.relation, edge.dst)))
-                    } else if edge.dst == curr_id && edge.src != root_id {
+                    } else if !is_outgoing && edge.src != root_id {
                         Some((edge.src.clone(), format!("{} --({})--> {}", edge.src, edge.relation, curr_path)))
                     } else {
                         None
@@ -526,6 +546,7 @@ impl CodeGraphRAG {
         let mut latent_risk_candidates = Vec::new();
 
         if let Some(root_id) = resolved_id {
+            let adj = graph.build_adjacency();
             let max_hops = 3usize;
             let mut visited_min_hop: HashMap<String, usize> = HashMap::new();
             visited_min_hop.insert(root_id.clone(), 0);
@@ -538,8 +559,8 @@ impl CodeGraphRAG {
                 if curr_hop >= max_hops {
                     continue;
                 }
-                for edge in &graph.edges {
-                    if edge.dst != curr_id || edge.src == root_id {
+                for edge in adj.incoming_edges(&curr_id) {
+                    if edge.src == root_id {
                         continue;
                     }
                     if !Self::is_incoming_dependency_relation(&edge.relation) {

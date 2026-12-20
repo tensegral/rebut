@@ -15,6 +15,7 @@ use crate::oracle::{
 use crate::skill_graph::contains_word_ci;
 use crate::spec_manager::load_module_spec;
 use regex::Regex;
+use std::collections::HashSet;
 use std::path::Path;
 use walkdir::WalkDir;
 
@@ -552,27 +553,15 @@ fn check_ai_shortcuts(file: &str, content: &str, lang: &str) -> Vec<CodeViolatio
     violations
 }
 
-fn check_caller_signature_breakages(
-    repo_path: &Path,
-    checked_rel: &str,
-    fn_span: &FunctionSpan,
-    lang: &str,
-) -> Vec<CodeViolation> {
-    let short_name = fn_span.name.split('.').next_back().unwrap_or(&fn_span.name);
-    if short_name.len() < 4 || short_name.starts_with("test_") {
-        return Vec::new();
-    }
-    let Some(sig_parts) = parse_signature_parts(&fn_span.signature, lang) else {
-        return Vec::new();
-    };
-    let is_method = fn_span.name.contains('.')
-        || fn_span.signature.contains("(self")
-        || fn_span.signature.contains("(&self")
-        || fn_span.signature.contains("(&mut self");
+struct CallerRepoFile {
+    rel: String,
+    lang: &'static str,
+    content: String,
+    defined_short_names: Option<HashSet<String>>,
+}
 
-    let mut violations = Vec::new();
-    let call_needle = format!("{}(", short_name);
-
+fn collect_caller_repo_files(repo_path: &Path) -> Vec<CallerRepoFile> {
+    let mut files = Vec::new();
     let walker = WalkDir::new(repo_path)
         .max_depth(12)
         .follow_links(false)
@@ -612,6 +601,43 @@ fn check_caller_signature_breakages(
         if is_declaration_file(&rel) || is_test_file_path(&rel) {
             continue;
         }
+        let Some(content) = read_bounded_source_file(entry.path()) else {
+            continue;
+        };
+        files.push(CallerRepoFile {
+            rel,
+            lang: caller_lang,
+            content,
+            defined_short_names: None,
+        });
+    }
+    files.sort_by(|a, b| a.rel.cmp(&b.rel));
+    files
+}
+
+fn check_caller_signature_breakages(
+    caller_files: &mut [CallerRepoFile],
+    checked_rel: &str,
+    fn_span: &FunctionSpan,
+    lang: &str,
+) -> Vec<CodeViolation> {
+    let short_name = fn_span.name.split('.').next_back().unwrap_or(&fn_span.name);
+    if short_name.len() < 4 || short_name.starts_with("test_") {
+        return Vec::new();
+    }
+    let Some(sig_parts) = parse_signature_parts(&fn_span.signature, lang) else {
+        return Vec::new();
+    };
+    let is_method = fn_span.name.contains('.')
+        || fn_span.signature.contains("(self")
+        || fn_span.signature.contains("(&self")
+        || fn_span.signature.contains("(&mut self");
+
+    let mut violations = Vec::new();
+    let call_needle = format!("{}(", short_name);
+
+    for caller in caller_files.iter_mut() {
+        let caller_lang = caller.lang;
         // Restrict cross-language false positives to compatible languages
         if caller_lang != lang
             && !(matches!(lang, "javascript" | "typescript")
@@ -619,30 +645,37 @@ fn check_caller_signature_breakages(
         {
             continue;
         }
-        let Some(content) = read_bounded_source_file(entry.path()) else {
-            continue;
-        };
-        if !content.contains(&call_needle) {
+        if !caller.content.contains(&call_needle) {
             continue;
         }
 
         // Skip if this other file defines its own independent function with the same short name
-        if rel != checked_rel {
-            let parsed_other = parse_source_content(&content, &rel, caller_lang);
-            if parsed_other
-                .functions
-                .iter()
-                .any(|f| f.name.split('.').next_back().unwrap_or(&f.name) == short_name)
-            {
+        if caller.rel != checked_rel {
+            let defined = caller.defined_short_names.get_or_insert_with(|| {
+                let parsed_other = parse_source_content(&caller.content, &caller.rel, caller_lang);
+                parsed_other
+                    .functions
+                    .into_iter()
+                    .map(|f| {
+                        f.name
+                            .split('.')
+                            .next_back()
+                            .unwrap_or(&f.name)
+                            .to_string()
+                    })
+                    .collect()
+            });
+            if defined.contains(short_name) {
                 continue;
             }
         }
 
+        let rel = &caller.rel;
         let is_brace = caller_lang != "python";
         let mut in_triple: Option<&str> = None;
         let mut in_bc = false;
 
-        for (idx, line) in content.lines().enumerate() {
+        for (idx, line) in caller.content.lines().enumerate() {
             let line_no = idx + 1;
             if rel == checked_rel && line_no >= fn_span.start && line_no <= fn_span.end {
                 continue;
@@ -783,6 +816,13 @@ pub fn check_code_files(repo_path: &Path, files: &[String]) -> CodeCheckReport {
         _ => 1,
     };
 
+    let skill_ctx = if session_active {
+        Some(crate::skill_graph::SkillInspectionContext::new(repo_path))
+    } else {
+        None
+    };
+    let mut caller_repo_files: Option<Vec<CallerRepoFile>> = None;
+
     for raw_file in files {
         let Some(safe_rel) = sanitize_repo_relative_path(repo_path, raw_file) else {
             continue;
@@ -884,13 +924,9 @@ pub fn check_code_files(repo_path: &Path, files: &[String]) -> CodeCheckReport {
             .spec_locks
             .get(&format!("{}::__module__", norm))
             .cloned();
-        let skill_map = if session_active {
-            Some(crate::skill_graph::inspect_skills_for_target(
-                repo_path, &norm, None,
-            ))
-        } else {
-            None
-        };
+        let skill_map = skill_ctx
+            .as_ref()
+            .map(|ctx| ctx.inspect_target_with_parsed(&norm, None, &content, &parsed));
 
         // 3. Per-function checks (SPEC_SIGNATURE_MISMATCH, UNVERIFIED_BUSINESS_RULE, MISSING_GUARD, CALLER_SIGNATURE_BREAKAGE, UNLOADED_BOUND_SKILL_ADVISORY)
         for fn_span in &parsed.functions {
@@ -1005,21 +1041,29 @@ pub fn check_code_files(repo_path: &Path, files: &[String]) -> CodeCheckReport {
                 }
             }
 
-            let ext_specs = discover_target_specs(
-                repo_path,
-                &norm,
-                short,
-                &fn_span.docstring,
-                None,
-                &[],
-            );
-            if !ext_specs.is_empty() {
-                has_spec_authority = true;
-                for es in ext_specs {
-                    if es.source != "structured_spec" {
-                        lock_snips.push(es);
+            if fn_lock.is_some_and(|l| l.spec_sha256.is_some()) {
+                let ext_specs = discover_target_specs(
+                    repo_path,
+                    &norm,
+                    short,
+                    &fn_span.docstring,
+                    None,
+                    &[],
+                );
+                if !ext_specs.is_empty() {
+                    has_spec_authority = true;
+                    for es in ext_specs {
+                        if es.source != "structured_spec" {
+                            lock_snips.push(es);
+                        }
                     }
                 }
+            } else if has_spec_authority && !fn_span.docstring.trim().is_empty() {
+                lock_snips.push(SpecSnippet {
+                    source: "docstring".to_string(),
+                    location: norm.clone(),
+                    excerpt: fn_span.docstring.clone(),
+                });
             }
 
             if has_spec_authority {
@@ -1048,8 +1092,11 @@ pub fn check_code_files(repo_path: &Path, files: &[String]) -> CodeCheckReport {
                 }
             }
 
-            // CALLER_SIGNATURE_BREAKAGE across repository callers
-            let caller_breaks = check_caller_signature_breakages(repo_path, &norm, fn_span, lang);
+            // CALLER_SIGNATURE_BREAKAGE across repository callers (single cached WalkDir)
+            let repo_callers = caller_repo_files
+                .get_or_insert_with(|| collect_caller_repo_files(repo_path));
+            let caller_breaks =
+                check_caller_signature_breakages(repo_callers, &norm, fn_span, lang);
             if !caller_breaks.is_empty() {
                 highest_risk = "HIGH".to_string();
                 violations.extend(caller_breaks);

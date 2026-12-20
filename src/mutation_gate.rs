@@ -408,9 +408,9 @@ fn build_entry_trap_source(
     fn_span: &FunctionSpan,
 ) -> Option<(String, &'static str)> {
     let (ts_lang, grammar_tag) = crate::ts_parser::select_ts_language(rel_path, lang)?;
-    let mut parser = tree_sitter::Parser::new();
-    parser.set_language(&ts_lang).ok()?;
-    let tree = parser.parse(src_content, None)?;
+    let tree = crate::ts_parser::with_ts_parser(&ts_lang, |parser| {
+        parser.parse(src_content, None)
+    })??;
 
     let mut best = None;
     find_fn_ast_node(tree.root_node(), fn_span.start, fn_span.end, &mut best);

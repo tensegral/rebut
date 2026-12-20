@@ -253,7 +253,7 @@ def gamma(z: int) -> int:
         6,
         "topological",
     );
-    assert_eq!(attn.engine, "topological_ppr");
+    assert_eq!(attn.engine, "weighted_callgraph_bfs");
     assert!(attn.prompt_block.split_whitespace().count() <= 130);
     assert!(attn
         .attended_nodes

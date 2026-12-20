@@ -1303,6 +1303,8 @@ fn format_read_blueprint_brief(
         )),
     }
 
+    let memory_map = crate::memory_cls::GraphMemoryManager::load_memory_map(repo_path);
+
     for fn_span in &matched_fns {
         let short = fn_span.name.split('.').next_back().unwrap_or(&fn_span.name);
         let ast_hash = normalized_ast_sha256(&fn_span.source, lang);
@@ -1359,8 +1361,8 @@ fn format_read_blueprint_brief(
             "[UNSPECIFIED]".to_string()
         };
 
-        let lessons = crate::memory_cls::GraphMemoryManager::get_pinned_lessons(
-            repo_path,
+        let lessons = crate::memory_cls::GraphMemoryManager::pinned_lessons_from_map(
+            &memory_map,
             Some(&fn_span.function_id),
         );
         let expand_full = expand_all || is_drift || !lessons.is_empty();
