@@ -17,7 +17,7 @@
         "windsurf"
       ],
       "install_command": "python skills/rebut/scripts/install_skill.py --target all",
-      "license": "MIT OR Apache-2.0"
+      "license": "Apache-2.0"
     }
   ]
 }

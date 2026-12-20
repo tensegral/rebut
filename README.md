@@ -106,6 +106,6 @@ See [docs/quickstart.md](docs/quickstart.md) and [docs/cli-reference.md](docs/cl
 
 ## License
 
-Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
+Licensed under the [Apache License 2.0](LICENSE).
 
 Built by **[Tensegral](https://github.com/tensegral)** — *understanding structure in a universe full of noise.*
