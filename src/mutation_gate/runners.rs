@@ -1,13 +1,43 @@
 use super::process::run_cmd_with_timeout;
+use super::sandbox::{MutationSandbox, strip_windows_verbatim_prefix, write_file_replacing};
 use crate::ast_graph::sanitize_repo_relative_path;
-use crate::config::{RunnersConfig, ensure_rebut_gitignore, rebut_dot_dir};
+use crate::config::{FileLockGuard, RunnersConfig, ensure_rebut_gitignore, rebut_dot_dir};
+use std::collections::HashSet;
+use std::ffi::OsString;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use walkdir::WalkDir;
 
 static RUNNER_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+static REWRITTEN_CARGO_SANDBOXES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+/// Minimum compile timeout (ms) for the Cargo mutation-target warmup pass (`cargo test --no-run`).
+#[allow(dead_code)]
+pub(crate) const MIN_CARGO_WARMUP_TIMEOUT_MS: u64 = 180_000;
+
+/// Execution phase for a test runner invocation.
+///
+/// - `Baseline`: runs against the live repository with the user's normal toolchain settings
+///   (e.g. Cargo live `target/`, Go `go vet` enabled, 0-test runs rejected).
+/// - `Probe`: runs the Entry-Trap probe inside the mutation sandbox (Cargo isolated `mut_target`
+///   + `--cap-lints=allow`, Go `-vet=off`, Python `pyshim`).
+/// - `Mutant`: runs a generated mutant inside the mutation sandbox (same isolation as `Probe`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) enum RunnerPhase {
+    Baseline,
+    Probe,
+    Mutant,
+}
+
+impl RunnerPhase {
+    fn is_mutation_or_probe(self) -> bool {
+        matches!(self, Self::Probe | Self::Mutant)
+    }
+}
 
 /// Sanitizes extra pytest arguments against flag injection (`-o`, `-c`, `-p`, `--rootdir`, etc.).
 pub fn sanitize_pytest_extra_args(extra_args: Option<&str>) -> Vec<String> {
@@ -42,6 +72,73 @@ pub fn sanitize_pytest_extra_args(extra_args: Option<&str>) -> Vec<String> {
         idx += 1;
     }
     safe
+}
+
+fn canonicalize_clean_or_raw(path: &Path) -> PathBuf {
+    fs::canonicalize(path)
+        .map(strip_windows_verbatim_prefix)
+        .unwrap_or_else(|_| strip_windows_verbatim_prefix(path.to_path_buf()))
+}
+
+fn lexical_normalize_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::Prefix(p) => out.push(p.as_os_str()),
+            Component::RootDir => out.push(comp.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(comp.as_os_str());
+                }
+            }
+            Component::Normal(seg) => out.push(seg),
+        }
+    }
+    out
+}
+
+fn path_is_within_root(path: &Path, root: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let p = path
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase();
+        let r = root
+            .to_string_lossy()
+            .replace('/', "\\")
+            .to_ascii_lowercase();
+        let r_trimmed = r.trim_end_matches('\\');
+        if p == r_trimmed {
+            return true;
+        }
+        p.starts_with(&format!(r"{}\", r_trimmed))
+    }
+    #[cfg(not(windows))]
+    {
+        path.starts_with(root)
+    }
+}
+
+fn same_canonical_dir(a: &Path, b: &Path) -> bool {
+    let ca = canonicalize_clean_or_raw(a);
+    let cb = canonicalize_clean_or_raw(b);
+    #[cfg(windows)]
+    {
+        ca.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .eq_ignore_ascii_case(
+                cb.to_string_lossy()
+                    .replace('/', "\\")
+                    .trim_end_matches('\\'),
+            )
+    }
+    #[cfg(not(windows))]
+    {
+        ca == cb
+    }
 }
 
 fn is_python_stdlib_top_module(name: &str) -> bool {
@@ -264,12 +361,20 @@ pub(crate) fn src_dir_shadows_python_stdlib(src_dir: &Path) -> bool {
     false
 }
 
-pub(crate) fn build_safe_pythonpath(
+/// Builds a safe `PYTHONPATH` with optional `pyshim_dir` prepended ahead of `run_root`
+/// (and `run_root/src` when it does not shadow Python's stdlib).
+pub(crate) fn build_safe_pythonpath_with_pyshim(
     run_root: &Path,
+    pyshim_dir: Option<&Path>,
     preserve_existing: bool,
-) -> std::ffi::OsString {
-    let mut py_paths = vec![run_root.to_path_buf()];
-    let src_dir = run_root.join("src");
+) -> OsString {
+    let mut py_paths: Vec<PathBuf> = Vec::new();
+    if let Some(pyshim) = pyshim_dir {
+        py_paths.push(strip_windows_verbatim_prefix(pyshim.to_path_buf()));
+    }
+    let clean_run_root = strip_windows_verbatim_prefix(run_root.to_path_buf());
+    py_paths.push(clean_run_root.clone());
+    let src_dir = clean_run_root.join("src");
     if src_dir.is_dir() && !src_dir_shadows_python_stdlib(&src_dir) {
         py_paths.push(src_dir);
     }
@@ -278,8 +383,808 @@ pub(crate) fn build_safe_pythonpath(
     {
         py_paths.extend(std::env::split_paths(&existing));
     }
-    std::env::join_paths(&py_paths).unwrap_or_else(|_| run_root.as_os_str().to_os_string())
+    std::env::join_paths(&py_paths).unwrap_or_else(|_| clean_run_root.as_os_str().to_os_string())
 }
+
+#[allow(dead_code)]
+pub(crate) fn build_safe_pythonpath(run_root: &Path, preserve_existing: bool) -> OsString {
+    build_safe_pythonpath_with_pyshim(run_root, None, preserve_existing)
+}
+
+/// Python runner environment wiring (PYTHONPATH + sandbox redirect vars).
+pub(crate) struct PythonRunnerEnv {
+    pub(crate) pythonpath: OsString,
+    pub(crate) extra_envs: Vec<(&'static str, String)>,
+}
+
+fn infer_sibling_pyshim_dir(sandbox_root: &Path) -> Option<PathBuf> {
+    let clean = canonicalize_clean_or_raw(sandbox_root);
+    let name = clean.file_name()?.to_str()?;
+    let suffix = name.strip_prefix("rebut_mut_sandbox_")?;
+    let parent = clean.parent()?;
+    let candidate = parent.join(format!("rebut_mut_pyshim_{}", suffix));
+    if candidate.join("sitecustomize.py").is_file() {
+        Some(strip_windows_verbatim_prefix(candidate))
+    } else {
+        None
+    }
+}
+
+/// Builds Python execution environment variables for baseline or sandbox runs.
+/// When executing inside a `MutationSandbox` (either passed explicitly or detected via
+/// `run_root != config_root`), prepends `pyshim` ahead of `sandbox_root` in `PYTHONPATH`
+/// and sets `REBUT_ORIG_REPO` and `REBUT_SANDBOX_REPO` so editable installs (`uv`, `pip -e .`,
+/// `.pth`) always import mutated sandbox modules.
+pub(crate) fn build_python_runner_env(
+    run_root: &Path,
+    config_root: &Path,
+    preserve_existing_pythonpath: bool,
+    sandbox: Option<&MutationSandbox>,
+) -> PythonRunnerEnv {
+    let (pyshim_dir, extra_envs) = if let Some(sb) = sandbox {
+        (sb.pyshim_dir().map(Path::to_path_buf), sb.python_env_vars())
+    } else if !same_canonical_dir(run_root, config_root) {
+        let orig = canonicalize_clean_or_raw(config_root);
+        let sand = canonicalize_clean_or_raw(run_root);
+        let pyshim = infer_sibling_pyshim_dir(&sand);
+        let envs = vec![
+            ("REBUT_ORIG_REPO", orig.to_string_lossy().to_string()),
+            ("REBUT_SANDBOX_REPO", sand.to_string_lossy().to_string()),
+        ];
+        (pyshim, envs)
+    } else {
+        (None, Vec::new())
+    };
+
+    let pythonpath = build_safe_pythonpath_with_pyshim(
+        run_root,
+        pyshim_dir.as_deref(),
+        preserve_existing_pythonpath,
+    );
+    PythonRunnerEnv {
+        pythonpath,
+        extra_envs,
+    }
+}
+
+fn apply_python_env(cmd: &mut Command, py_env: &PythonRunnerEnv) {
+    cmd.env("PYTHONPATH", &py_env.pythonpath)
+        .env("PYTHONDONTWRITEBYTECODE", "1");
+    for (k, v) in &py_env.extra_envs {
+        cmd.env(k, v);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Rust Tier-1 Helpers (Cargo 80-Crate Cache-Cliff Elimination & Targeting)
+// ---------------------------------------------------------------------------
+
+fn rewrite_dep_table_paths(
+    deps_table: &mut toml::map::Map<String, toml::Value>,
+    orig_manifest_dir: &Path,
+    canon_orig_repo: &Path,
+) -> bool {
+    let mut changed = false;
+    for (_, dep_val) in deps_table.iter_mut() {
+        let Some(dep_tbl) = dep_val.as_table_mut() else {
+            continue;
+        };
+        let Some(path_val) = dep_tbl.get_mut("path") else {
+            continue;
+        };
+        let Some(raw_path) = path_val.as_str() else {
+            continue;
+        };
+        if raw_path.trim().is_empty() || Path::new(raw_path).is_absolute() {
+            continue;
+        }
+        let joined = orig_manifest_dir.join(raw_path);
+        let resolved = fs::canonicalize(&joined)
+            .map(strip_windows_verbatim_prefix)
+            .unwrap_or_else(|_| strip_windows_verbatim_prefix(lexical_normalize_path(&joined)));
+        if !path_is_within_root(&resolved, canon_orig_repo) {
+            *path_val = toml::Value::String(resolved.to_string_lossy().to_string());
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Rewrites relative `path = "../..."` dependencies inside a single `Cargo.toml` string ONLY
+/// when the resolved path escapes outside `orig_repo_root`. Internal workspace/sibling crate
+/// relative paths inside `orig_repo_root` remain relative so sandbox mutations are never bypassed.
+///
+/// Returns `Ok(Some(rewritten_toml))` if at least one external path was rewritten, or `Ok(None)`
+/// when the manifest needs no modification.
+pub(crate) fn rewrite_cargo_toml_paths_in_str(
+    manifest_content: &str,
+    orig_manifest_dir: &Path,
+    orig_repo_root: &Path,
+) -> Result<Option<String>, String> {
+    let mut doc: toml::Value = toml::from_str(manifest_content)
+        .map_err(|e| format!("Failed parsing Cargo.toml for path rewrite: {}", e))?;
+    let Some(root_tbl) = doc.as_table_mut() else {
+        return Ok(None);
+    };
+
+    let canon_orig_repo = canonicalize_clean_or_raw(orig_repo_root);
+    let canon_orig_manifest = canonicalize_clean_or_raw(orig_manifest_dir);
+    let mut changed = false;
+
+    for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+        if let Some(tbl) = root_tbl.get_mut(section).and_then(toml::Value::as_table_mut)
+            && rewrite_dep_table_paths(tbl, &canon_orig_manifest, &canon_orig_repo)
+        {
+            changed = true;
+        }
+    }
+
+    if let Some(ws_deps) = root_tbl
+        .get_mut("workspace")
+        .and_then(toml::Value::as_table_mut)
+        .and_then(|ws| ws.get_mut("dependencies"))
+        .and_then(toml::Value::as_table_mut)
+        && rewrite_dep_table_paths(ws_deps, &canon_orig_manifest, &canon_orig_repo)
+    {
+        changed = true;
+    }
+
+    if let Some(targets) = root_tbl
+        .get_mut("target")
+        .and_then(toml::Value::as_table_mut)
+    {
+        for (_, target_cfg) in targets.iter_mut() {
+            let Some(cfg_tbl) = target_cfg.as_table_mut() else {
+                continue;
+            };
+            for section in ["dependencies", "dev-dependencies", "build-dependencies"] {
+                if let Some(tbl) = cfg_tbl.get_mut(section).and_then(toml::Value::as_table_mut)
+                    && rewrite_dep_table_paths(tbl, &canon_orig_manifest, &canon_orig_repo)
+                {
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if let Some(patches) = root_tbl.get_mut("patch").and_then(toml::Value::as_table_mut) {
+        for (_, patch_source) in patches.iter_mut() {
+            if let Some(tbl) = patch_source.as_table_mut()
+                && rewrite_dep_table_paths(tbl, &canon_orig_manifest, &canon_orig_repo)
+            {
+                changed = true;
+            }
+        }
+    }
+
+    if !changed {
+        return Ok(None);
+    }
+
+    let rendered = toml::to_string(&doc)
+        .map_err(|e| format!("Failed serializing rewritten Cargo.toml: {}", e))?;
+    Ok(Some(rendered))
+}
+
+/// Walks `sandbox_root` and rewrites any `Cargo.toml` relative `path` dependency that escapes
+/// `orig_repo` to its canonical (non-verbatim) path on disk, keeping all internal workspace
+/// relative paths untouched.
+pub(crate) fn rewrite_sandbox_cargo_toml_paths(
+    sandbox_root: &Path,
+    orig_repo: &Path,
+) -> Result<usize, String> {
+    let clean_sandbox = canonicalize_clean_or_raw(sandbox_root);
+    let clean_orig = canonicalize_clean_or_raw(orig_repo);
+    if same_canonical_dir(&clean_sandbox, &clean_orig) {
+        return Ok(0);
+    }
+
+    let skip_dirs = [
+        ".git",
+        "target",
+        ".rebut",
+        "mut_target",
+        "node_modules",
+        ".venv",
+        "venv",
+        "vendor",
+    ];
+    let mut rewritten_files = 0usize;
+
+    let walker = WalkDir::new(&clean_sandbox)
+        .max_depth(16)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            if e.file_type().is_dir() {
+                let lower = e.file_name().to_string_lossy().to_ascii_lowercase();
+                return !skip_dirs.iter().any(|s| lower == *s);
+            }
+            true
+        });
+
+    for entry_res in walker {
+        let entry = match entry_res {
+            Ok(e) => e,
+            Err(e) => {
+                crate::diag::warn(
+                    "sandbox",
+                    format!(
+                        "Error walking sandbox '{}' for Cargo.toml rewrite: {}",
+                        clean_sandbox.display(),
+                        e
+                    ),
+                );
+                continue;
+            }
+        };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        if entry.file_name().to_string_lossy() != "Cargo.toml" {
+            continue;
+        }
+        let manifest_path = entry.path();
+        let Some(sandbox_manifest_dir) = manifest_path.parent() else {
+            continue;
+        };
+        let Ok(rel_dir) = sandbox_manifest_dir.strip_prefix(&clean_sandbox) else {
+            continue;
+        };
+        let orig_manifest_dir = clean_orig.join(rel_dir);
+        let content = fs::read_to_string(manifest_path).map_err(|e| {
+            format!(
+                "Failed reading sandbox manifest '{}': {}",
+                manifest_path.display(),
+                e
+            )
+        })?;
+        match rewrite_cargo_toml_paths_in_str(&content, &orig_manifest_dir, &clean_orig) {
+            Ok(Some(rewritten)) => {
+                write_file_replacing(manifest_path, &rewritten)?;
+                rewritten_files += 1;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                crate::diag::warn(
+                    "sandbox",
+                    format!(
+                        "Skipping Cargo.toml rewrite for '{}': {}",
+                        manifest_path.display(),
+                        err
+                    ),
+                );
+            }
+        }
+    }
+
+    Ok(rewritten_files)
+}
+
+fn ensure_sandbox_cargo_paths_rewritten(sandbox_root: &Path, orig_repo: &Path) -> Result<(), String> {
+    if same_canonical_dir(sandbox_root, orig_repo) {
+        return Ok(());
+    }
+    let key = canonicalize_clean_or_raw(sandbox_root);
+    let cache = REWRITTEN_CARGO_SANDBOXES.get_or_init(|| Mutex::new(HashSet::new()));
+    {
+        let guard = match cache.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if guard.contains(&key) {
+            return Ok(());
+        }
+    }
+    let count = rewrite_sandbox_cargo_toml_paths(sandbox_root, orig_repo)?;
+    if count > 0 {
+        crate::diag::debug(
+            "sandbox",
+            format!(
+                "Rewrote external Cargo.toml path dependencies in {} manifest(s) under {}",
+                count,
+                key.display()
+            ),
+        );
+    }
+    let mut guard = match cache.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    guard.insert(key);
+    Ok(())
+}
+
+fn read_cargo_config_build_rustflags(search_start: &Path, stop_root: &Path) -> Vec<String> {
+    let clean_start = canonicalize_clean_or_raw(search_start);
+    let clean_stop = canonicalize_clean_or_raw(stop_root);
+    let mut cur = Some(clean_start.as_path());
+    while let Some(dir) = cur {
+        for fname in ["config.toml", "config"] {
+            let cfg_path = dir.join(".cargo").join(fname);
+            if cfg_path.is_file()
+                && let Ok(raw) = fs::read_to_string(&cfg_path)
+                && let Ok(val) = toml::from_str::<toml::Value>(&raw)
+                && let Some(rf) = val.get("build").and_then(|b| b.get("rustflags"))
+            {
+                let parsed: Vec<String> = match rf {
+                    toml::Value::Array(arr) => arr
+                        .iter()
+                        .filter_map(|v| v.as_str().map(ToString::to_string))
+                        .collect(),
+                    toml::Value::String(s) => {
+                        s.split_whitespace().map(ToString::to_string).collect()
+                    }
+                    _ => Vec::new(),
+                };
+                if !parsed.is_empty() {
+                    return parsed;
+                }
+            }
+        }
+        if same_canonical_dir(dir, &clean_stop) || !path_is_within_root(dir, &clean_stop) {
+            break;
+        }
+        cur = dir.parent();
+    }
+    Vec::new()
+}
+
+/// Constructs `CARGO_ENCODED_RUSTFLAGS` for sandbox/warmup/probe/mutant runs by preserving:
+/// 1. existing `CARGO_ENCODED_RUSTFLAGS` (split on `\x1f`), else
+/// 2. existing `RUSTFLAGS` (whitespace-split), else
+/// 3. `build.rustflags` from the nearest `.cargo/config.toml` or `.cargo/config`,
+///
+/// and appends `--cap-lints=allow`, joined by `\x1f`.
+pub(crate) fn build_cargo_encoded_rustflags_from(
+    search_start: &Path,
+    stop_root: &Path,
+    existing_encoded: Option<&str>,
+    existing_rustflags: Option<&str>,
+) -> String {
+    let mut flags: Vec<String> = if let Some(enc) = existing_encoded.filter(|s| !s.is_empty()) {
+        enc.split('\x1f')
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect()
+    } else if let Some(rf) = existing_rustflags.filter(|s| !s.trim().is_empty()) {
+        rf.split_whitespace().map(ToString::to_string).collect()
+    } else {
+        read_cargo_config_build_rustflags(search_start, stop_root)
+    };
+
+    if flags.last().map(String::as_str) != Some("--cap-lints=allow") {
+        flags.push("--cap-lints=allow".to_string());
+    }
+    flags.join("\x1f")
+}
+
+pub(crate) fn build_cargo_encoded_rustflags(search_start: &Path, stop_root: &Path) -> String {
+    let existing_encoded = std::env::var("CARGO_ENCODED_RUSTFLAGS").ok();
+    let existing_rustflags = std::env::var("RUSTFLAGS").ok();
+    build_cargo_encoded_rustflags_from(
+        search_start,
+        stop_root,
+        existing_encoded.as_deref(),
+        existing_rustflags.as_deref(),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RustCargoTestPlan {
+    pub(crate) cwd: PathBuf,
+    pub(crate) manifest_dir: PathBuf,
+    pub(crate) package_name: Option<String>,
+    pub(crate) target_args: Vec<String>,
+    pub(crate) selector: Option<String>,
+}
+
+impl RustCargoTestPlan {
+    pub(crate) fn build_test_args(&self) -> Vec<String> {
+        let mut args = vec!["test".to_string(), "--quiet".to_string()];
+        if let Some(ref pkg) = self.package_name {
+            args.push("-p".to_string());
+            args.push(pkg.clone());
+        }
+        args.extend(self.target_args.iter().cloned());
+        if let Some(ref sel) = self.selector {
+            args.push(sel.clone());
+        }
+        args
+    }
+
+    pub(crate) fn build_warmup_args(&self) -> Vec<String> {
+        let mut args = vec!["test".to_string(), "--no-run".to_string()];
+        if let Some(ref pkg) = self.package_name {
+            args.push("-p".to_string());
+            args.push(pkg.clone());
+        }
+        args.extend(self.target_args.iter().cloned());
+        args
+    }
+}
+
+fn normalize_manifest_rel(p: &str) -> String {
+    let norm = p.replace('\\', "/");
+    norm.strip_prefix("./").unwrap_or(&norm).to_string()
+}
+
+fn find_nearest_cargo_manifest_dir(run_root: &Path, safe_file_rel: &str) -> Option<PathBuf> {
+    let clean_root = strip_windows_verbatim_prefix(run_root.to_path_buf());
+    let file_abs = clean_root.join(safe_file_rel);
+    let mut cur = file_abs.parent();
+    while let Some(dir) = cur {
+        if dir.join("Cargo.toml").is_file() {
+            return Some(dir.to_path_buf());
+        }
+        if same_canonical_dir(dir, &clean_root) || !path_is_within_root(dir, &clean_root) {
+            break;
+        }
+        cur = dir.parent();
+    }
+    if clean_root.join("Cargo.toml").is_file() {
+        Some(clean_root)
+    } else {
+        None
+    }
+}
+
+fn find_enclosing_workspace_root(manifest_dir: &Path, run_root: &Path) -> Option<PathBuf> {
+    let clean_root = strip_windows_verbatim_prefix(run_root.to_path_buf());
+    let mut cur = Some(manifest_dir);
+    while let Some(dir) = cur {
+        let cargo_toml = dir.join("Cargo.toml");
+        if cargo_toml.is_file()
+            && let Ok(raw) = fs::read_to_string(&cargo_toml)
+            && let Ok(doc) = toml::from_str::<toml::Value>(&raw)
+            && doc.get("workspace").is_some()
+        {
+            return Some(dir.to_path_buf());
+        }
+        if same_canonical_dir(dir, &clean_root) || !path_is_within_root(dir, &clean_root) {
+            break;
+        }
+        cur = dir.parent();
+    }
+    None
+}
+
+fn resolve_rust_target_args(
+    manifest_dir: &Path,
+    manifest_doc: Option<&toml::Value>,
+    pkg_name: Option<&str>,
+    rel_to_manifest: &str,
+) -> Vec<String> {
+    let norm_rel = normalize_manifest_rel(rel_to_manifest);
+
+    // 1. Explicit [[test]] match in Cargo.toml
+    if let Some(tests_arr) = manifest_doc
+        .and_then(|d| d.get("test"))
+        .and_then(toml::Value::as_array)
+    {
+        for entry in tests_arr {
+            let Some(name) = entry.get("name").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let explicit_path = entry
+                .get("path")
+                .and_then(toml::Value::as_str)
+                .map(normalize_manifest_rel);
+            let default_path = format!("tests/{}.rs", name);
+            if explicit_path.as_deref() == Some(norm_rel.as_str()) || norm_rel == default_path {
+                return vec!["--test".to_string(), name.to_string()];
+            }
+        }
+    }
+
+    // 2. Conventional integration tests: `tests/<stem>.rs` or `tests/<subdir>/main.rs`
+    if let Some(after_tests) = norm_rel.strip_prefix("tests/") {
+        if !after_tests.contains('/') {
+            if let Some(stem) = Path::new(after_tests).file_stem().and_then(|s| s.to_str()) {
+                return vec!["--test".to_string(), stem.to_string()];
+            }
+        } else if let Some(subdir) = after_tests.strip_suffix("/main.rs")
+            && !subdir.contains('/')
+            && !subdir.is_empty()
+        {
+            return vec!["--test".to_string(), subdir.to_string()];
+        }
+    }
+
+    // 3. Explicit [[bin]] match in Cargo.toml
+    let bins_arr = manifest_doc
+        .and_then(|d| d.get("bin"))
+        .and_then(toml::Value::as_array);
+    if let Some(bins) = bins_arr {
+        for entry in bins {
+            let Some(name) = entry.get("name").and_then(toml::Value::as_str) else {
+                continue;
+            };
+            let explicit_path = entry
+                .get("path")
+                .and_then(toml::Value::as_str)
+                .map(normalize_manifest_rel);
+            if explicit_path.as_deref() == Some(norm_rel.as_str()) {
+                return vec!["--bin".to_string(), name.to_string()];
+            }
+        }
+    }
+
+    // 4. Conventional extra binaries: `src/bin/<stem>.rs` or `src/bin/<dir>/main.rs`
+    if let Some(after_bin) = norm_rel.strip_prefix("src/bin/") {
+        if !after_bin.contains('/') {
+            if let Some(stem) = Path::new(after_bin).file_stem().and_then(|s| s.to_str()) {
+                return vec!["--bin".to_string(), stem.to_string()];
+            }
+        } else if let Some(subdir) = after_bin.strip_suffix("/main.rs")
+            && !subdir.contains('/')
+            && !subdir.is_empty()
+        {
+            return vec!["--bin".to_string(), subdir.to_string()];
+        }
+    }
+
+    let has_lib = manifest_doc.and_then(|d| d.get("lib")).is_some()
+        || manifest_dir.join("src").join("lib.rs").is_file();
+
+    let primary_bin_name = bins_arr
+        .and_then(|bins| {
+            bins.iter()
+                .find(|entry| {
+                    entry
+                        .get("path")
+                        .and_then(toml::Value::as_str)
+                        .map(normalize_manifest_rel)
+                        .as_deref()
+                        == Some("src/main.rs")
+                })
+                .and_then(|e| e.get("name"))
+                .and_then(toml::Value::as_str)
+                .map(ToString::to_string)
+        })
+        .or_else(|| {
+            if manifest_dir.join("src").join("main.rs").is_file() {
+                pkg_name.map(ToString::to_string)
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            bins_arr.and_then(|bins| {
+                bins.first()
+                    .and_then(|e| e.get("name"))
+                    .and_then(toml::Value::as_str)
+                    .map(ToString::to_string)
+            })
+        });
+
+    // 5. `src/main.rs` always targets the binary (even in mixed lib+bin crates)
+    if norm_rel == "src/main.rs"
+        && let Some(bin_name) = primary_bin_name
+    {
+        return vec!["--bin".to_string(), bin_name];
+    }
+
+    // 6. Library target if the crate actually defines a `[lib]` or `src/lib.rs`
+    if has_lib {
+        return vec!["--lib".to_string()];
+    }
+
+    // 7. Bin-only crate (no `[lib]` / `src/lib.rs`) — use `--bin <name>` so Cargo never fails with
+    //    `no library targets found`
+    if let Some(bin_name) = primary_bin_name {
+        return vec!["--bin".to_string(), bin_name];
+    }
+
+    Vec::new()
+}
+
+pub(crate) fn is_safe_rust_selector(selector: &str) -> bool {
+    !selector.is_empty()
+        && !selector.starts_with('-')
+        && selector
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | ':' | '-'))
+}
+
+pub(crate) fn build_rust_cargo_test_plan(
+    run_root: &Path,
+    safe_file_rel: &str,
+    selector_part: &str,
+) -> RustCargoTestPlan {
+    let clean_root = strip_windows_verbatim_prefix(run_root.to_path_buf());
+    let selector = if is_safe_rust_selector(selector_part) {
+        Some(selector_part.to_string())
+    } else {
+        None
+    };
+
+    let Some(manifest_dir) = find_nearest_cargo_manifest_dir(&clean_root, safe_file_rel) else {
+        return RustCargoTestPlan {
+            cwd: clean_root.clone(),
+            manifest_dir: clean_root,
+            package_name: None,
+            target_args: Vec::new(),
+            selector,
+        };
+    };
+
+    let manifest_doc = fs::read_to_string(manifest_dir.join("Cargo.toml"))
+        .ok()
+        .and_then(|raw| toml::from_str::<toml::Value>(&raw).ok());
+    let pkg_name = manifest_doc
+        .as_ref()
+        .and_then(|d| d.get("package"))
+        .and_then(|p| p.get("name"))
+        .and_then(toml::Value::as_str)
+        .map(ToString::to_string);
+
+    let workspace_root = find_enclosing_workspace_root(&manifest_dir, &clean_root);
+    let (cwd, package_name) = match workspace_root {
+        Some(ws_root) => (ws_root, pkg_name.clone()),
+        None => (manifest_dir.clone(), None),
+    };
+
+    let file_abs = clean_root.join(safe_file_rel);
+    let rel_to_manifest = file_abs
+        .strip_prefix(&manifest_dir)
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|_| safe_file_rel.to_string());
+
+    let target_args = resolve_rust_target_args(
+        &manifest_dir,
+        manifest_doc.as_ref(),
+        pkg_name.as_deref(),
+        &rel_to_manifest,
+    );
+
+    RustCargoTestPlan {
+        cwd,
+        manifest_dir,
+        package_name,
+        target_args,
+        selector,
+    }
+}
+
+/// Detects when `cargo test` executed 0 tests across all executed test suites.
+///
+/// Ignores `Doc-tests ...` `running 0 tests` suites when unit/integration suites ran >0 tests,
+/// and returns `true` when total executed tests == 0.
+pub(crate) fn rust_output_ran_zero_tests(output: &str) -> bool {
+    let mut in_doctests = false;
+    let mut saw_any_running = false;
+    let mut any_total = 0usize;
+    let mut saw_non_doc_running = false;
+    let mut non_doc_total = 0usize;
+
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("Doc-tests ") {
+            in_doctests = true;
+            continue;
+        }
+        if trimmed.starts_with("Running ") {
+            in_doctests = false;
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("running ")
+            && let Some(count_str) = rest
+                .strip_suffix(" tests")
+                .or_else(|| rest.strip_suffix(" test"))
+            && let Ok(count) = count_str.trim().parse::<usize>()
+        {
+            saw_any_running = true;
+            any_total = any_total.saturating_add(count);
+            if !in_doctests {
+                saw_non_doc_running = true;
+                non_doc_total = non_doc_total.saturating_add(count);
+            }
+        }
+    }
+
+    if saw_non_doc_running {
+        non_doc_total == 0 && any_total == 0
+    } else if saw_any_running {
+        any_total == 0
+    } else {
+        false
+    }
+}
+
+pub(crate) fn resolve_rust_mut_target_dir(
+    orig_repo: &Path,
+    target_dir_override: Option<&Path>,
+) -> PathBuf {
+    if let Some(dir) = target_dir_override {
+        return strip_windows_verbatim_prefix(dir.to_path_buf());
+    }
+    if let Some(env_override) = std::env::var_os("REBUT_CARGO_MUT_TARGET_DIR")
+        && !env_override.is_empty()
+    {
+        return strip_windows_verbatim_prefix(PathBuf::from(env_override));
+    }
+    strip_windows_verbatim_prefix(rebut_dot_dir(orig_repo).join("mut_target"))
+}
+
+/// Runs a single warmup `cargo test --no-run` pass into `.rebut/mut_target` (with compile timeout
+/// `>= 180s`, under `.rebut/.cargo_mut_target.lock` acquired before starting the timer, and with
+/// preserved `CARGO_ENCODED_RUSTFLAGS` + `--cap-lints=allow`) so subsequent sandbox baseline /
+/// Entry-Trap / mutant runs reuse compiled dependencies without touching the user's live `target/`.
+#[allow(dead_code)]
+pub(crate) fn warmup_rust_mut_target(
+    run_root: &Path,
+    orig_repo: &Path,
+    test_target: &str,
+    runners_cfg: &RunnersConfig,
+    timeout_override_ms: Option<u64>,
+) -> (bool, i32, String) {
+    let trimmed_target = test_target.trim();
+    let mut parts = trimmed_target.splitn(2, "::");
+    let file_part = parts.next().unwrap_or(trimmed_target);
+    let selector_part = parts.next().unwrap_or("");
+    let Some(safe_file_rel) = sanitize_repo_relative_path(run_root, file_part) else {
+        return (
+            false,
+            1,
+            format!(
+                "Security boundary violation: rejected unsafe test_target '{}'",
+                test_target
+            ),
+        );
+    };
+
+    if let Err(err) = ensure_sandbox_cargo_paths_rewritten(run_root, orig_repo) {
+        return (false, 1, err);
+    }
+
+    let plan = build_rust_cargo_test_plan(run_root, &safe_file_rel, selector_part);
+    let warmup_args = plan.build_warmup_args();
+    let mut_target = resolve_rust_mut_target_dir(orig_repo, None);
+    ensure_rebut_gitignore(orig_repo);
+    if let Err(e) = fs::create_dir_all(&mut_target) {
+        return (
+            false,
+            1,
+            format!(
+                "Failed to create Cargo mutation target dir '{}': {}",
+                mut_target.display(),
+                e
+            ),
+        );
+    }
+
+    let encoded_rustflags = build_cargo_encoded_rustflags(&plan.manifest_dir, run_root);
+
+    // CRITICAL: Acquire `.cargo_mut_target.lock` BEFORE starting the execution timer!
+    let _cargo_lock = match FileLockGuard::try_acquire(orig_repo, ".cargo_mut_target.lock") {
+        Ok(guard) => guard,
+        Err(err) => {
+            return (
+                false,
+                1,
+                format!("Failed to acquire Cargo mutation target lock: {}", err),
+            );
+        }
+    };
+
+    let mut cmd = build_resolved_command("cargo", &warmup_args);
+    cmd.current_dir(&plan.cwd)
+        .env("CARGO_TARGET_DIR", &mut_target)
+        .env("CARGO_ENCODED_RUSTFLAGS", &encoded_rustflags)
+        .env_remove("RUSTFLAGS");
+
+    let warmup_timeout_ms = timeout_override_ms
+        .unwrap_or_else(|| runners_cfg.max_timeout_ms.max(MIN_CARGO_WARMUP_TIMEOUT_MS));
+    run_cmd_with_timeout(&mut cmd, warmup_timeout_ms)
+}
+
+// ---------------------------------------------------------------------------
+// Go Tier-1 Helpers
+// ---------------------------------------------------------------------------
 
 pub(crate) fn select_go_gomaxprocs_and_race(
     go_test_src: &str,
@@ -311,6 +1216,317 @@ pub(crate) fn is_go_race_cgo_unavailable_error(output: &str) -> bool {
         || (lower.contains("race") && lower.contains("cgo"))
         || (lower.contains("gcc") && lower.contains("executable file not found"))
 }
+
+/// Walks upward from `safe_file_rel`'s directory up to `run_root` (inclusive) to find the
+/// nearest directory containing `go.mod`.
+pub(crate) fn find_nearest_go_mod_dir(run_root: &Path, safe_file_rel: &str) -> Option<PathBuf> {
+    let clean_root = strip_windows_verbatim_prefix(run_root.to_path_buf());
+    let file_abs = clean_root.join(safe_file_rel);
+    let mut cur = file_abs.parent();
+    while let Some(dir) = cur {
+        if dir.join("go.mod").is_file() {
+            return Some(dir.to_path_buf());
+        }
+        if same_canonical_dir(dir, &clean_root) || !path_is_within_root(dir, &clean_root) {
+            break;
+        }
+        cur = dir.parent();
+    }
+    if clean_root.join("go.mod").is_file() {
+        Some(clean_root)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GoTestPlan {
+    pub(crate) cwd: PathBuf,
+    pub(crate) pkg_arg: String,
+    pub(crate) has_go_mod: bool,
+    pub(crate) set_go111module_off: bool,
+    pub(crate) args: Vec<String>,
+    pub(crate) gomaxprocs: &'static str,
+    pub(crate) wants_race: bool,
+}
+
+fn is_safe_go_selector(selector: &str) -> bool {
+    !selector.is_empty()
+        && !selector.starts_with('-')
+        && selector
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '/' | '.' | '-'))
+}
+
+pub(crate) fn build_go_test_plan(
+    run_root: &Path,
+    safe_file_rel: &str,
+    selector_part: &str,
+    extra_args: Option<&str>,
+    phase: RunnerPhase,
+    use_race: bool,
+) -> GoTestPlan {
+    let clean_root = strip_windows_verbatim_prefix(run_root.to_path_buf());
+    let file_abs = clean_root.join(safe_file_rel);
+    let file_dir = file_abs.parent().unwrap_or(&clean_root);
+
+    let go_mod_dir = find_nearest_go_mod_dir(&clean_root, safe_file_rel);
+    let has_go_mod = go_mod_dir.is_some();
+    let cwd = go_mod_dir.unwrap_or_else(|| clean_root.clone());
+
+    let pkg_arg = file_dir
+        .strip_prefix(&cwd)
+        .ok()
+        .and_then(|rel| rel.to_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("./{}", s.replace('\\', "/")))
+        .unwrap_or_else(|| ".".to_string());
+
+    let go_src = fs::read_to_string(&file_abs).unwrap_or_default();
+    let (gomaxprocs, wants_race) = select_go_gomaxprocs_and_race(&go_src, extra_args);
+
+    let run_filter = if is_safe_go_selector(selector_part) {
+        if selector_part.contains('/') {
+            let anchored: Vec<String> = selector_part
+                .split('/')
+                .filter(|seg| !seg.is_empty())
+                .map(|seg| format!("^{}$", regex::escape(seg)))
+                .collect();
+            if anchored.is_empty() {
+                None
+            } else {
+                Some(anchored.join("/"))
+            }
+        } else {
+            Some(format!("^{}$", regex::escape(selector_part)))
+        }
+    } else {
+        let mut go_test_fns: Vec<String> = Vec::new();
+        for line in go_src.lines() {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("func Test") {
+                let suffix: String = rest
+                    .chars()
+                    .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
+                    .collect();
+                go_test_fns.push(format!("Test{}", suffix));
+            }
+        }
+        if go_test_fns.is_empty() {
+            None
+        } else {
+            Some(format!("^({})$", go_test_fns.join("|")))
+        }
+    };
+
+    let mut args = vec!["test".to_string(), "-count=1".to_string()];
+    if phase.is_mutation_or_probe() {
+        args.push("-vet=off".to_string());
+    }
+    if use_race {
+        args.push("-race".to_string());
+    }
+    args.push(pkg_arg.clone());
+    if let Some(rf) = run_filter {
+        args.push("-run".to_string());
+        args.push(rf);
+    }
+
+    GoTestPlan {
+        cwd,
+        pkg_arg,
+        has_go_mod,
+        set_go111module_off: !has_go_mod,
+        args,
+        gomaxprocs,
+        wants_race,
+    }
+}
+
+/// Detects Go 0-test runs (`[no test files]`, `[no tests to run]`, or
+/// `testing: warning: no tests to run` with zero passing tests).
+pub(crate) fn go_output_ran_zero_tests(output: &str) -> bool {
+    let mut has_dash_pass = false;
+    let mut real_ok_lines = 0usize;
+    let mut no_test_warnings = 0usize;
+    let mut has_no_test_files = false;
+    let mut has_bracket_no_tests = false;
+
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("--- PASS:") {
+            has_dash_pass = true;
+        }
+        if trimmed.contains("testing: warning: no tests to run") {
+            no_test_warnings += 1;
+        }
+        if trimmed.contains("[no test files]") {
+            has_no_test_files = true;
+        }
+        if trimmed.contains("[no tests to run]") {
+            has_bracket_no_tests = true;
+        }
+        if (trimmed.starts_with("ok ") || trimmed.starts_with("ok\t"))
+            && !trimmed.contains("[no tests to run]")
+            && !trimmed.contains("[no test files]")
+        {
+            real_ok_lines += 1;
+        }
+    }
+
+    if has_dash_pass {
+        return false;
+    }
+    if no_test_warnings > 0 {
+        return real_ok_lines <= no_test_warnings;
+    }
+    if has_no_test_files || has_bracket_no_tests {
+        return real_ok_lines == 0;
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// TS/JS Tier-1 Helpers
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NodeRunnerPlan {
+    pub(crate) bin: PathBuf,
+    pub(crate) runner_name: &'static str,
+    pub(crate) cwd: PathBuf,
+    pub(crate) args: Vec<String>,
+}
+
+fn resolve_local_node_bin_in_dir(dir: &Path, name: &str) -> Option<PathBuf> {
+    let bin_dir = dir.join("node_modules").join(".bin");
+    #[cfg(windows)]
+    let candidates = [
+        bin_dir.join(format!("{}.cmd", name)),
+        bin_dir.join(format!("{}.exe", name)),
+        bin_dir.join(name),
+    ];
+    #[cfg(not(windows))]
+    let candidates = [bin_dir.join(name)];
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+/// Walks upward from `safe_file_rel`'s directory up to `run_root` (inclusive) to find the
+/// nearest `node_modules/.bin/<runner>` matching any runner in `names` (priority order within
+/// each directory). Returns `(runner_name, bin_path, owner_dir)`.
+pub(crate) fn resolve_node_bin_upward(
+    run_root: &Path,
+    safe_file_rel: &str,
+    names: &[&'static str],
+) -> Option<(&'static str, PathBuf, PathBuf)> {
+    let clean_root = strip_windows_verbatim_prefix(run_root.to_path_buf());
+    let file_abs = clean_root.join(safe_file_rel);
+    let mut cur = file_abs.parent();
+    while let Some(dir) = cur {
+        for &name in names {
+            if let Some(bin) = resolve_local_node_bin_in_dir(dir, name) {
+                return Some((name, bin, dir.to_path_buf()));
+            }
+        }
+        if same_canonical_dir(dir, &clean_root) || !path_is_within_root(dir, &clean_root) {
+            break;
+        }
+        cur = dir.parent();
+    }
+    for &name in names {
+        if let Some(bin) = resolve_local_node_bin_in_dir(&clean_root, name) {
+            return Some((name, bin, clean_root));
+        }
+    }
+    None
+}
+
+fn is_safe_node_selector(selector: &str) -> bool {
+    let trimmed = selector.trim();
+    !trimmed.is_empty()
+        && !trimmed.starts_with('-')
+        && !trimmed.contains('\0')
+        && !trimmed.contains('\r')
+        && !trimmed.contains('\n')
+}
+
+pub(crate) fn build_js_ts_runner_plan(
+    run_root: &Path,
+    safe_file_rel: &str,
+    selector_part: &str,
+    is_ts: bool,
+) -> Option<NodeRunnerPlan> {
+    let clean_root = strip_windows_verbatim_prefix(run_root.to_path_buf());
+    let file_abs = clean_root.join(safe_file_rel);
+    let selector = is_safe_node_selector(selector_part).then(|| selector_part.trim().to_string());
+
+    if let Some((runner_name, bin, owner_dir)) =
+        resolve_node_bin_upward(&clean_root, safe_file_rel, &["vitest", "jest", "mocha"])
+    {
+        let rel_file = file_abs
+            .strip_prefix(&owner_dir)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| safe_file_rel.replace('\\', "/"));
+
+        let args = match runner_name {
+            "vitest" => {
+                let mut a = vec!["run".to_string(), rel_file];
+                if let Some(sel) = selector {
+                    a.push("-t".to_string());
+                    a.push(sel);
+                }
+                a
+            }
+            "jest" => {
+                let mut a = Vec::new();
+                if let Some(sel) = selector {
+                    a.push("-t".to_string());
+                    a.push(sel);
+                }
+                a.push("--".to_string());
+                a.push(rel_file);
+                a
+            }
+            "mocha" => {
+                let mut a = vec![rel_file];
+                if let Some(sel) = selector {
+                    a.push("--grep".to_string());
+                    a.push(sel);
+                }
+                a
+            }
+            _ => vec![rel_file],
+        };
+        return Some(NodeRunnerPlan {
+            bin,
+            runner_name,
+            cwd: owner_dir,
+            args,
+        });
+    }
+
+    if is_ts
+        && let Some((runner_name, bin, owner_dir)) =
+            resolve_node_bin_upward(&clean_root, safe_file_rel, &["tsx", "ts-node"])
+    {
+        let rel_file = file_abs
+            .strip_prefix(&owner_dir)
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| safe_file_rel.replace('\\', "/"));
+        return Some(NodeRunnerPlan {
+            bin,
+            runner_name,
+            cwd: owner_dir,
+            args: vec![rel_file],
+        });
+    }
+
+    None
+}
+
+// ---------------------------------------------------------------------------
+// Generic / Tier-2 Tooling Helpers
+// ---------------------------------------------------------------------------
 
 fn extract_rebut_compile_sources(repo_path: &Path, safe_file_rel: &str) -> Vec<String> {
     let mut extra = Vec::new();
@@ -431,16 +1647,20 @@ fn split_shell_like_args(raw: &str) -> Vec<String> {
     tokens
 }
 
-fn resolve_python_bin(run_root: &Path) -> String {
-    let venv_candidates = [
-        run_root.join(".venv").join("Scripts").join("python.exe"),
-        run_root.join(".venv").join("bin").join("python"),
-        run_root.join("venv").join("Scripts").join("python.exe"),
-        run_root.join("venv").join("bin").join("python"),
-    ];
-    for cand in venv_candidates {
-        if cand.is_file() {
-            return cand.to_string_lossy().to_string();
+fn resolve_python_bin(run_root: &Path, config_root: &Path) -> String {
+    for base in [run_root, config_root] {
+        let venv_candidates = [
+            base.join(".venv").join("Scripts").join("python.exe"),
+            base.join(".venv").join("bin").join("python"),
+            base.join("venv").join("Scripts").join("python.exe"),
+            base.join("venv").join("bin").join("python"),
+        ];
+        for cand in venv_candidates {
+            if cand.is_file() {
+                return strip_windows_verbatim_prefix(cand)
+                    .to_string_lossy()
+                    .to_string();
+            }
         }
     }
     if let Some(p) = resolve_on_path("python") {
@@ -450,24 +1670,6 @@ fn resolve_python_bin(run_root: &Path) -> String {
         return p.to_string_lossy().to_string();
     }
     "python".to_string()
-}
-
-fn resolve_local_node_bin(run_root: &Path, name: &str) -> Option<PathBuf> {
-    #[cfg(windows)]
-    let candidates = [
-        run_root
-            .join("node_modules")
-            .join(".bin")
-            .join(format!("{}.cmd", name)),
-        run_root
-            .join("node_modules")
-            .join(".bin")
-            .join(format!("{}.exe", name)),
-        run_root.join("node_modules").join(".bin").join(name),
-    ];
-    #[cfg(not(windows))]
-    let candidates = [run_root.join("node_modules").join(".bin").join(name)];
-    candidates.into_iter().find(|p| p.is_file())
 }
 
 fn resolve_java_tool(tool: &str) -> String {
@@ -569,6 +1771,12 @@ fn resolve_go_bin() -> String {
     "go".to_string()
 }
 
+// ---------------------------------------------------------------------------
+// Main Runner Entrypoints
+// ---------------------------------------------------------------------------
+
+/// Executes the configured language test runner (backwards-compatible wrapper for callers that
+/// do not yet pass explicit `RunnerPhase` and `Option<&MutationSandbox>`).
 pub(crate) fn run_test_runner_with_config(
     run_root: &Path,
     config_root: &Path,
@@ -576,6 +1784,35 @@ pub(crate) fn run_test_runner_with_config(
     extra_args: Option<&str>,
     runners_cfg: &RunnersConfig,
     timeout_override_ms: Option<u64>,
+) -> (bool, i32, String) {
+    let inferred_phase = if same_canonical_dir(run_root, config_root) {
+        RunnerPhase::Baseline
+    } else {
+        RunnerPhase::Mutant
+    };
+    run_test_runner_with_phase(
+        run_root,
+        config_root,
+        test_target,
+        extra_args,
+        runners_cfg,
+        timeout_override_ms,
+        inferred_phase,
+        None,
+    )
+}
+
+/// Phase- and sandbox-aware test runner entrypoint ready for Stage 2C wiring.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_test_runner_with_phase(
+    run_root: &Path,
+    config_root: &Path,
+    test_target: &str,
+    extra_args: Option<&str>,
+    runners_cfg: &RunnersConfig,
+    timeout_override_ms: Option<u64>,
+    phase: RunnerPhase,
+    sandbox: Option<&MutationSandbox>,
 ) -> (bool, i32, String) {
     let trimmed_target = test_target.trim();
     let mut parts = trimmed_target.splitn(2, "::");
@@ -622,11 +1859,11 @@ pub(crate) fn run_test_runner_with_config(
     let lang_key = match ext.as_str() {
         "py" => "python",
         "js" | "mjs" | "cjs" => "javascript",
-        "ts" | "tsx" | "jsx" => "typescript",
+        "ts" | "tsx" | "jsx" | "mts" | "cts" => "typescript",
         "java" => "java",
         "cs" => "csharp",
         "c" => "c",
-        "cpp" | "cc" => "cpp",
+        "cpp" | "cc" | "cxx" => "cpp",
         "go" => "go",
         "rs" => "rust",
         _ => ext.as_str(),
@@ -673,48 +1910,22 @@ pub(crate) fn run_test_runner_with_config(
             let mut cmd = build_resolved_command(prog, &final_args);
             cmd.current_dir(run_root);
             if lang_key == "python" {
-                cmd.env("PYTHONPATH", build_safe_pythonpath(run_root, true));
-                cmd.env("PYTHONDONTWRITEBYTECODE", "1");
+                let py_env = build_python_runner_env(run_root, config_root, true, sandbox);
+                apply_python_env(&mut cmd, &py_env);
             }
             return run_cmd_with_timeout(&mut cmd, timeout_for(runners_cfg.min_timeout_ms));
         }
     }
 
     match ext.as_str() {
-        "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" => {
+        "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" | "mts" | "cts" => {
             let to_ms = timeout_for(runners_cfg.min_timeout_ms);
-            let is_ts = matches!(ext.as_str(), "ts" | "tsx" | "jsx");
-            if let Some(vitest_bin) = resolve_local_node_bin(run_root, "vitest") {
-                let mut c = build_resolved_command(
-                    &vitest_bin.to_string_lossy(),
-                    &["run".to_string(), safe_file_rel.clone()],
-                );
-                c.current_dir(run_root);
-                run_cmd_with_timeout(&mut c, to_ms)
-            } else if let Some(jest_bin) = resolve_local_node_bin(run_root, "jest") {
-                let mut c = build_resolved_command(
-                    &jest_bin.to_string_lossy(),
-                    &["--".to_string(), safe_file_rel.clone()],
-                );
-                c.current_dir(run_root);
-                run_cmd_with_timeout(&mut c, to_ms)
-            } else if is_ts
-                && let Some(tsx_bin) = resolve_local_node_bin(run_root, "tsx")
+            let is_ts = matches!(ext.as_str(), "ts" | "tsx" | "jsx" | "mts" | "cts");
+            if let Some(plan) =
+                build_js_ts_runner_plan(run_root, &safe_file_rel, selector_part, is_ts)
             {
-                let mut c = build_resolved_command(
-                    &tsx_bin.to_string_lossy(),
-                    std::slice::from_ref(&safe_file_rel),
-                );
-                c.current_dir(run_root);
-                run_cmd_with_timeout(&mut c, to_ms)
-            } else if is_ts
-                && let Some(ts_node_bin) = resolve_local_node_bin(run_root, "ts-node")
-            {
-                let mut c = build_resolved_command(
-                    &ts_node_bin.to_string_lossy(),
-                    std::slice::from_ref(&safe_file_rel),
-                );
-                c.current_dir(run_root);
+                let mut c = build_resolved_command(&plan.bin.to_string_lossy(), &plan.args);
+                c.current_dir(&plan.cwd);
                 run_cmd_with_timeout(&mut c, to_ms)
             } else {
                 let test_txt =
@@ -723,12 +1934,15 @@ pub(crate) fn run_test_runner_with_config(
                 let mut c = Command::new("node");
                 if uses_node_test {
                     c.arg("--test");
+                    if is_safe_node_selector(selector_part) {
+                        c.arg(format!("--test-name-pattern={}", selector_part.trim()));
+                    }
                 }
                 c.arg(&safe_file_rel).current_dir(run_root);
                 run_cmd_with_timeout(&mut c, to_ms)
             }
         }
-        "c" | "cpp" | "cc" => {
+        "c" | "cpp" | "cc" | "cxx" => {
             if run_root.join("build").join("CTestTestfile.cmake").is_file()
                 && resolve_on_path("ctest").is_some()
             {
@@ -762,7 +1976,7 @@ pub(crate) fn run_test_runner_with_config(
                 c.args(["-O0", "-I."]);
                 c
             } else {
-                let py_bin = resolve_python_bin(run_root);
+                let py_bin = resolve_python_bin(run_root, config_root);
                 let subcmd = if ext == "c" { "cc" } else { "c++" };
                 let mut c = Command::new(py_bin);
                 c.args(["-m", "ziglang", subcmd, "-O0", "-I."]);
@@ -1038,54 +2252,39 @@ pub(crate) fn run_test_runner_with_config(
             }
         }
         "go" => {
-            let pkg_dir = Path::new(&safe_file_rel)
-                .parent()
-                .and_then(|p| p.to_str())
-                .filter(|s| !s.is_empty())
-                .map(|s| format!("./{}", s.replace('\\', "/")))
-                .unwrap_or_else(|| ".".to_string());
             let go_bin = resolve_go_bin();
-            let go_cache = std::env::temp_dir().join("go_cache");
             let go_path = std::env::temp_dir().join("go_path");
-            let go_src = fs::read_to_string(run_root.join(&safe_file_rel)).unwrap_or_default();
-            let mut go_test_fns: Vec<String> = Vec::new();
-            for line in go_src.lines() {
-                let t = line.trim();
-                if let Some(rest) = t.strip_prefix("func Test") {
-                    let suffix: String = rest
-                        .chars()
-                        .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
-                        .collect();
-                    go_test_fns.push(format!("Test{}", suffix));
-                }
-            }
-            let (gomaxprocs, wants_race) = select_go_gomaxprocs_and_race(&go_src, extra_args);
-            let has_go_mod = run_root.join("go.mod").exists();
-            let run_filter = if go_test_fns.is_empty() {
-                None
-            } else {
-                Some(format!("^({})$", go_test_fns.join("|")))
-            };
+            let base_plan = build_go_test_plan(
+                run_root,
+                &safe_file_rel,
+                selector_part,
+                extra_args,
+                phase,
+                false,
+            );
 
             let build_go_cmd = |use_race: bool| -> Command {
-                let mut cmd = Command::new(&go_bin);
-                cmd.arg("test");
-                if use_race {
-                    cmd.arg("-race");
-                }
-                cmd.arg(&pkg_dir);
-                if let Some(ref rf) = run_filter {
-                    cmd.args(["-run", rf]);
-                }
-                if !has_go_mod {
+                let plan = if use_race {
+                    build_go_test_plan(
+                        run_root,
+                        &safe_file_rel,
+                        selector_part,
+                        extra_args,
+                        phase,
+                        true,
+                    )
+                } else {
+                    base_plan.clone()
+                };
+                let mut cmd = build_resolved_command(&go_bin, &plan.args);
+                if plan.set_go111module_off {
                     cmd.env("GO111MODULE", "off");
                 }
-                cmd.env("GOMAXPROCS", gomaxprocs).current_dir(run_root);
-                if std::env::var_os("GOCACHE").is_none() {
-                    cmd.env("GOCACHE", &go_cache);
-                }
-                // Preserve developer's GOPATH / GOMODCACHE on real module repos
-                if !has_go_mod
+                cmd.env("GOMAXPROCS", plan.gomaxprocs)
+                    .current_dir(&plan.cwd);
+                // Preserve system GOCACHE (never override it with a temp dir) and preserve
+                // developer's GOPATH / GOMODCACHE on real module repos.
+                if !plan.has_go_mod
                     && std::env::var_os("GOPATH").is_none()
                     && std::env::var_os("GOMODCACHE").is_none()
                 {
@@ -1097,7 +2296,7 @@ pub(crate) fn run_test_runner_with_config(
             static GO_RACE_CGO_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
             const GO_RACE_FALLBACK_NOTE: &str = "\n[rebut note: go test -race unavailable without CGO/C compiler; fell back to GOMAXPROCS=4 execution]";
 
-            if wants_race {
+            let mut res = if base_plan.wants_race {
                 if GO_RACE_CGO_UNAVAILABLE.load(Ordering::Relaxed) {
                     let mut fb_cmd = build_go_cmd(false);
                     let mut fb_res = run_cmd_with_timeout(&mut fb_cmd, timeout_for(25_000));
@@ -1119,63 +2318,82 @@ pub(crate) fn run_test_runner_with_config(
             } else {
                 let mut c = build_go_cmd(false);
                 run_cmd_with_timeout(&mut c, timeout_for(25_000))
+            };
+
+            if phase == RunnerPhase::Baseline && res.0 && go_output_ran_zero_tests(&res.2) {
+                res.0 = false;
+                res.1 = 1;
+                res.2.push_str(&format!(
+                    "\n[rebut error: go test ran 0 tests (check test target or selector '{}')]",
+                    trimmed_target
+                ));
             }
+            res
         }
         "rs" => {
-            let mut c_args = vec!["test".to_string(), "--quiet".to_string()];
-            if run_root.join("Cargo.toml").exists() {
-                let norm_rel = safe_file_rel.replace('\\', "/");
-                if let Some(after_tests) = norm_rel.strip_prefix("tests/") {
-                    if !after_tests.contains('/')
-                        && let Some(stem) = Path::new(after_tests)
-                            .file_stem()
-                            .and_then(|s| s.to_str())
-                    {
-                        c_args.push("--test".to_string());
-                        c_args.push(stem.to_string());
-                    }
-                } else if let Some(after_crates) = norm_rel.strip_prefix("crates/") {
-                    let parts: Vec<&str> = after_crates.split('/').collect();
-                    if parts.len() == 3
-                        && parts[1] == "tests"
-                        && let Some(stem) = Path::new(parts[2]).file_stem().and_then(|s| s.to_str())
-                    {
-                        c_args.push("-p".to_string());
-                        c_args.push(parts[0].to_string());
-                        c_args.push("--test".to_string());
-                        c_args.push(stem.to_string());
-                    }
-                }
-                if !selector_part.is_empty()
-                    && selector_part
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_')
-                {
-                    c_args.push(selector_part.to_string());
-                }
-            }
-            let mut c = Command::new("cargo");
-            c.args(&c_args)
-                .env("CARGO_BUILD_JOBS", "1")
-                .current_dir(run_root);
-            if std::env::var_os("CARGO_TARGET_DIR").is_none()
-                && (run_root != config_root || runners_cfg.sandbox)
+            let is_sandbox_run =
+                phase.is_mutation_or_probe() || !same_canonical_dir(run_root, config_root);
+
+            if is_sandbox_run
+                && let Err(err) = ensure_sandbox_cargo_paths_rewritten(run_root, config_root)
             {
-                let existing_target = config_root.join("target");
-                if existing_target.is_dir() {
-                    c.env("CARGO_TARGET_DIR", existing_target);
-                } else {
-                    ensure_rebut_gitignore(config_root);
-                    let mut_target = rebut_dot_dir(config_root).join("mut_target");
-                    let _ = fs::create_dir_all(&mut_target);
-                    c.env("CARGO_TARGET_DIR", mut_target);
-                }
+                return (false, 1, err);
             }
-            run_cmd_with_timeout(&mut c, timeout_for(25_000))
+
+            let plan = build_rust_cargo_test_plan(run_root, &safe_file_rel, selector_part);
+            let c_args = plan.build_test_args();
+            let mut c = build_resolved_command("cargo", &c_args);
+            c.current_dir(&plan.cwd);
+
+            let _cargo_lock = if is_sandbox_run {
+                let mut_target = resolve_rust_mut_target_dir(config_root, None);
+                ensure_rebut_gitignore(config_root);
+                if let Err(e) = fs::create_dir_all(&mut_target) {
+                    return (
+                        false,
+                        1,
+                        format!(
+                            "Failed to create Cargo mutation target dir '{}': {}",
+                            mut_target.display(),
+                            e
+                        ),
+                    );
+                }
+                let encoded_rustflags =
+                    build_cargo_encoded_rustflags(&plan.manifest_dir, run_root);
+                c.env("CARGO_TARGET_DIR", &mut_target)
+                    .env("CARGO_ENCODED_RUSTFLAGS", &encoded_rustflags)
+                    .env_remove("RUSTFLAGS");
+
+                // Acquire `.cargo_mut_target.lock` BEFORE starting the execution timer!
+                match FileLockGuard::try_acquire(config_root, ".cargo_mut_target.lock") {
+                    Ok(guard) => Some(guard),
+                    Err(err) => {
+                        return (
+                            false,
+                            1,
+                            format!("Failed to acquire Cargo mutation target lock: {}", err),
+                        );
+                    }
+                }
+            } else {
+                None
+            };
+
+            let mut res = run_cmd_with_timeout(&mut c, timeout_for(25_000));
+            if phase == RunnerPhase::Baseline && res.0 && rust_output_ran_zero_tests(&res.2) {
+                res.0 = false;
+                res.1 = 1;
+                res.2.push_str(&format!(
+                    "\n[rebut error: cargo test ran 0 tests (check test target or selector '{}')]",
+                    trimmed_target
+                ));
+            }
+            res
         }
         _ => {
-            let py_bin = resolve_python_bin(run_root);
-            let py_path_env = build_safe_pythonpath(run_root, false);
+            let py_bin = resolve_python_bin(run_root, config_root);
+            let py_env = build_python_runner_env(run_root, config_root, false, sandbox);
 
             let mut args: Vec<String> = vec![
                 "-B".to_string(),
@@ -1191,10 +2409,8 @@ pub(crate) fn run_test_runner_with_config(
 
             let to_ms = timeout_for(runners_cfg.min_timeout_ms);
             let mut c1 = Command::new(&py_bin);
-            c1.args(&args)
-                .env("PYTHONPATH", &py_path_env)
-                .env("PYTHONDONTWRITEBYTECODE", "1")
-                .current_dir(run_root);
+            c1.args(&args).current_dir(run_root);
+            apply_python_env(&mut c1, &py_env);
             let first = run_cmd_with_timeout(&mut c1, to_ms);
 
             if !first.0 && first.2.contains("PluginValidationError") {
@@ -1211,14 +2427,425 @@ pub(crate) fn run_test_runner_with_config(
                 retry_args.push("--".to_string());
                 retry_args.push(trimmed_target.to_string());
                 let mut c2 = Command::new(&py_bin);
-                c2.args(&retry_args)
-                    .env("PYTHONPATH", &py_path_env)
-                    .env("PYTHONDONTWRITEBYTECODE", "1")
-                    .current_dir(run_root);
+                c2.args(&retry_args).current_dir(run_root);
+                apply_python_env(&mut c2, &py_env);
                 run_cmd_with_timeout(&mut c2, to_ms)
             } else {
                 first
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_cargo_toml_rewrite_keeps_internal_and_rewrites_external_paths() {
+        let outer = tempdir().unwrap();
+        let outside_crate = outer.path().join("outside_dep");
+        fs::create_dir_all(outside_crate.join("src")).unwrap();
+        fs::write(
+            outside_crate.join("Cargo.toml"),
+            "[package]\nname = \"outside_dep\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+
+        let repo = outer.path().join("my_ws");
+        let app_dir = repo.join("crates/app");
+        let sibling_dir = repo.join("crates/sibling");
+        fs::create_dir_all(app_dir.join("src")).unwrap();
+        fs::create_dir_all(sibling_dir.join("src")).unwrap();
+        fs::write(
+            repo.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/app\", \"crates/sibling\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            sibling_dir.join("Cargo.toml"),
+            "[package]\nname = \"sibling\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(
+            app_dir.join("Cargo.toml"),
+            r#"[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+sibling = { path = "../sibling" }
+outside_dep = { path = "../../../outside_dep" }
+"#,
+        )
+        .unwrap();
+
+        let sandbox = MutationSandbox::create(&repo).expect("create sandbox");
+        let rewritten_count =
+            rewrite_sandbox_cargo_toml_paths(sandbox.path(), &repo).expect("rewrite");
+        assert_eq!(rewritten_count, 1);
+
+        let rewritten_raw =
+            fs::read_to_string(sandbox.path().join("crates/app/Cargo.toml")).unwrap();
+        let parsed: toml::Value = toml::from_str(&rewritten_raw).unwrap();
+        let deps = parsed["dependencies"].as_table().unwrap();
+
+        // Internal workspace sibling MUST stay relative!
+        assert_eq!(deps["sibling"]["path"].as_str(), Some("../sibling"));
+
+        // External dep MUST be rewritten to canonical stripped path!
+        let ext_path = deps["outside_dep"]["path"].as_str().unwrap();
+        assert!(
+            !ext_path.starts_with(r"\\?\"),
+            "External path must not contain Windows verbatim prefix: {}",
+            ext_path
+        );
+        let expected_ext = canonicalize_clean_or_raw(&outside_crate);
+        assert_eq!(PathBuf::from(ext_path), expected_ext);
+
+        // Live repo Cargo.toml MUST remain completely untouched!
+        let live_raw = fs::read_to_string(app_dir.join("Cargo.toml")).unwrap();
+        assert!(live_raw.contains("../../../outside_dep"));
+    }
+
+    #[test]
+    fn test_cargo_encoded_rustflags_preserves_env_and_cargo_config() {
+        let dir = tempdir().unwrap();
+        fs::create_dir_all(dir.path().join(".cargo")).unwrap();
+        fs::write(
+            dir.path().join(".cargo/config.toml"),
+            "[build]\nrustflags = [\"-C\", \"link-arg=-fuse-ld=lld\", \"--cfg\", \"tokio_unstable\"]\n",
+        )
+        .unwrap();
+
+        // 1. Neither env var set -> reads `.cargo/config.toml` + appends `--cap-lints=allow`
+        let from_cfg = build_cargo_encoded_rustflags_from(dir.path(), dir.path(), None, None);
+        assert_eq!(
+            from_cfg,
+            "-C\x1flink-arg=-fuse-ld=lld\x1f--cfg\x1ftokio_unstable\x1f--cap-lints=allow"
+        );
+
+        // 2. RUSTFLAGS set -> preserves RUSTFLAGS + appends `--cap-lints=allow`
+        let from_rf = build_cargo_encoded_rustflags_from(
+            dir.path(),
+            dir.path(),
+            None,
+            Some("-C opt-level=1 --cfg custom_flag"),
+        );
+        assert_eq!(
+            from_rf,
+            "-C\x1fopt-level=1\x1f--cfg\x1fcustom_flag\x1f--cap-lints=allow"
+        );
+
+        // 3. CARGO_ENCODED_RUSTFLAGS set -> preserves it (precedence over RUSTFLAGS & config)
+        let from_enc = build_cargo_encoded_rustflags_from(
+            dir.path(),
+            dir.path(),
+            Some("-C\x1fdebuginfo=1"),
+            Some("-C opt-level=3"),
+        );
+        assert_eq!(from_enc, "-C\x1fdebuginfo=1\x1f--cap-lints=allow");
+
+        // 4. Already ends with `--cap-lints=allow` -> no duplicate
+        let no_dup = build_cargo_encoded_rustflags_from(
+            dir.path(),
+            dir.path(),
+            Some("-C\x1fdebuginfo=1\x1f--cap-lints=allow"),
+            None,
+        );
+        assert_eq!(no_dup, "-C\x1fdebuginfo=1\x1f--cap-lints=allow");
+    }
+
+    #[test]
+    fn test_rust_cargo_test_plan_targets_and_selectors_and_zero_tests() {
+        // Bin-only crate
+        let bin_dir = tempdir().unwrap();
+        fs::create_dir_all(bin_dir.path().join("src")).unwrap();
+        fs::write(
+            bin_dir.path().join("Cargo.toml"),
+            "[package]\nname = \"solo_bin\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(bin_dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+        fs::write(bin_dir.path().join("src/helper.rs"), "pub fn h() {}\n").unwrap();
+
+        let bin_plan = build_rust_cargo_test_plan(bin_dir.path(), "src/main.rs", "tests::test_ok");
+        assert_eq!(bin_plan.target_args, vec!["--bin", "solo_bin"]);
+        assert_eq!(bin_plan.selector.as_deref(), Some("tests::test_ok"));
+        assert_eq!(
+            bin_plan.build_test_args(),
+            vec!["test", "--quiet", "--bin", "solo_bin", "tests::test_ok"]
+        );
+
+        let helper_plan = build_rust_cargo_test_plan(bin_dir.path(), "src/helper.rs", "");
+        assert_eq!(helper_plan.target_args, vec!["--bin", "solo_bin"]);
+
+        // Mixed lib + integration test in workspace
+        let ws_dir = tempdir().unwrap();
+        fs::create_dir_all(ws_dir.path().join("crates/core/src")).unwrap();
+        fs::create_dir_all(ws_dir.path().join("crates/core/tests")).unwrap();
+        fs::write(
+            ws_dir.path().join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/core\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            ws_dir.path().join("crates/core/Cargo.toml"),
+            "[package]\nname = \"my_core\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(ws_dir.path().join("crates/core/src/lib.rs"), "").unwrap();
+        fs::write(ws_dir.path().join("crates/core/tests/api_it.rs"), "").unwrap();
+
+        let lib_plan = build_rust_cargo_test_plan(
+            ws_dir.path(),
+            "crates/core/src/lib.rs",
+            "math::tests::test_add",
+        );
+        assert_eq!(lib_plan.package_name.as_deref(), Some("my_core"));
+        assert_eq!(lib_plan.target_args, vec!["--lib"]);
+        assert_eq!(
+            lib_plan.build_test_args(),
+            vec![
+                "test",
+                "--quiet",
+                "-p",
+                "my_core",
+                "--lib",
+                "math::tests::test_add"
+            ]
+        );
+        assert_eq!(
+            lib_plan.build_warmup_args(),
+            vec!["test", "--no-run", "-p", "my_core", "--lib"]
+        );
+
+        let it_plan =
+            build_rust_cargo_test_plan(ws_dir.path(), "crates/core/tests/api_it.rs", "test_get");
+        assert_eq!(it_plan.package_name.as_deref(), Some("my_core"));
+        assert_eq!(it_plan.target_args, vec!["--test", "api_it"]);
+
+        // 0-test detection
+        assert!(rust_output_ran_zero_tests(
+            "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored;\n"
+        ));
+        assert!(!rust_output_ran_zero_tests(
+            "running 2 tests\n..\ntest result: ok. 2 passed; 0 failed;\n\nDoc-tests foo\nrunning 0 tests\n"
+        ));
+        assert!(rust_output_ran_zero_tests(
+            "running 0 tests\n\nDoc-tests foo\nrunning 0 tests\n"
+        ));
+    }
+
+    #[test]
+    fn test_python_sandbox_env_prepends_pyshim_and_sets_redirect_vars() {
+        let dir = tempdir().unwrap();
+        fs::write(dir.path().join("app.py"), "def f(): return 1\n").unwrap();
+        let sb = MutationSandbox::create(dir.path()).expect("create sandbox");
+
+        let py_env = build_python_runner_env(sb.path(), dir.path(), false, Some(&sb));
+        let paths: Vec<PathBuf> = std::env::split_paths(&py_env.pythonpath).collect();
+        assert!(paths.len() >= 2);
+        assert_eq!(paths[0], sb.pyshim_dir().unwrap());
+        assert_eq!(paths[1], sb.path());
+
+        let orig = py_env
+            .extra_envs
+            .iter()
+            .find(|(k, _)| *k == "REBUT_ORIG_REPO")
+            .map(|(_, v)| v.as_str());
+        let sand = py_env
+            .extra_envs
+            .iter()
+            .find(|(k, _)| *k == "REBUT_SANDBOX_REPO")
+            .map(|(_, v)| v.as_str());
+        assert_eq!(orig, Some(sb.orig_repo().to_string_lossy().as_ref()));
+        assert_eq!(sand, Some(sb.path().to_string_lossy().as_ref()));
+
+        // Legacy fallback without explicit `&MutationSandbox` also detects sibling pyshim!
+        let legacy_env = build_python_runner_env(sb.path(), dir.path(), false, None);
+        let legacy_paths: Vec<PathBuf> = std::env::split_paths(&legacy_env.pythonpath).collect();
+        assert_eq!(legacy_paths[0], sb.pyshim_dir().unwrap());
+        assert_eq!(legacy_paths[1], sb.path());
+    }
+
+    #[test]
+    fn test_ts_upward_node_modules_bin_and_selector_and_extensions() {
+        let dir = tempdir().unwrap();
+        let pkg_a = dir.path().join("packages/pkg-a");
+        fs::create_dir_all(pkg_a.join("node_modules/.bin")).unwrap();
+        fs::create_dir_all(pkg_a.join("src")).unwrap();
+        fs::create_dir_all(pkg_a.join("tests")).unwrap();
+
+        let vitest_name = if cfg!(windows) {
+            "vitest.cmd"
+        } else {
+            "vitest"
+        };
+        let vitest_path = pkg_a.join("node_modules/.bin").join(vitest_name);
+        fs::write(&vitest_path, "@echo off\n").unwrap();
+        fs::write(pkg_a.join("tests/calc.test.mts"), "").unwrap();
+
+        let plan = build_js_ts_runner_plan(
+            dir.path(),
+            "packages/pkg-a/tests/calc.test.mts",
+            "adds numbers",
+            true,
+        )
+        .expect("should resolve pkg-a vitest upward");
+        assert_eq!(plan.runner_name, "vitest");
+        assert_eq!(plan.bin, strip_windows_verbatim_prefix(vitest_path));
+        assert_eq!(plan.cwd, strip_windows_verbatim_prefix(pkg_a));
+        assert_eq!(
+            plan.args,
+            vec!["run", "tests/calc.test.mts", "-t", "adds numbers"]
+        );
+    }
+
+    #[test]
+    fn test_go_nearest_go_mod_count1_vet_off_by_phase_and_zero_tests() {
+        let dir = tempdir().unwrap();
+        let svc = dir.path().join("services/billing");
+        let pkg = svc.join("pkg/calc");
+        fs::create_dir_all(&pkg).unwrap();
+        fs::write(svc.join("go.mod"), "module example.com/billing\n\ngo 1.22\n").unwrap();
+        fs::write(
+            pkg.join("calc_test.go"),
+            "package calc\nimport \"testing\"\nfunc TestAdd(t *testing.T) {}\n",
+        )
+        .unwrap();
+
+        // Baseline: nearest go.mod found -> NO GO111MODULE=off, HAS -count=1, NO -vet=off!
+        let base_plan = build_go_test_plan(
+            dir.path(),
+            "services/billing/pkg/calc/calc_test.go",
+            "",
+            None,
+            RunnerPhase::Baseline,
+            false,
+        );
+        assert!(base_plan.has_go_mod);
+        assert!(!base_plan.set_go111module_off);
+        assert_eq!(base_plan.cwd, strip_windows_verbatim_prefix(svc.clone()));
+        assert_eq!(base_plan.pkg_arg, "./pkg/calc");
+        assert!(base_plan.args.contains(&"-count=1".to_string()));
+        assert!(!base_plan.args.contains(&"-vet=off".to_string()));
+
+        // Probe: HAS -count=1 AND -vet=off!
+        let probe_plan = build_go_test_plan(
+            dir.path(),
+            "services/billing/pkg/calc/calc_test.go",
+            "",
+            None,
+            RunnerPhase::Probe,
+            false,
+        );
+        assert!(probe_plan.args.contains(&"-count=1".to_string()));
+        assert!(probe_plan.args.contains(&"-vet=off".to_string()));
+
+        // Mutant: HAS -count=1 AND -vet=off!
+        let mut_plan = build_go_test_plan(
+            dir.path(),
+            "services/billing/pkg/calc/calc_test.go",
+            "",
+            None,
+            RunnerPhase::Mutant,
+            false,
+        );
+        assert!(mut_plan.args.contains(&"-count=1".to_string()));
+        assert!(mut_plan.args.contains(&"-vet=off".to_string()));
+
+        // Standalone repo with NO go.mod -> sets GO111MODULE=off
+        let no_mod_dir = tempdir().unwrap();
+        fs::write(
+            no_mod_dir.path().join("math_test.go"),
+            "package math\nfunc TestSub(t *testing.T) {}\n",
+        )
+        .unwrap();
+        let no_mod_plan = build_go_test_plan(
+            no_mod_dir.path(),
+            "math_test.go",
+            "",
+            None,
+            RunnerPhase::Baseline,
+            false,
+        );
+        assert!(!no_mod_plan.has_go_mod);
+        assert!(no_mod_plan.set_go111module_off);
+        assert!(no_mod_plan.args.contains(&"-count=1".to_string()));
+
+        // Go 0-test detection
+        assert!(go_output_ran_zero_tests("?   \texample.com/pkg\t[no test files]\n"));
+        assert!(go_output_ran_zero_tests(
+            "testing: warning: no tests to run\nPASS\nok  \texample.com/pkg\t0.002s\n"
+        ));
+        assert!(go_output_ran_zero_tests(
+            "ok  \texample.com/pkg\t0.002s [no tests to run]\n"
+        ));
+        assert!(!go_output_ran_zero_tests("ok  \texample.com/pkg\t0.004s\n"));
+        assert!(!go_output_ran_zero_tests(
+            "=== RUN   TestAdd\n--- PASS: TestAdd (0.00s)\nPASS\nok  \texample.com/pkg\t0.004s\n"
+        ));
+    }
+
+    #[test]
+    fn test_warmup_rust_mut_target_and_phase_probe_execution() {
+        let dir = tempdir().unwrap();
+        let repo = dir.path().join("tiny_warmup_crate");
+        fs::create_dir_all(repo.join("src")).unwrap();
+        fs::write(
+            repo.join("Cargo.toml"),
+            "[package]\nname = \"tiny_warmup\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("src/lib.rs"),
+            "pub fn inc(x: i32) -> i32 { x + 1 }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn test_inc() { assert_eq!(super::inc(2), 3); }\n}\n",
+        )
+        .unwrap();
+
+        let sandbox = MutationSandbox::create(&repo).expect("sandbox");
+        let cfg = RunnersConfig::default();
+
+        let (warm_ok, warm_code, warm_out) = warmup_rust_mut_target(
+            sandbox.path(),
+            &repo,
+            "src/lib.rs::tests::test_inc",
+            &cfg,
+            None,
+        );
+        assert!(
+            warm_ok && warm_code == 0,
+            "warmup_rust_mut_target failed (code={}): {}",
+            warm_code,
+            warm_out
+        );
+        assert!(
+            rebut_dot_dir(&repo).join("mut_target").is_dir(),
+            "warmup must create .rebut/mut_target"
+        );
+        assert!(
+            !rebut_dot_dir(&repo).join(".cargo_mut_target.lock").exists(),
+            "warmup must release .cargo_mut_target.lock"
+        );
+
+        let (probe_ok, probe_code, probe_out) = run_test_runner_with_phase(
+            sandbox.path(),
+            &repo,
+            "src/lib.rs::tests::test_inc",
+            None,
+            &cfg,
+            Some(30_000),
+            RunnerPhase::Probe,
+            Some(&sandbox),
+        );
+        assert!(
+            probe_ok && probe_code == 0,
+            "Probe phase run against warmed mut_target failed (code={}): {}",
+            probe_code,
+            probe_out
+        );
     }
 }
