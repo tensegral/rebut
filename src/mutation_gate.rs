@@ -1464,7 +1464,24 @@ impl MicroMutationGate {
             };
         };
 
-        let cfg = RebutConfig::load(repo_path);
+        let cfg = match RebutConfig::load_strict(repo_path) {
+            Ok(c) => c,
+            Err(err) => {
+                crate::diag::warn("config", &err);
+                return MutationGateResult {
+                    status: "error".to_string(),
+                    mutation_gate_status: "error".to_string(),
+                    mutants_total: 0,
+                    mutants_killed: 0,
+                    mutants_survived: 0,
+                    mutation_score: 0.0,
+                    proof_grade: "FAILED".to_string(),
+                    message: format!("INVALID_REBUT_TOML: {}", err),
+                    details: Vec::new(),
+                    causal_reflexion: None,
+                };
+            }
+        };
         let abs_source = repo_path.join(&safe_source_rel);
         let Some(original_code) = read_bounded_source_file(&abs_source) else {
             return MutationGateResult {
@@ -1799,7 +1816,28 @@ impl MicroMutationGate {
                 };
             }
 
-        let cfg = RebutConfig::load(repo_path);
+        let cfg = match RebutConfig::load_strict(repo_path) {
+            Ok(c) => c,
+            Err(err) => {
+                crate::diag::warn("config", &err);
+                return VerifyProofResult {
+                    status: "error".to_string(),
+                    track: "rust_native".to_string(),
+                    proof_status: "fail".to_string(),
+                    proof_grade: "FAILED".to_string(),
+                    target_id: target_id.to_string(),
+                    test_target: test_target.to_string(),
+                    pytest_passed: false,
+                    pytest_returncode: 1,
+                    message: format!("INVALID_REBUT_TOML: {}", err),
+                    covered_fraction: 0.0,
+                    covered_lines: Vec::new(),
+                    covered_line_count: 0,
+                    function_line_count: 0,
+                    mutation_proof: None,
+                };
+            }
+        };
         let _repo_lock = if cfg.runners.sandbox {
             None
         } else {

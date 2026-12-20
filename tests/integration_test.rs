@@ -8050,7 +8050,6 @@ fn test_p1_11_crlf_paths_noisy_dirs_scan_and_toml_warnings() {
     assert!(sanitize_repo_relative_path(root, "../escape.py").is_none());
 
     // 4. CRLF test_file_sha256 parity + repo without `main` branch + verified fn filtered from `rebut scan` + invalid rebut.toml warning
-    fs::write(root.join("rebut.toml"), "[gate\nbroken_toml = ").unwrap();
     fs::write(
         root.join("src/env/cfg.py"),
         "def load_port() -> int:\n    return 8080\n",
@@ -8125,6 +8124,8 @@ fn test_p1_11_crlf_paths_noisy_dirs_scan_and_toml_warnings() {
         .current_dir(root)
         .output();
 
+    // Corrupt rebut.toml right before diagnostic `scan` so earlier `verify_proof` stays cleanly fail-closed
+    fs::write(root.join("rebut.toml"), "[gate\nbroken_toml = ").unwrap();
     let scan_res = scan_repository_changes_with_options(root, "main", "HEAD", true);
     assert_eq!(scan_res["status"], "success", "{}", scan_res);
     let missing = scan_res["missing_coverage"].as_array().unwrap();

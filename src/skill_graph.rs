@@ -1016,6 +1016,20 @@ pub fn bind_skill_with_symbol(
 
     let rsn = reason.unwrap_or("Explicit agent/developer binding");
     let _lock = FileLockGuard::acquire(repo_path, ".skill_graph.lock");
+    let toml_cfg_opt = if persist_to_toml && norm_sym.is_none() {
+        match RebutConfig::load_strict(repo_path) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                return json!({
+                    "status": "error",
+                    "code": "INVALID_REBUT_TOML",
+                    "message": format!("Refusing to overwrite malformed rebut.toml: {}", e),
+                });
+            }
+        }
+    } else {
+        None
+    };
     let mut store = load_skill_graph_store(repo_path);
     if let Some(existing) = store.bindings.iter_mut().find(|b| {
         b.skill_id == norm_skill && b.target_file == norm_pat && b.target_symbol == norm_sym
@@ -1038,8 +1052,7 @@ pub fn bind_skill_with_symbol(
     }
 
     let mut wrote_toml = false;
-    if persist_to_toml && norm_sym.is_none() {
-        let mut cfg = RebutConfig::load(repo_path);
+    if let Some(mut cfg) = toml_cfg_opt {
         let entry = cfg.skill_bindings.entry(norm_pat.clone()).or_default();
         if !entry.iter().any(|s| s.eq_ignore_ascii_case(&norm_skill)) {
             entry.push(norm_skill.clone());
@@ -1132,6 +1145,20 @@ pub fn unbind_skill_with_symbol(
     let (norm_pat, norm_sym) = split_target_and_symbol(target_pattern, target_symbol);
 
     let _lock = FileLockGuard::acquire(repo_path, ".skill_graph.lock");
+    let toml_cfg_opt = if norm_sym.is_none() && repo_path.join("rebut.toml").exists() {
+        match RebutConfig::load_strict(repo_path) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                return json!({
+                    "status": "error",
+                    "code": "INVALID_REBUT_TOML",
+                    "message": format!("Refusing to overwrite malformed rebut.toml: {}", e),
+                });
+            }
+        }
+    } else {
+        None
+    };
     let mut store = load_skill_graph_store(repo_path);
     let before = store.bindings.len();
     store.bindings.retain(|b| {
@@ -1148,23 +1175,19 @@ pub fn unbind_skill_with_symbol(
     let _ = save_skill_graph_store(repo_path, &store);
 
     let mut removed_toml = false;
-    if norm_sym.is_none() {
-        let toml_p = repo_path.join("rebut.toml");
-        if toml_p.exists() {
-            let mut cfg = RebutConfig::load(repo_path);
-            if let Some(list) = cfg.skill_bindings.get_mut(&norm_pat) {
-                let b = list.len();
-                list.retain(|s| !s.eq_ignore_ascii_case(&norm_skill));
-                if list.len() != b {
-                    removed_toml = true;
-                }
-                if list.is_empty() {
-                    cfg.skill_bindings.remove(&norm_pat);
-                }
+    if let Some(mut cfg) = toml_cfg_opt {
+        if let Some(list) = cfg.skill_bindings.get_mut(&norm_pat) {
+            let b = list.len();
+            list.retain(|s| !s.eq_ignore_ascii_case(&norm_skill));
+            if list.len() != b {
+                removed_toml = true;
             }
-            if removed_toml {
-                let _ = cfg.save(repo_path);
+            if list.is_empty() {
+                cfg.skill_bindings.remove(&norm_pat);
             }
+        }
+        if removed_toml && let Err(e) = cfg.save(repo_path) {
+            return json!({ "status": "error", "message": e });
         }
     }
 

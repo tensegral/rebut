@@ -409,7 +409,16 @@ pub fn migrate_symbol_across_graphs(
         return json!({ "status": "error", "message": format!("Unsafe path '{}'", new_file) });
     };
 
-    let cfg = RebutConfig::load(repo_path);
+    let cfg = match RebutConfig::load_strict(repo_path) {
+        Ok(c) => c,
+        Err(e) => {
+            return json!({
+                "status": "error",
+                "code": "INVALID_REBUT_TOML",
+                "message": e,
+            });
+        }
+    };
     let specs_root = rebut_specs_dir(repo_path, &cfg);
     let rsn = reason
         .map(str::trim)
@@ -671,7 +680,16 @@ pub fn archive_symbol_across_graphs(
         });
     };
 
-    let cfg = RebutConfig::load(repo_path);
+    let cfg = match RebutConfig::load_strict(repo_path) {
+        Ok(c) => c,
+        Err(e) => {
+            return json!({
+                "status": "error",
+                "code": "INVALID_REBUT_TOML",
+                "message": e,
+            });
+        }
+    };
     let specs_root = rebut_specs_dir(repo_path, &cfg);
     let rsn = reason
         .map(str::trim)
@@ -833,16 +851,17 @@ pub fn run_doctor_with_roots_and_options(
     let mut issues: Vec<DoctorIssue> = Vec::new();
     let mut fixed_count = 0usize;
 
-    let (_cfg, toml_warn) = RebutConfig::load_with_warning(repo_path);
+    let (_cfg, toml_warn) = RebutConfig::load_diagnostic(repo_path);
     if let Some(warn) = toml_warn {
         issues.push(DoctorIssue {
             code: "INVALID_REBUT_TOML".to_string(),
-            severity: "warning".to_string(),
+            severity: "error".to_string(),
             target: "rebut.toml".to_string(),
             message: warn,
             excerpt: None,
             suggested_fix: Some(
-                "Fix TOML syntax errors in `rebut.toml` and re-run `rebut doctor`.".to_string(),
+                "Fix TOML syntax or `[gate].mode` errors in `rebut.toml` and re-run `rebut doctor`."
+                    .to_string(),
             ),
         });
     }
@@ -1773,6 +1792,14 @@ mod tests {
         let report = run_doctor(repo, false);
         let codes: HashSet<&str> = report.issues.iter().map(|i| i.code.as_str()).collect();
         assert!(codes.contains("INVALID_REBUT_TOML"), "{:?}", report.issues);
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|i| i.code == "INVALID_REBUT_TOML" && i.severity == "error"),
+            "INVALID_REBUT_TOML must be elevated to error severity: {:?}",
+            report.issues
+        );
         assert!(codes.contains("CONTAINER_LOCALHOST_BIND"), "{:?}", report.issues);
         assert!(codes.contains("CONTAINER_PORT_MISMATCH"), "{:?}", report.issues);
         assert!(codes.contains("EXTERNAL_CDN_ASSET"), "{:?}", report.issues);

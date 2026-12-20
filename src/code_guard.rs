@@ -743,7 +743,29 @@ fn check_caller_signature_breakages(
 }
 
 pub fn check_code_files(repo_path: &Path, files: &[String]) -> CodeCheckReport {
-    let cfg = RebutConfig::load(repo_path);
+    let cfg = match RebutConfig::load_strict(repo_path) {
+        Ok(c) => c,
+        Err(err) => {
+            crate::diag::warn("config", &err);
+            let violation = CodeViolation {
+                rule_id: "INVALID_REBUT_TOML".to_string(),
+                severity: "error".to_string(),
+                file: "rebut.toml".to_string(),
+                symbol: None,
+                line: Some(1),
+                message: err,
+                remediation: "Fix TOML syntax or invalid `[gate].mode` (`gradual` | `strict`) in `rebut.toml`.".to_string(),
+            };
+            return CodeCheckReport {
+                status: "violations_found".to_string(),
+                passed: false,
+                risk_tier: "HIGH".to_string(),
+                checked_files: vec!["rebut.toml".to_string()],
+                violations: vec![violation],
+                unverified_business_rules: Vec::new(),
+            };
+        }
+    };
     let session = SessionState::load(repo_path);
 
     let mut checked_files = Vec::new();

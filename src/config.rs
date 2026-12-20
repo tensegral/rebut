@@ -662,12 +662,47 @@ pub struct FileLockGuard {
     lock_key: PathBuf,
     lock_file: Option<PathBuf>,
     is_outer: bool,
+    holds_intra: bool,
 }
 
 impl FileLockGuard {
-    pub fn acquire(repo_path: &Path, lock_name: &str) -> Self {
+    fn release_intra_lock(lock_key: &Path) {
+        if let Some((table_lock, cvar)) = INTRA_FILE_LOCKS.get() {
+            let mut guard = match table_lock.lock() {
+                Ok(g) => g,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+            let should_notify = match guard.get(lock_key).copied() {
+                Some((owner, depth)) if owner == thread::current().id() => {
+                    if depth > 1 {
+                        guard.insert(lock_key.to_path_buf(), (owner, depth - 1));
+                        false
+                    } else {
+                        guard.remove(lock_key);
+                        true
+                    }
+                }
+                _ => false,
+            };
+            if should_notify {
+                cvar.notify_all();
+            }
+        }
+    }
+
+    pub fn try_acquire_with_timeout(
+        repo_path: &Path,
+        lock_name: &str,
+        timeout: Duration,
+    ) -> Result<Self, String> {
         let dot_dir = rebut_dot_dir(repo_path);
-        let _ = fs::create_dir_all(&dot_dir);
+        fs::create_dir_all(&dot_dir).map_err(|e| {
+            format!(
+                "Failed to create lock directory {}: {}",
+                dot_dir.display(),
+                e
+            )
+        })?;
         let canon_dir = dot_dir.canonicalize().unwrap_or_else(|_| dot_dir.clone());
         let clean_name = Path::new(lock_name)
             .file_name()
@@ -707,16 +742,16 @@ impl FileLockGuard {
         };
 
         if !is_outer {
-            return Self {
+            return Ok(Self {
                 lock_key,
                 lock_file: None,
                 is_outer: false,
-            };
+                holds_intra: true,
+            });
         }
 
         let start = Instant::now();
-        let mut acquired_file = false;
-        while start.elapsed() < Duration::from_secs(30) {
+        let last_err: std::io::Error = loop {
             match OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -724,10 +759,14 @@ impl FileLockGuard {
             {
                 Ok(mut f) => {
                     let _ = write!(f, "{}", std::process::id());
-                    acquired_file = true;
-                    break;
+                    return Ok(Self {
+                        lock_key,
+                        lock_file: Some(lock_path),
+                        is_outer: true,
+                        holds_intra: true,
+                    });
                 }
-                Err(_) => {
+                Err(e) => {
                     if let Ok(meta) = fs::metadata(&lock_path)
                         && let Ok(modified) = meta.modified()
                         && SystemTime::now()
@@ -735,18 +774,54 @@ impl FileLockGuard {
                             .unwrap_or(Duration::ZERO)
                             > Duration::from_secs(60)
                     {
+                        crate::diag::warn(
+                            "lock",
+                            format!(
+                                "Removing stale lock file {} (>60s old)",
+                                lock_path.display()
+                            ),
+                        );
                         let _ = fs::remove_file(&lock_path);
                         continue;
+                    }
+                    if start.elapsed() >= timeout {
+                        break e;
                     }
                     thread::sleep(Duration::from_millis(15));
                 }
             }
-        }
+        };
 
-        Self {
-            lock_key,
-            lock_file: if acquired_file { Some(lock_path) } else { None },
-            is_outer: true,
+        Self::release_intra_lock(&lock_key);
+        let err_msg = format!(
+            "Timed out after {}ms waiting for file lock {} ({})",
+            timeout.as_millis(),
+            lock_path.display(),
+            last_err
+        );
+        crate::diag::warn("lock", &err_msg);
+        Err(err_msg)
+    }
+
+    pub fn try_acquire(repo_path: &Path, lock_name: &str) -> Result<Self, String> {
+        Self::try_acquire_with_timeout(repo_path, lock_name, Duration::from_secs(30))
+    }
+
+    pub fn acquire(repo_path: &Path, lock_name: &str) -> Self {
+        match Self::try_acquire(repo_path, lock_name) {
+            Ok(guard) => guard,
+            Err(err) => {
+                crate::diag::warn(
+                    "lock",
+                    format!("{} — continuing unlocked for non-fallible caller", err),
+                );
+                Self {
+                    lock_key: rebut_dot_dir(repo_path).join(lock_name),
+                    lock_file: None,
+                    is_outer: false,
+                    holds_intra: false,
+                }
+            }
         }
     }
 }
@@ -758,26 +833,8 @@ impl Drop for FileLockGuard {
         {
             let _ = fs::remove_file(lock_path);
         }
-        if let Some((table_lock, cvar)) = INTRA_FILE_LOCKS.get() {
-            let mut guard = match table_lock.lock() {
-                Ok(g) => g,
-                Err(poisoned) => poisoned.into_inner(),
-            };
-            let should_notify = match guard.get(&self.lock_key).copied() {
-                Some((owner, depth)) if owner == thread::current().id() => {
-                    if depth > 1 {
-                        guard.insert(self.lock_key.clone(), (owner, depth - 1));
-                        false
-                    } else {
-                        guard.remove(&self.lock_key);
-                        true
-                    }
-                }
-                _ => false,
-            };
-            if should_notify {
-                cvar.notify_all();
-            }
+        if self.holds_intra {
+            Self::release_intra_lock(&self.lock_key);
         }
     }
 }
@@ -788,7 +845,7 @@ pub fn atomic_write_locked(
     target: &Path,
     content: &str,
 ) -> Result<(), String> {
-    let _guard = FileLockGuard::acquire(repo_path, lock_name);
+    let _guard = FileLockGuard::try_acquire(repo_path, lock_name)?;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("Failed to create directory {}: {}", parent.display(), e))?;
@@ -809,14 +866,15 @@ pub fn atomic_write_locked(
         .map_err(|e| format!("Failed to write temp file {}: {}", tmp_path.display(), e))?;
 
     let mut last_err = None;
-    for attempt in 0..4 {
+    for attempt in 0..5 {
         match fs::rename(&tmp_path, target) {
             Ok(()) => return Ok(()),
             Err(e) => {
+                // Retry on Windows ERROR_ACCESS_DENIED (5) and ERROR_SHARING_VIOLATION (32)
                 let is_transient = e.kind() == std::io::ErrorKind::PermissionDenied
-                    || e.raw_os_error() == Some(5);
+                    || matches!(e.raw_os_error(), Some(5) | Some(32));
                 last_err = Some(e);
-                if attempt < 3 && is_transient {
+                if attempt < 4 && is_transient {
                     thread::sleep(Duration::from_millis(15 * (attempt as u64 + 1)));
                     continue;
                 }
@@ -854,6 +912,8 @@ pub fn ensure_rebut_gitignore(repo_path: &Path) {
             "memory.json\n",
             "memory_cls.json\n",
             "graph.cache\n",
+            "graph_cache.json\n",
+            ".graph_cache.lock\n",
             "repo_mutation.lock\n",
             ".mutation.lock\n",
             "mut_target/\n",
@@ -869,7 +929,12 @@ pub fn ensure_rebut_gitignore(repo_path: &Path) {
 
     if let Ok(existing) = fs::read_to_string(&gi_path) {
         let existing_lines: HashSet<&str> = existing.lines().map(str::trim).collect();
-        let required = [".mutation.lock", "session_state*.json"];
+        let required = [
+            ".mutation.lock",
+            "session_state*.json",
+            "graph_cache.json",
+            ".graph_cache.lock",
+        ];
         let missing: Vec<&str> = required
             .into_iter()
             .filter(|entry| !existing_lines.contains(*entry))
@@ -1010,7 +1075,7 @@ struct RawRebutToml {
 static WARNED_TOML_ERRORS: OnceLock<Mutex<HashSet<(PathBuf, String)>>> = OnceLock::new();
 
 impl RebutConfig {
-    fn from_raw(parsed: RawRebutToml) -> Self {
+    fn from_raw_checked(parsed: RawRebutToml) -> Result<Self, String> {
         let specs_dir = normalize_rel_path(&parsed.project.specs_dir);
         let project = ProjectConfig {
             max_skill_tokens: parsed.project.max_skill_tokens.max(100),
@@ -1024,10 +1089,15 @@ impl RebutConfig {
         };
 
         let mode_norm = parsed.gate.mode.trim().to_ascii_lowercase();
-        let mode = if mode_norm == "strict" {
-            "strict".to_string()
-        } else {
-            "gradual".to_string()
+        let mode = match mode_norm.as_str() {
+            "strict" => "strict".to_string(),
+            "gradual" => "gradual".to_string(),
+            _ => {
+                return Err(format!(
+                    "Invalid [gate].mode {:?}: expected \"gradual\" or \"strict\"",
+                    parsed.gate.mode
+                ));
+            }
         };
         let gate = GateConfig {
             mode,
@@ -1055,50 +1125,52 @@ impl RebutConfig {
             }
         }
 
-        Self {
+        Ok(Self {
             project,
             gate,
             runners,
             architecture_layers: parsed.architecture.layers,
             skill_bindings,
-        }
+        })
     }
 
     pub fn parse_toml_checked(raw: &str) -> Result<Self, String> {
         let parsed = toml::from_str::<RawRebutToml>(raw)
             .map_err(|e| format!("Invalid rebut.toml syntax: {}", e))?;
-        Ok(Self::from_raw(parsed))
+        Self::from_raw_checked(parsed)
     }
 
     pub fn parse_toml(raw: &str) -> Self {
         Self::parse_toml_checked(raw).unwrap_or_default()
     }
 
-    pub fn load_with_warning(repo_path: &Path) -> (Self, Option<String>) {
+    /// Fail-closed loader for gates, hooks, code_guard, mutation_gate, and config mutators.
+    /// Returns `Ok(Self::default())` if `rebut.toml` does not exist; returns `Err` on unreadable,
+    /// syntactically invalid, or semantically invalid (e.g. typo in `gate.mode`) `rebut.toml`.
+    pub fn load_strict(repo_path: &Path) -> Result<Self, String> {
         let path = repo_path.join("rebut.toml");
         if !path.is_file() {
-            return (Self::default(), None);
+            return Ok(Self::default());
         }
-        let raw = match fs::read_to_string(&path) {
-            Ok(s) => s,
-            Err(e) => {
-                return (
-                    Self::default(),
-                    Some(format!("Failed to read {}: {}", path.display(), e)),
-                );
-            }
-        };
-        match Self::parse_toml_checked(&raw) {
+        let raw = fs::read_to_string(&path)
+            .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
+        Self::parse_toml_checked(&raw)
+            .map_err(|err| format!("{} (in {})", err, path.display()))
+    }
+
+    /// Diagnostic loader for `doctor` and `scan`: returns defaults alongside any error message.
+    pub fn load_diagnostic(repo_path: &Path) -> (Self, Option<String>) {
+        match Self::load_strict(repo_path) {
             Ok(cfg) => (cfg, None),
             Err(err) => (
                 Self::default(),
-                Some(format!(
-                    "{} (in {}): falling back to default RebutConfig",
-                    err,
-                    path.display()
-                )),
+                Some(format!("{}: falling back to default RebutConfig", err)),
             ),
         }
+    }
+
+    pub fn load_with_warning(repo_path: &Path) -> (Self, Option<String>) {
+        Self::load_diagnostic(repo_path)
     }
 
     pub fn to_toml(&self) -> String {
@@ -1135,7 +1207,7 @@ impl RebutConfig {
     }
 
     pub fn load(repo_path: &Path) -> Self {
-        let (cfg, warn_opt) = Self::load_with_warning(repo_path);
+        let (cfg, warn_opt) = Self::load_diagnostic(repo_path);
         if let Some(warn) = warn_opt {
             let path = repo_path.join("rebut.toml");
             let key_path = path.canonicalize().unwrap_or(path);
@@ -1149,7 +1221,7 @@ impl RebutConfig {
                 guard.clear();
             }
             if guard.insert(key) {
-                eprintln!("[rebut][WARN] {}", warn);
+                crate::diag::warn("config", &warn);
             }
         }
         cfg
@@ -1205,7 +1277,7 @@ impl SessionState {
     pub fn reset(repo_path: &Path) -> Result<(), String> {
         let p = Self::state_path(repo_path);
         if p.exists() {
-            let _guard = FileLockGuard::acquire(repo_path, &Self::lock_name());
+            let _guard = FileLockGuard::try_acquire(repo_path, &Self::lock_name())?;
             if p.exists() {
                 fs::remove_file(&p)
                     .map_err(|e| format!("Failed to reset {}: {}", Self::state_filename(), e))?;
@@ -1332,14 +1404,38 @@ reason = "API must call repository layer"
         let err = RebutConfig::parse_toml_checked("[project\nbad = ").err();
         assert!(err.is_some());
 
+        // Typo in [gate].mode must fail closed
+        let typo_err = RebutConfig::parse_toml_checked("[gate]\nmode = \"strcit\"\n").err();
+        assert!(
+            typo_err.as_deref().unwrap_or("").contains("strcit"),
+            "Expected typo error for gate.mode, got {:?}",
+            typo_err
+        );
+
         let temp = tempfile::tempdir().expect("tempdir");
         let repo = temp.path();
+        // Missing rebut.toml succeeds with default
+        assert_eq!(
+            RebutConfig::load_strict(repo).expect("missing rebut.toml defaults"),
+            RebutConfig::default()
+        );
+
         fs::write(repo.join("rebut.toml"), "[gate\nbroken = ").expect("write bad toml");
-        let (cfg, warn) = RebutConfig::load_with_warning(repo);
+        assert!(RebutConfig::load_strict(repo).is_err());
+        let (cfg, warn) = RebutConfig::load_diagnostic(repo);
         assert_eq!(cfg, RebutConfig::default());
         assert!(warn.is_some());
+        let (cfg_w, warn_w) = RebutConfig::load_with_warning(repo);
+        assert_eq!(cfg_w, RebutConfig::default());
+        assert!(warn_w.is_some());
         let loaded = RebutConfig::load(repo);
         assert_eq!(loaded, RebutConfig::default());
+
+        // Typo in rebut.toml also fails load_strict and warns in load_diagnostic
+        fs::write(repo.join("rebut.toml"), "[gate]\nmode = \"strcit\"\n").expect("write typo");
+        assert!(RebutConfig::load_strict(repo).is_err());
+        let (_, typo_warn) = RebutConfig::load_diagnostic(repo);
+        assert!(typo_warn.is_some());
     }
 
     #[test]
@@ -1355,12 +1451,23 @@ reason = "API must call repository layer"
         drop(_inner);
         drop(_outer);
 
+        // Contended lock file held externally must return Err on timeout instead of running unlocked
+        let contended = repo.join(".rebut").join(".contended.lock");
+        fs::create_dir_all(repo.join(".rebut")).expect("mkdir .rebut");
+        fs::write(&contended, "999999").expect("seed lock");
+        let timeout_res =
+            FileLockGuard::try_acquire_with_timeout(repo, ".contended.lock", Duration::from_millis(40));
+        assert!(timeout_res.is_err(), "Expected timeout Err when lock is held");
+        let _ = fs::remove_file(&contended);
+
         let gi = repo.join(".rebut").join(".gitignore");
         fs::write(&gi, "ast_index.json\n").expect("write old gitignore");
         ensure_rebut_gitignore(repo);
         let content = fs::read_to_string(&gi).expect("read updated gitignore");
         assert!(content.contains(".mutation.lock"));
         assert!(content.contains("session_state*.json"));
+        assert!(content.contains("graph_cache.json"));
+        assert!(content.contains(".graph_cache.lock"));
         ensure_rebut_gitignore(repo);
         let content2 = fs::read_to_string(&gi).expect("read idempotent gitignore");
         assert_eq!(content, content2);

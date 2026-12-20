@@ -1786,7 +1786,33 @@ fn gather_test_files_for_blind_stop(
 
 pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> HookOutcome {
     let ev_lower = event.trim().to_lowercase();
-    let cfg = RebutConfig::load(repo_path);
+    let cfg = match RebutConfig::load_strict(repo_path) {
+        Ok(c) => c,
+        Err(err) => {
+            let reason = format!(
+                "INVALID_REBUT_TOML: {} Fix TOML syntax or `[gate].mode` (`gradual` | `strict`) in `rebut.toml`.",
+                err
+            );
+            crate::diag::warn("config", &reason);
+            crate::audit::record_audit_event(
+                repo_path,
+                "INVALID_REBUT_TOML",
+                Some("rebut.toml"),
+                None,
+                &reason,
+                None,
+            );
+            return HookOutcome {
+                exit_code: 2,
+                stdout_json: Some(json!({
+                    "decision": "block",
+                    "code": "INVALID_REBUT_TOML",
+                    "reason": reason,
+                })),
+                stderr_msg: Some(reason),
+            };
+        }
+    };
 
     match ev_lower.as_str() {
         "pre-tool" | "pretooluse" | "before-read-file" | "beforereadfile" => {
