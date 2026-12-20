@@ -8,13 +8,14 @@ use rebut::audit::{
     build_audit_report_summary, format_audit_report_markdown, read_audit_events,
 };
 use rebut::blueprint::generate_blueprint;
-use rebut::code_guard::check_code_files;
+use rebut::code_guard::{CheckCodeOptions, check_code_files, check_code_files_with_options};
 use rebut::config::{
     RebutConfig, SessionState, current_agent_role, ensure_rebut_gitignore,
 };
 use rebut::doctor::{
     archive_symbol_across_graphs, migrate_symbol_across_graphs, run_doctor_with_options,
 };
+use rebut::git_diff::compute_pr_diff;
 use rebut::graph_rag::CodeGraphRAG;
 use rebut::hooks::{install_ci_workflow, install_hooks, run_hook_event};
 use rebut::mcp::serve_mcp_stdio;
@@ -238,8 +239,14 @@ enum Commands {
     },
     /// Run static code guard checking Spec Signature, Spec Lock literals, guards, layers, callers, .env, and AI shortcuts
     CheckCode {
-        #[arg(long, value_delimiter = ',', num_args = 1..)]
+        #[arg(long, value_delimiter = ',')]
         files: Vec<String>,
+        /// Diff-hunk scoped read-only check against git base ref (e.g. `main` or `origin/main`)
+        #[arg(long)]
+        base: Option<String>,
+        /// Target git head ref when `--base` is set
+        #[arg(long, default_value = "HEAD")]
+        head: String,
         #[arg(long, alias = "repo", default_value = ".")]
         path: String,
         #[arg(long, alias = "fail-on-error")]
@@ -1092,11 +1099,64 @@ fn execute_command(cmd: Commands) {
         }
         Commands::CheckCode {
             files,
+            base,
+            head,
             path,
             strict,
             json: _,
         } => {
             let repo_path = Path::new(&path);
+            if let Some(ref base_ref) = base {
+                let diff = match compute_pr_diff(repo_path, base_ref, &head) {
+                    Ok(d) => d,
+                    Err(err) => {
+                        let err_json = serde_json::json!({
+                            "status": "error",
+                            "code": err.code,
+                            "message": err.message,
+                            "remediation": err.remediation,
+                        });
+                        print_json(&err_json);
+                        eprintln!("rebut check-code --base error: {}", err);
+                        std::process::exit(2);
+                    }
+                };
+                if diff.changed_code_files.is_empty() {
+                    let empty_report = rebut::models::CodeCheckReport {
+                        status: "success".to_string(),
+                        passed: true,
+                        risk_tier: "LOW".to_string(),
+                        checked_files: Vec::new(),
+                        violations: Vec::new(),
+                        unverified_business_rules: Vec::new(),
+                    };
+                    print_json(&empty_report);
+                    return;
+                }
+                let report = check_code_files_with_options(
+                    repo_path,
+                    &diff.changed_code_files,
+                    &CheckCodeOptions {
+                        read_only: true,
+                        changed_lines: Some(&diff.added_lines_by_file),
+                    },
+                );
+                print_json(&report);
+                if strict && !report.passed {
+                    std::process::exit(1);
+                }
+                return;
+            }
+            if files.is_empty() {
+                let err_json = serde_json::json!({
+                    "status": "error",
+                    "code": "CHECK_CODE_MISSING_INPUT",
+                    "message": "Provide either `--files <file1,file2,...>` or `--base <git-ref>`.",
+                });
+                print_json(&err_json);
+                eprintln!("rebut check-code error: pass `--files` or `--base <ref>`");
+                std::process::exit(2);
+            }
             let mut missing_files = Vec::new();
             for raw_f in &files {
                 let Some(safe) = rebut::ast_graph::sanitize_repo_relative_path(repo_path, raw_f)
