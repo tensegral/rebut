@@ -1007,11 +1007,20 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                             }
                             let ep_is_test = is_test_file_path(&ep)
                                 || crate::test_graph::is_registered_test_file(repo_path, &ep);
-                            let ep_has_inline_rust = ep.to_ascii_lowercase().ends_with(".rs")
-                                && read_bounded_source_file(&repo_path.join(&ep)).is_some_and(|b| {
-                                    !crate::test_integrity::extract_rust_inline_test_cases(&b, &ep)
+                            let ep_is_rs = ep.to_ascii_lowercase().ends_with(".rs");
+                            let ep_has_inline_rust = ep_is_rs
+                                && (read_bounded_source_file(&repo_path.join(&ep)).is_some_and(
+                                    |b| {
+                                        !crate::test_integrity::extract_rust_inline_test_cases(
+                                            &b, &ep,
+                                        )
                                         .is_empty()
-                                });
+                                    },
+                                ) || (is_patch_tool
+                                    && (stdin_payload.contains("#[test]")
+                                        || stdin_payload.contains("::test]")
+                                        || stdin_payload.contains("::test(")
+                                        || stdin_payload.contains("#[rstest"))));
                             if ep_is_test || ep_has_inline_rust {
                                 return HookOutcome::block(
                                     repo_path,
@@ -1365,6 +1374,7 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                 let patch_adds_inline_rust = is_patch_tool
                     && (stdin_payload.contains("#[test]")
                         || stdin_payload.contains("::test]")
+                        || stdin_payload.contains("::test(")
                         || stdin_payload.contains("#[rstest"));
                 if (has_disk_inline && (is_patch_tool || is_delete)) || patch_adds_inline_rust {
                     return HookOutcome::block(

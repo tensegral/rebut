@@ -276,6 +276,17 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
                     idx += 2;
                     continue;
                 }
+                if let Some(split_arg) = t
+                    .strip_prefix("--split-string=")
+                    .or_else(|| t.strip_prefix("-S"))
+                    && !split_arg.is_empty()
+                {
+                    let (s_segs, s_exc) = expand_shell_segments(split_arg, depth + 1);
+                    expanded.extend(s_segs);
+                    exceeded |= s_exc;
+                    idx += 1;
+                    continue;
+                }
                 if matches!(t.as_str(), "-u" | "--unset" | "-C" | "--chdir") {
                     idx += 2;
                     continue;
@@ -382,7 +393,13 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
         if base == "cmd" {
             for (i, t) in tokens.iter().enumerate().skip(1) {
                 if t.eq_ignore_ascii_case("/c") || t.eq_ignore_ascii_case("/k") {
-                    if i + 1 < tokens.len() {
+                    if i + 2 == tokens.len() {
+                        // Single command-string argument (e.g. `cmd /c "del rebut.toml"`): unwrap outer quotes
+                        let (s_segs, s_exc) = expand_shell_segments(&tokens[i + 1], depth + 1);
+                        expanded.extend(s_segs);
+                        exceeded |= s_exc;
+                    } else if i + 1 < tokens.len() {
+                        // Multi-token command (e.g. `cmd /c bash -c "rm rebut.toml"`): preserve inner quotes
                         let inner = raw_slice_from(i + 1);
                         let (s_segs, s_exc) = expand_shell_segments(inner, depth + 1);
                         expanded.extend(s_segs);
@@ -397,9 +414,13 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
             for (i, t) in tokens.iter().enumerate().skip(1) {
                 let tl = t.to_ascii_lowercase();
                 if matches!(tl.as_str(), "-c" | "-command" | "/c") {
-                    if i + 1 < tokens.len() {
-                        let inner = tokens[i + 1..].join(" ");
-                        let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                    if i + 2 == tokens.len() {
+                        let (s_segs, s_exc) = expand_shell_segments(&tokens[i + 1], depth + 1);
+                        expanded.extend(s_segs);
+                        exceeded |= s_exc;
+                    } else if i + 1 < tokens.len() {
+                        let inner = raw_slice_from(i + 1);
+                        let (s_segs, s_exc) = expand_shell_segments(inner, depth + 1);
                         expanded.extend(s_segs);
                         exceeded |= s_exc;
                     }
@@ -703,7 +724,7 @@ fn classify_perl_e_flag(tok: &str) -> (bool, bool) {
             if !prefix.is_empty()
                 && prefix
                     .chars()
-                    .all(|c| matches!(c, 'p' | 'n' | 'a' | 'l' | 'w' | 's' | '0' | 'i'))
+                    .all(|c| c.is_ascii_digit() || matches!(c, 'p' | 'n' | 'a' | 'l' | 'w' | 's' | 'i'))
             {
                 return (true, false);
             }
@@ -716,8 +737,14 @@ fn is_perl_e_flag(tok: &str) -> bool {
     classify_perl_e_flag(tok).0
 }
 
-/// Extracts output target for short flag `flag_ch` (e.g. `curl -o`/`-sLo`/`-orebut.toml`, `wget -O`/`-qO`/`-Orebut.toml`).
-fn extract_short_flag_arg(tokens: &[String], idx: usize, flag_ch: char) -> Option<(String, usize)> {
+/// Extracts output target for short flag `flag_ch` (e.g. `curl -o`/`-sLo`/`-orebut.toml`, `wget -O`/`-qO`/`-Orebut.toml`),
+/// allowing only known boolean short flags before `flag_ch` so `-dfoo`/`-Hfoo`/`-Xpost` never false-positive.
+fn extract_short_flag_arg(
+    tokens: &[String],
+    idx: usize,
+    flag_ch: char,
+    allowed_prefix_flags: &str,
+) -> Option<(String, usize)> {
     let tok = tokens.get(idx)?;
     if !tok.starts_with('-') || tok.starts_with("--") || tok.len() < 2 {
         return None;
@@ -725,7 +752,7 @@ fn extract_short_flag_arg(tokens: &[String], idx: usize, flag_ch: char) -> Optio
     let body = &tok[1..];
     let pos = body.find(flag_ch)?;
     let prefix = &body[..pos];
-    if !prefix.chars().all(|c| c.is_ascii_alphanumeric()) {
+    if !prefix.chars().all(|c| allowed_prefix_flags.contains(c)) {
         return None;
     }
     let rest = &body[pos + flag_ch.len_utf8()..];
@@ -801,7 +828,9 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                             j += 1;
                             continue;
                         }
-                        if let Some((out_path, adv)) = extract_short_flag_arg(&tokens, j, 'o') {
+                        if let Some((out_path, adv)) =
+                            extract_short_flag_arg(&tokens, j, 'o', "sSLfkiIvq46gGlNRZ")
+                        {
                             targets.push(out_path);
                             j += adv;
                             continue;
@@ -824,7 +853,9 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                             j += 1;
                             continue;
                         }
-                        if let Some((out_path, adv)) = extract_short_flag_arg(&tokens, j, 'O') {
+                        if let Some((out_path, adv)) =
+                            extract_short_flag_arg(&tokens, j, 'O', "qvncNrpkSd46")
+                        {
                             targets.push(out_path);
                             j += adv;
                             continue;
@@ -1096,8 +1127,20 @@ fn inline_script_has_write_intent(lower_seg: &str) -> bool {
         "\"xb\"",
         "'wt'",
         "\"wt\"",
+        "'wt+'",
+        "\"wt+\"",
+        "'w+t'",
+        "\"w+t\"",
         "'at'",
         "\"at\"",
+        "'at+'",
+        "\"at+\"",
+        "'a+t'",
+        "\"a+t\"",
+        "'r+t'",
+        "\"r+t\"",
+        "'rt+'",
+        "\"rt+\"",
         "'xt'",
         "\"xt\"",
         "mode=",
@@ -1175,12 +1218,16 @@ fn extract_inline_script_body(cmd_base: &str, tokens: &[String]) -> String {
                 i += 2;
                 continue;
             }
-            if let Some(rest) = t
-                .strip_prefix("--eval=")
-                .or_else(|| t.strip_prefix("-e"))
-                .or_else(|| t.strip_prefix("-p"))
+            if let Some(rest) = t.strip_prefix("--eval=")
                 && !rest.is_empty()
-                && !t.starts_with("--")
+            {
+                parts.push(rest.to_string());
+                i += 1;
+                continue;
+            }
+            if !t.starts_with("--")
+                && let Some(rest) = t.strip_prefix("-e").or_else(|| t.strip_prefix("-p"))
+                && !rest.is_empty()
             {
                 parts.push(rest.to_string());
                 i += 1;
@@ -1427,9 +1474,22 @@ pub(super) fn enforce_always_on_shell_guard(
                 ));
             }
             if sub == "apply" {
-                let is_readonly_inspect = rest
-                    .iter()
-                    .any(|t| matches!(t.as_str(), "--stat" | "--numstat" | "--summary" | "--check"));
+                let mut saw_readonly = false;
+                let mut forces_apply = false;
+                for t in rest {
+                    if t == "--" {
+                        break;
+                    }
+                    if matches!(t.as_str(), "--stat" | "--numstat" | "--summary" | "--check") {
+                        saw_readonly = true;
+                    } else if matches!(
+                        t.as_str(),
+                        "--apply" | "--no-stat" | "--no-numstat" | "--no-summary" | "--no-check"
+                    ) {
+                        forces_apply = true;
+                    }
+                }
+                let is_readonly_inspect = saw_readonly && !forces_apply;
                 if !is_readonly_inspect {
                     return Some(HookOutcome::block(
                         repo_path,
@@ -1446,10 +1506,15 @@ pub(super) fn enforce_always_on_shell_guard(
         }
 
         if cmd_base == "patch" {
-            let is_dry_run = tokens
-                .iter()
-                .skip(1)
-                .any(|t| matches!(t.as_str(), "--dry-run" | "-C" | "--check"));
+            let mut is_dry_run = false;
+            for t in tokens.iter().skip(1) {
+                if t == "--" {
+                    break;
+                }
+                if matches!(t.as_str(), "--dry-run" | "-C" | "--check") {
+                    is_dry_run = true;
+                }
+            }
             if !is_dry_run {
                 return Some(HookOutcome::block(
                     repo_path,

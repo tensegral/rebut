@@ -607,4 +607,41 @@ fn test_w4_3_audit_round1_c1_c2_c4_m9_hardening() {
             extra_target
         );
     }
+
+    // Round 3 Delta Verifier regression checks: quoted `cmd /c`, `git apply --stat --apply`, `patch -- --check`, multi-file `apply_patch` adding new `.rs` with inline test
+    for r3_cmd in [
+        "cmd /c \"del rebut.toml\"",
+        "cmd /c \"rm tests/test_calc.py\"",
+        "cmd /c \"bash -c 'rm rebut.toml'\"",
+        "cmd /c bash -c \"rm rebut.toml\"",
+        "git apply --check --apply /tmp/tamper.patch",
+        "git apply --stat --apply /tmp/tamper.patch",
+        "git apply -- --check",
+        "patch rebut.toml -- --check",
+    ] {
+        let p = json!({
+            "tool_name": "Bash",
+            "tool_input": { "command": r3_cmd }
+        })
+        .to_string();
+        assert_eq!(
+            run_hook_event(repo, "pre-tool", &p).exit_code,
+            2,
+            "Round 3 shell regression must block: `{}`",
+            r3_cmd
+        );
+    }
+
+    let p_multifile_new_rs = json!({
+        "tool_name": "apply_patch",
+        "tool_input": {
+            "patch": "*** Begin Patch\n*** Add File: README.md\n+hi\n*** Add File: src/new_inline.rs\n+#[tokio::test(flavor = \"multi_thread\")]\n+async fn t() {}\n*** End Patch\n"
+        }
+    })
+    .to_string();
+    assert_eq!(
+        run_hook_event(repo, "pre-tool", &p_multifile_new_rs).exit_code,
+        2,
+        "Round 3: multi-file apply_patch adding new .rs with inline test in 2nd file must block"
+    );
 }
