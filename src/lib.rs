@@ -17,4 +17,5 @@ pub mod oracle;
 pub mod skill_graph;
 pub mod spec_manager;
 pub mod test_graph;
+pub mod test_integrity;
 pub mod ts_parser;

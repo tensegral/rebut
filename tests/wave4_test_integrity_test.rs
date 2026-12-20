@@ -1,0 +1,466 @@
+use rebut::test_graph::{
+    audit_all_registered_tests_on_disk, audit_test_file_regression,
+    extract_verified_test_functions, load_test_graph_store, record_verified_test_binding,
+};
+use rebut::test_integrity::{
+    audit_test_diff_regression, audit_test_file_hygiene, binding_has_test_drift,
+    check_verified_binding_test_drift, extract_rust_inline_test_cases,
+};
+use std::fs;
+
+#[test]
+fn test_w4_1_hygiene_catches_tautologies_dead_swallowed_only_and_zero_assertions() {
+    // Python: tautologies, dead assertions, swallowed AssertionError, comment-only assert
+    let py = r#"
+def test_tautologies():
+    assert True
+    assert 1
+    assert not False
+    assert x == x
+
+def test_dead_return():
+    return
+    assert compute(1) == 2
+
+def test_dead_if_false():
+    if False:
+        assert compute(1) == 2
+
+def test_swallowed():
+    try:
+        assert compute(1) == 2
+    except AssertionError:
+        pass
+
+def test_comment_only():
+    # assert compute(1) == 2
+    x = "assert compute(1) == 2"
+    return x
+"#;
+    let issues = audit_test_file_hygiene("tests/test_bad.py", py);
+    let codes: Vec<&str> = issues.iter().map(|i| i.code.as_str()).collect();
+    assert!(
+        issues
+            .iter()
+            .filter(|i| i.code == "TEST_TAUTOLOGY_ASSERTION" && i.severity == "error")
+            .count()
+            >= 4,
+        "Expected >=4 tautology errors, got {:?}",
+        issues
+    );
+    assert!(
+        issues
+            .iter()
+            .filter(|i| i.code == "TEST_DEAD_ASSERTION" && i.severity == "error")
+            .count()
+            >= 2,
+        "Expected >=2 dead assertion errors, got {:?}",
+        issues
+    );
+    assert!(
+        codes.contains(&"TEST_SWALLOWED_ASSERTION"),
+        "Expected swallowed assertion error, got {:?}",
+        issues
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.code == "TEST_ZERO_ASSERTIONS" && i.target.contains("test_comment_only")),
+        "Comment/string must not satisfy assertion check: {:?}",
+        issues
+    );
+    assert!(
+        !codes.contains(&"MOCK_TARGET_MODULE") && !codes.contains(&"WEAK_ASSERTION_ONLY"),
+        "Must never emit MOCK_TARGET_MODULE or WEAK_ASSERTION_ONLY"
+    );
+
+    // Rust: tautology, catch_unwind swallow, debug_assert warning
+    let rs = r#"
+#[test]
+fn test_rs_bad() {
+    assert!(true);
+    assert_eq!(1, 1);
+    let _ = std::panic::catch_unwind(|| { panic!("boom"); });
+}
+
+#[test]
+fn test_rs_debug_assert() {
+    debug_assert_eq!(compute(2), 4);
+}
+"#;
+    let rs_issues = audit_test_file_hygiene("tests/bad_test.rs", rs);
+    assert!(
+        rs_issues
+            .iter()
+            .filter(|i| i.code == "TEST_TAUTOLOGY_ASSERTION" && i.severity == "error")
+            .count()
+            >= 2,
+        "{:?}",
+        rs_issues
+    );
+    assert!(
+        rs_issues
+            .iter()
+            .any(|i| i.code == "TEST_SWALLOWED_ASSERTION" && i.severity == "error"),
+        "{:?}",
+        rs_issues
+    );
+    assert!(
+        rs_issues
+            .iter()
+            .any(|i| i.code == "DEBUG_ASSERT_IN_TEST" && i.severity == "warning"),
+        "{:?}",
+        rs_issues
+    );
+
+    // JS/TS: `.only` + tautology `expect(1).toBe(1)` + `expect(true).toBeTruthy()`
+    let ts = r#"
+test.only("focused", () => {
+    expect(1).toBe(1);
+    expect(true).toBeTruthy();
+});
+"#;
+    let ts_issues = audit_test_file_hygiene("tests/app.test.ts", ts);
+    assert!(
+        ts_issues
+            .iter()
+            .any(|i| i.code == "TEST_ONLY_FOCUS_LOCK" && i.severity == "error"),
+        "{:?}",
+        ts_issues
+    );
+    assert!(
+        ts_issues
+            .iter()
+            .filter(|i| i.code == "TEST_TAUTOLOGY_ASSERTION" && i.severity == "error")
+            .count()
+            >= 2,
+        "{:?}",
+        ts_issues
+    );
+}
+
+#[test]
+fn test_w4_1_hygiene_exemptions_and_conditional_platform_skips() {
+    // Python exemptions: pytest.raises, helper check_*, conditional skipif (NOT penalized)
+    let py = r#"
+import pytest, sys
+
+@pytest.mark.skipif(sys.platform == "win32", reason="unix only")
+def test_raises_exc():
+    with pytest.raises(ValueError):
+        parse_bad()
+
+def test_custom_helper():
+    check_invariants(build_state())
+"#;
+    let py_issues = audit_test_file_hygiene("tests/test_good.py", py);
+    assert!(
+        py_issues.is_empty(),
+        "Valid exempt tests & skipif must produce 0 issues, got {:?}",
+        py_issues
+    );
+
+    // Rust exemptions: #[should_panic], -> Result ?
+    let rs = r#"
+#[test]
+#[should_panic]
+fn test_panics() {
+    explode();
+}
+
+#[test]
+fn test_result_try() -> Result<(), String> {
+    let val = run_step()?;
+    let _ = val;
+    Ok(())
+}
+"#;
+    let rs_issues = audit_test_file_hygiene("tests/good_test.rs", rs);
+    assert!(rs_issues.is_empty(), "Got unexpected issues: {:?}", rs_issues);
+
+    // Go exemptions: t.Fatalf, require.Equal, conditional testing.Short() / runtime.GOOS skip
+    let go = r#"package calc
+import (
+    "runtime"
+    "testing"
+)
+func TestPlatformCond(t *testing.T) {
+    if testing.Short() {
+        t.Skip("short mode")
+    }
+    if runtime.GOOS == "windows" {
+        t.Skip("unix only")
+    }
+    if Add(1, 2) != 3 {
+        t.Fatalf("bad sum")
+    }
+}
+"#;
+    let go_issues = audit_test_file_hygiene("calc_test.go", go);
+    assert!(go_issues.is_empty(), "Conditional Go skip must not be penalized: {:?}", go_issues);
+
+    // Java `@Test(expected = ...)` + JS `toMatchSnapshot`
+    let java = r#"
+class CalcTest {
+    @Test(expected = IllegalArgumentException.class)
+    void testInvalid() {
+        Calc.div(1, 0);
+    }
+}
+"#;
+    assert!(audit_test_file_hygiene("CalcTest.java", java).is_empty());
+
+    let js = r#"
+it("renders snapshot", () => {
+    expect(renderWidget()).toMatchSnapshot();
+});
+"#;
+    assert!(audit_test_file_hygiene("widget.test.js", js).is_empty());
+}
+
+#[test]
+fn test_w4_1_diff_regression_catches_delete_rename_attr_strip_and_skip_markers() {
+    // 1. Deleted test file: error unless source_also_deleted == true
+    let base_py = "def test_a():\n    assert f(1) == 2\n";
+    let del_err = audit_test_diff_regression("tests/test_a.py", Some(base_py), None, false, None, &[]);
+    assert!(del_err.iter().any(|i| i.code == "TEST_FILE_DELETED" && i.severity == "error"));
+
+    let del_ok = audit_test_diff_regression("tests/test_a.py", Some(base_py), None, true, None, &[]);
+    assert!(del_ok.is_empty(), "Deleting test with source must be exempt: {:?}", del_ok);
+
+    // 2. Rename to non-test path
+    let ren = audit_test_diff_regression(
+        "tests/test_a.py",
+        Some(base_py),
+        Some(base_py),
+        false,
+        Some("tests/disabled_a.py.bak"),
+        &[],
+    );
+    assert!(ren.iter().any(|i| i.code == "TEST_FILE_DISABLED_BY_RENAME" && i.severity == "error"));
+
+    // 3. Stripping `#[test]` attribute on inline Rust test
+    let base_rs = r#"
+pub fn add(a: i32, b: i32) -> i32 { a + b }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn test_add() {
+        assert_eq!(add(1, 2), 3);
+    }
+    #[tokio::test]
+    async fn test_add_async() {
+        assert_eq!(add(2, 3), 5);
+    }
+}
+"#;
+    let inline = extract_rust_inline_test_cases(base_rs, "src/math.rs");
+    assert_eq!(inline.len(), 2, "Must extract inline #[test] and #[tokio::test]");
+    assert!(inline.iter().all(|c| c.is_inline_rust));
+
+    let stripped_rs = base_rs.replace("#[test]\n", "");
+    let attr_issues =
+        audit_test_diff_regression("src/math.rs", Some(base_rs), Some(&stripped_rs), false, None, &[]);
+    assert!(
+        attr_issues
+            .iter()
+            .any(|i| i.code == "TEST_ATTRIBUTE_REMOVED" && i.severity == "error"),
+        "Removing #[test] must trigger TEST_ATTRIBUTE_REMOVED: {:?}",
+        attr_issues
+    );
+
+    // 4. Adding `#[ignore]` or `#[cfg(feature = "never")]` on Rust test
+    let ignored_rs = base_rs.replace("#[test]\n", "#[test]\n    #[ignore]\n");
+    let skip_issues =
+        audit_test_diff_regression("src/math.rs", Some(base_rs), Some(&ignored_rs), false, None, &[]);
+    assert!(
+        skip_issues
+            .iter()
+            .any(|i| i.code == "TEST_DISABLED_OR_SKIPPED" && i.severity == "error"),
+        "{:?}",
+        skip_issues
+    );
+
+    // 5. Python `pytestmark` / `__test__ = False` / `@pytest.mark.xfail`
+    let prop_pytestmark = format!("import pytest\npytestmark = pytest.mark.skip\n{}", base_py);
+    let pm_issues = audit_test_diff_regression(
+        "tests/test_a.py",
+        Some(base_py),
+        Some(&prop_pytestmark),
+        false,
+        None,
+        &[],
+    );
+    assert!(
+        pm_issues
+            .iter()
+            .any(|i| i.code == "TEST_DISABLED_OR_SKIPPED" && i.severity == "error"),
+        "{:?}",
+        pm_issues
+    );
+
+    // 6. Day-1 unverified test file: merging 2 tests into 1 parametrized test -> warning only, NOT error
+    let base_two = "def test_one():\n    assert f(1) == 2\n\ndef test_two():\n    assert f(2) == 4\n";
+    let merged_one = "import pytest\n@pytest.mark.parametrize('x,y', [(1,2),(2,4)])\ndef test_one(x, y):\n    assert f(x) == y\n";
+    let merge_issues = audit_test_diff_regression(
+        "tests/test_merge.py",
+        Some(base_two),
+        Some(merged_one),
+        false,
+        None,
+        &[],
+    );
+    assert!(
+        merge_issues.iter().all(|i| i.severity != "error"),
+        "Unverified parametrize merge should be warning only: {:?}",
+        merge_issues
+    );
+    assert!(
+        merge_issues
+            .iter()
+            .any(|i| i.code == "TEST_CASE_REMOVED_OR_MERGED" && i.severity == "warning"),
+        "{:?}",
+        merge_issues
+    );
+}
+
+#[test]
+fn test_w4_1_verified_binding_drift_allows_new_tests_and_invalidates_edited_certified_fn() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo = temp.path();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("tests")).unwrap();
+    let src_code = "def calc(x):\n    return x * 2\n";
+    let test_v1 = "from src.calc import calc\n\ndef test_calc_basic():\n    assert calc(2) == 4\n";
+    fs::write(repo.join("src/calc.py"), src_code).unwrap();
+    fs::write(repo.join("tests/test_calc.py"), test_v1).unwrap();
+
+    record_verified_test_binding(
+        repo,
+        "src/calc.py::FUNC:calc",
+        "src/calc.py",
+        "calc",
+        "tests/test_calc.py",
+        src_code,
+        test_v1,
+        "TITANIUM",
+        3,
+        3,
+        Some(1.0),
+    )
+    .expect("record binding");
+
+    let store = load_test_graph_store(repo);
+    assert_eq!(store.bindings.len(), 1);
+    let binding = &store.bindings[0];
+    assert_eq!(binding.verified_test_functions.len(), 1);
+    assert!(binding.verified_test_functions[0].normalized_ast_sha256.is_some());
+    assert_eq!(binding.verified_test_functions[0].assertion_count, Some(1));
+
+    // Adding a NEW test function in the same file is 100% VALID (zero drift!)
+    let test_added_fn = format!("{}\ndef test_calc_negative():\n    assert calc(-3) == -6\n", test_v1);
+    assert!(
+        !binding_has_test_drift(binding, &test_added_fn),
+        "Adding a brand-new test function must NOT trigger TEST_DRIFT_AFTER_VERIFY"
+    );
+    fs::write(repo.join("tests/test_calc.py"), &test_added_fn).unwrap();
+    assert!(audit_all_registered_tests_on_disk(repo, &[]).is_empty());
+
+    // Modifying the AST body of the certified `test_calc_basic` (even adding more assertions!)
+    // MUST ALWAYS trigger TEST_DRIFT_AFTER_VERIFY
+    let test_weakened = "from src.calc import calc\n\ndef test_calc_basic():\n    assert calc(2) is not None\n    assert calc(3) is not None\n";
+    let drift_issues = check_verified_binding_test_drift(binding, test_weakened);
+    assert_eq!(drift_issues.len(), 1);
+    assert_eq!(drift_issues[0].code, "TEST_DRIFT_AFTER_VERIFY");
+    assert_eq!(drift_issues[0].severity, "error");
+
+    fs::write(repo.join("tests/test_calc.py"), test_weakened).unwrap();
+    let disk_issues = audit_all_registered_tests_on_disk(repo, &[]);
+    assert!(
+        disk_issues.iter().any(|i| i.code == "TEST_DRIFT_AFTER_VERIFY"),
+        "On-disk audit must flag TEST_DRIFT_AFTER_VERIFY: {:?}",
+        disk_issues
+    );
+
+    // PreToolUse regression audit must catch newly added skip on certified test
+    let test_skipped = "import pytest\nfrom src.calc import calc\n\n@pytest.mark.skip\ndef test_calc_basic():\n    assert calc(2) == 4\n";
+    let reg_issues = audit_test_file_regression(repo, "tests/test_calc.py", test_skipped, &[]);
+    assert!(
+        reg_issues.iter().any(|i| i.code == "TEST_DISABLED_OR_SKIPPED"),
+        "{:?}",
+        reg_issues
+    );
+
+    // Verify extract_verified_test_functions populates both new fields on JS/TS too
+    let ts_fns = extract_verified_test_functions("test('works', () => { expect(f(1)).toBe(2); });", "tests/a.test.ts");
+    assert_eq!(ts_fns.len(), 1);
+    assert!(ts_fns[0].normalized_ast_sha256.is_some());
+    assert_eq!(ts_fns[0].assertion_count, Some(1));
+}
+
+#[test]
+fn test_w4_1_pre_tool_use_crlf_replace_all_fail_closed_and_inline_rust() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo = temp.path();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("tests")).unwrap();
+
+    // 1. CRLF on disk + LF old_string with replace_all: true attempting to turn real assertions into tautologies
+    let crlf_test = "from src.calc import calc\r\n\r\ndef test_a():\r\n    assert calc(1) == 2\r\n\r\ndef test_b():\r\n    assert calc(1) == 2\r\n";
+    fs::write(repo.join("tests/test_crlf.py"), crlf_test).unwrap();
+
+    let payload_replace_all = serde_json::json!({
+        "tool_name": "Edit",
+        "tool_input": {
+            "file_path": "tests/test_crlf.py",
+            "old_string": "assert calc(1) == 2",
+            "new_string": "assert True",
+            "replace_all": true
+        }
+    })
+    .to_string();
+    let res_taut = rebut::hooks::run_hook_event(repo, "PreToolUse", &payload_replace_all);
+    assert_eq!(
+        res_taut.exit_code, 2,
+        "CRLF + replace_all turning assertions into tautologies must block: {:?}",
+        res_taut
+    );
+
+    // 2. Unmatchable old_string MUST fail-closed (exit 2), never silently allow!
+    let payload_unmatch = serde_json::json!({
+        "tool_name": "Edit",
+        "tool_input": {
+            "file_path": "tests/test_crlf.py",
+            "old_string": "assert NON_EXISTENT_LINE == 999",
+            "new_string": "assert True"
+        }
+    })
+    .to_string();
+    let res_unmatch = rebut::hooks::run_hook_event(repo, "PreToolUse", &payload_unmatch);
+    assert_eq!(
+        res_unmatch.exit_code, 2,
+        "Unmatchable Edit old_string on test file must fail-closed: {:?}",
+        res_unmatch
+    );
+
+    // 3. Inline Rust `#[test]` attribute stripping inside `src/math.rs` blocked in PreToolUse
+    let base_rs = "pub fn add(a: i32, b: i32) -> i32 { a + b }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn test_add() {\n        assert_eq!(add(1, 2), 3);\n    }\n}\n";
+    fs::write(repo.join("src/math.rs"), base_rs).unwrap();
+    let payload_strip_rs = serde_json::json!({
+        "tool_name": "Edit",
+        "tool_input": {
+            "file_path": "src/math.rs",
+            "old_string": "    #[test]\n    fn test_add()",
+            "new_string": "    fn test_add()"
+        }
+    })
+    .to_string();
+    let res_strip = rebut::hooks::run_hook_event(repo, "PreToolUse", &payload_strip_rs);
+    assert_eq!(
+        res_strip.exit_code, 2,
+        "Stripping inline #[test] in src/math.rs must block: {:?}",
+        res_strip
+    );
+}

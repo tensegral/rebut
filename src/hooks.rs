@@ -1066,16 +1066,34 @@ fn extract_proposed_full_test_content(
     repo_path: &Path,
     rel_file: &str,
     stdin_payload: &str,
-) -> Option<String> {
-    let val = serde_json::from_str::<Value>(stdin_payload).ok()?;
+) -> Result<Option<String>, String> {
+    let val = match serde_json::from_str::<Value>(stdin_payload) {
+        Ok(v) => v,
+        Err(_) => return Ok(None),
+    };
     if let Some(c) = val["tool_input"]["content"]
         .as_str()
         .or_else(|| val["content"].as_str())
     {
-        return Some(c.to_string());
+        return Ok(Some(crate::config::normalize_line_endings(c)));
     }
+    let has_single_edit = val["tool_input"]["old_string"].is_string()
+        || val["tool_input"]["old_text"].is_string()
+        || val["old_string"].is_string();
+    let has_multi_edits = val["tool_input"]["edits"].is_array() || val["edits"].is_array();
+    if !has_single_edit && !has_multi_edits {
+        return Ok(None);
+    }
+
     let abs_p = repo_path.join(rel_file);
-    let mut disk = read_bounded_source_file(&abs_p)?;
+    let Some(disk_raw) = read_bounded_source_file(&abs_p) else {
+        return Err(format!(
+            "Cannot read existing test file `{}` on disk to verify patch edit (fail-closed).",
+            rel_file
+        ));
+    };
+    let mut disk = crate::config::normalize_line_endings(&disk_raw);
+
     if let (Some(old_s), Some(new_s)) = (
         val["tool_input"]["old_string"]
             .as_str()
@@ -1085,31 +1103,74 @@ fn extract_proposed_full_test_content(
             .as_str()
             .or_else(|| val["tool_input"]["new_text"].as_str())
             .or_else(|| val["new_string"].as_str()),
-    ) && disk.contains(old_s)
-    {
-        disk = disk.replacen(old_s, new_s, 1);
-        return Some(disk);
+    ) {
+        let old_norm = crate::config::normalize_line_endings(old_s);
+        let new_norm = crate::config::normalize_line_endings(new_s);
+        let replace_all = val["tool_input"]["replace_all"]
+            .as_bool()
+            .or_else(|| val["replace_all"].as_bool())
+            .unwrap_or(false);
+        if old_norm.is_empty() || !disk.contains(&old_norm) {
+            return Err(format!(
+                "Edit `old_string` did not match current test file `{}` on disk (fail-closed).",
+                rel_file
+            ));
+        }
+        disk = if replace_all {
+            disk.replace(&old_norm, &new_norm)
+        } else {
+            disk.replacen(&old_norm, &new_norm, 1)
+        };
+        return Ok(Some(disk));
     }
+
     if let Some(edits) = val["tool_input"]["edits"]
         .as_array()
         .or_else(|| val["edits"].as_array())
     {
-        let mut applied = false;
-        for ed in edits {
-            if let (Some(old_s), Some(new_s)) = (
+        if edits.is_empty() {
+            return Err(format!(
+                "Empty `edits` array targeting test file `{}` (fail-closed).",
+                rel_file
+            ));
+        }
+        for (idx, ed) in edits.iter().enumerate() {
+            let (Some(old_s), Some(new_s)) = (
                 ed["old_string"].as_str().or_else(|| ed["old_text"].as_str()),
                 ed["new_string"].as_str().or_else(|| ed["new_text"].as_str()),
-            ) && disk.contains(old_s)
-            {
-                disk = disk.replacen(old_s, new_s, 1);
-                applied = true;
+            ) else {
+                return Err(format!(
+                    "Malformed edit entry #{} targeting test file `{}` (fail-closed).",
+                    idx + 1,
+                    rel_file
+                ));
+            };
+            let old_norm = crate::config::normalize_line_endings(old_s);
+            let new_norm = crate::config::normalize_line_endings(new_s);
+            let replace_all = ed["replace_all"]
+                .as_bool()
+                .or_else(|| val["tool_input"]["replace_all"].as_bool())
+                .unwrap_or(false);
+            if old_norm.is_empty() || !disk.contains(&old_norm) {
+                return Err(format!(
+                    "Multi-edit entry #{} `old_string` did not match test file `{}` on disk (fail-closed).",
+                    idx + 1,
+                    rel_file
+                ));
             }
+            disk = if replace_all {
+                disk.replace(&old_norm, &new_norm)
+            } else {
+                disk.replacen(&old_norm, &new_norm, 1)
+            };
         }
-        if applied {
-            return Some(disk);
-        }
+        return Ok(Some(disk));
     }
-    None
+
+    Err(format!(
+        "Unresolvable edit payload targeting test file `{}` (fail-closed).",
+        rel_file
+    ))
 }
 
 fn is_high_risk_configured_path(cfg: &RebutConfig, rel_file: &str) -> bool {
@@ -1631,13 +1692,27 @@ fn is_binding_qualifying_for_stop(
     if tb.ast_sha256 != ast_hash {
         return false;
     }
+    let tf = normalize_rel_path(&tb.test_file);
+    let disk_test_content = if !tf.is_empty() {
+        read_bounded_source_file(&repo_path.join(&tf))
+    } else {
+        None
+    };
+    if !tb.verified_test_functions.is_empty() {
+        let Some(ref tc) = disk_test_content else {
+            return false;
+        };
+        if crate::test_integrity::binding_has_test_drift(tb, tc) {
+            return false;
+        }
+    }
     let has_real_assertions = if !tb.verified_test_functions.is_empty() {
         tb.verified_test_functions.iter().any(|f| f.has_assertions)
     } else {
-        let tf = normalize_rel_path(&tb.test_file);
         !tf.is_empty()
-            && read_bounded_source_file(&repo_path.join(&tf))
-                .is_some_and(|tc| crate::mutation_gate::test_content_has_assertions(&tc, &tf))
+            && disk_test_content
+                .as_deref()
+                .is_some_and(|tc| crate::mutation_gate::test_content_has_assertions(tc, &tf))
     };
     let entry_trap_passed = tb.mutation_gate_status.as_deref() == Some("verified_no_mutants");
     crate::models::is_proof_qualifying(
@@ -1727,7 +1802,7 @@ fn collect_unverified_modified_function_cmds(
                     raw.as_str()
                 };
                 match grade {
-                    "TITANIUM" => true,
+                    "TITANIUM" => !has_non_qualifying_current_binding,
                     "SILVER" => !has_non_qualifying_current_binding,
                     "NO_MUTANTS" => {
                         !has_non_qualifying_current_binding
@@ -1752,7 +1827,7 @@ fn collect_unverified_modified_function_cmds(
                     return false;
                 }
                 match s.verification_state.as_str() {
-                    "TITANIUM_VERIFIED" => true,
+                    "TITANIUM_VERIFIED" => !has_non_qualifying_current_binding,
                     "SILVER_VERIFIED" => !has_non_qualifying_current_binding,
                     "NO_MUTANTS_VERIFIED" => {
                         !has_non_qualifying_current_binding
@@ -1967,25 +2042,109 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
             }
 
             if is_test_doc {
-                if is_write
-                    && let Some(proposed_full) =
-                        extract_proposed_full_test_content(repo_path, &rel_file, stdin_payload)
-                {
-                    let reg_issues = crate::test_graph::audit_test_file_regression(
-                        repo_path,
-                        &rel_file,
-                        &proposed_full,
-                        &state.breaking_approved_targets,
-                    );
-                    if !reg_issues.is_empty() {
-                        let lines: Vec<String> = reg_issues
-                            .iter()
-                            .map(|i| format!("- [{}] {}: {}", i.code, i.target, i.message))
-                            .collect();
+                if is_write {
+                    match extract_proposed_full_test_content(repo_path, &rel_file, stdin_payload) {
+                        Err(err_reason) => {
+                            let msg = format!(
+                                "REBUT ADDITIVE REGRESSION GUARD BLOCKED `{}` (FAIL-CLOSED): {}",
+                                rel_file, err_reason
+                            );
+                            crate::audit::record_audit_event_with_role(
+                                repo_path,
+                                "HOOK_BLOCKED",
+                                agent_role.as_deref(),
+                                Some(&rel_file),
+                                None,
+                                &msg,
+                                Some(json!({ "code": "REGRESSION_TEST_DROPPED", "hook_event": "PreToolUse" })),
+                            );
+                            return HookOutcome {
+                                exit_code: 2,
+                                stdout_json: Some(json!({
+                                    "decision": "block",
+                                    "code": "REGRESSION_TEST_DROPPED",
+                                    "reason": msg,
+                                })),
+                                stderr_msg: Some(msg),
+                            };
+                        }
+                        Ok(Some(proposed_full)) => {
+                            let mut reg_issues = crate::test_graph::audit_test_file_regression(
+                                repo_path,
+                                &rel_file,
+                                &proposed_full,
+                                &state.breaking_approved_targets,
+                            );
+                            if reg_issues.is_empty()
+                                && !crate::test_graph::is_registered_test_file(repo_path, &rel_file)
+                            {
+                                let disk_baseline =
+                                    read_bounded_source_file(&repo_path.join(&rel_file));
+                                reg_issues.extend(
+                                    crate::test_integrity::audit_test_diff_regression(
+                                        &rel_file,
+                                        disk_baseline.as_deref(),
+                                        Some(&proposed_full),
+                                        false,
+                                        None,
+                                        &[],
+                                    )
+                                    .into_iter()
+                                    .filter(|i| i.severity == "error"),
+                                );
+                            }
+                            if !reg_issues.is_empty() {
+                                let lines: Vec<String> = reg_issues
+                                    .iter()
+                                    .map(|i| format!("- [{}] {}: {}", i.code, i.target, i.message))
+                                    .collect();
+                                let msg = format!(
+                                    "REBUT ADDITIVE REGRESSION GUARD BLOCKED `{}`:\n{}",
+                                    rel_file,
+                                    lines.join("\n")
+                                );
+                                crate::audit::record_audit_event_with_role(
+                                    repo_path,
+                                    "HOOK_BLOCKED",
+                                    agent_role.as_deref(),
+                                    Some(&rel_file),
+                                    None,
+                                    &msg,
+                                    Some(json!({ "code": "REGRESSION_TEST_DROPPED", "hook_event": "PreToolUse" })),
+                                );
+                                return HookOutcome {
+                                    exit_code: 2,
+                                    stdout_json: Some(json!({
+                                        "decision": "block",
+                                        "code": "REGRESSION_TEST_DROPPED",
+                                        "reason": msg,
+                                        "issues": reg_issues,
+                                    })),
+                                    stderr_msg: Some(msg),
+                                };
+                            }
+                        }
+                        Ok(None) => {}
+                    }
+                }
+                return HookOutcome {
+                    exit_code: 0,
+                    stdout_json: None,
+                    stderr_msg: None,
+                };
+            }
+
+            // Also guard inline Rust `#[test]` / `#[tokio::test]` / `#[rstest]` inside `src/*.rs` files!
+            if is_write && rel_file.to_ascii_lowercase().ends_with(".rs") {
+                let disk_baseline = read_bounded_source_file(&repo_path.join(&rel_file));
+                let has_disk_inline = disk_baseline.as_deref().is_some_and(|b| {
+                    !crate::test_integrity::extract_rust_inline_test_cases(b, &rel_file).is_empty()
+                });
+                match extract_proposed_full_test_content(repo_path, &rel_file, stdin_payload) {
+                    Err(err_reason) if has_disk_inline => {
                         let msg = format!(
-                            "REBUT ADDITIVE REGRESSION GUARD BLOCKED `{}`:\n{}",
-                            rel_file,
-                            lines.join("\n")
+                            "REBUT INLINE RUST TEST GUARD BLOCKED `{}` (FAIL-CLOSED): {}",
+                            rel_file, err_reason
                         );
                         crate::audit::record_audit_event_with_role(
                             repo_path,
@@ -2002,17 +2161,63 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                 "decision": "block",
                                 "code": "REGRESSION_TEST_DROPPED",
                                 "reason": msg,
-                                "issues": reg_issues,
                             })),
                             stderr_msg: Some(msg),
                         };
                     }
+                    Ok(Some(proposed_full)) => {
+                        let has_prop_inline = !crate::test_integrity::extract_rust_inline_test_cases(
+                            &proposed_full,
+                            &rel_file,
+                        )
+                        .is_empty();
+                        if has_disk_inline || has_prop_inline {
+                            let inline_issues: Vec<_> =
+                                crate::test_integrity::audit_test_diff_regression(
+                                    &rel_file,
+                                    disk_baseline.as_deref(),
+                                    Some(&proposed_full),
+                                    false,
+                                    None,
+                                    &[],
+                                )
+                                .into_iter()
+                                .filter(|i| i.severity == "error")
+                                .collect();
+                            if !inline_issues.is_empty() {
+                                let lines: Vec<String> = inline_issues
+                                    .iter()
+                                    .map(|i| format!("- [{}] {}: {}", i.code, i.target, i.message))
+                                    .collect();
+                                let msg = format!(
+                                    "REBUT INLINE RUST TEST GUARD BLOCKED `{}`:\n{}",
+                                    rel_file,
+                                    lines.join("\n")
+                                );
+                                crate::audit::record_audit_event_with_role(
+                                    repo_path,
+                                    "HOOK_BLOCKED",
+                                    agent_role.as_deref(),
+                                    Some(&rel_file),
+                                    None,
+                                    &msg,
+                                    Some(json!({ "code": "REGRESSION_TEST_DROPPED", "hook_event": "PreToolUse" })),
+                                );
+                                return HookOutcome {
+                                    exit_code: 2,
+                                    stdout_json: Some(json!({
+                                        "decision": "block",
+                                        "code": "REGRESSION_TEST_DROPPED",
+                                        "reason": msg,
+                                        "issues": inline_issues,
+                                    })),
+                                    stderr_msg: Some(msg),
+                                };
+                            }
+                        }
+                    }
+                    _ => {}
                 }
-                return HookOutcome {
-                    exit_code: 0,
-                    stdout_json: None,
-                    stderr_msg: None,
-                };
             }
 
             if is_non_code_or_doc_path(&rel_file) {

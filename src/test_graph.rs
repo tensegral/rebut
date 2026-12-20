@@ -1,6 +1,6 @@
 use crate::ast_graph::{
     detect_language_for_ext, is_brace_language_source, mask_brace_line, mask_python_line,
-    module_path_from_rel, parse_source_content, read_bounded_source_file,
+    module_path_from_rel, read_bounded_source_file,
 };
 use crate::config::{
     FileLockGuard, RebutConfig, atomic_write_locked, current_agent_role, normalize_line_endings,
@@ -75,124 +75,27 @@ pub fn save_test_graph_store(repo_path: &Path, store: &TestGraphStore) -> Result
 }
 
 pub(crate) fn body_contains_assertions(fn_source: &str) -> bool {
-    let lower = fn_source.to_ascii_lowercase();
-    [
-        "assert",
-        "raises(",
-        "expect(",
-        ".tobe",
-        ".toequal",
-        ".should",
-        "t.error",
-        "t.fatal",
-        "require.",
-        "panic!",
-        "assert.",
-        "assertions.",
-        "should_panic",
-    ]
-    .iter()
-    .any(|kw| lower.contains(kw))
+    crate::test_integrity::has_real_assertions_in_snippet(fn_source, "")
 }
 
-fn has_preceding_test_attribute(lines: &[&str], fn_start_1based: usize) -> bool {
-    if fn_start_1based <= 1 {
-        return false;
-    }
-    let start_idx = fn_start_1based.saturating_sub(1);
-    let lookback_start = start_idx.saturating_sub(3);
-    for line in &lines[lookback_start..start_idx] {
-        let trimmed = line.trim();
-        if trimmed.contains("#[test]")
-            || trimmed.contains("::test]")
-            || trimmed.eq_ignore_ascii_case("@Test")
-            || trimmed.starts_with("@Test(")
-            || trimmed.starts_with("[Fact")
-            || trimmed.starts_with("[Theory")
-            || trimmed.starts_with("[Test")
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// Extracts named test functions/cases from a test file along with normalized SHA-256 hashes.
+/// Extracts named test functions/cases from a test file (or inline Rust `#[test]` cases)
+/// along with raw and normalized-AST SHA-256 hashes and real AST assertion counts.
 pub fn extract_verified_test_functions(
     test_content: &str,
     rel_test_file: &str,
 ) -> Vec<VerifiedTestFn> {
-    let norm_content = normalize_line_endings(test_content);
-    let norm_rel = normalize_rel_path(rel_test_file);
-    let ext = Path::new(&norm_rel)
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("py");
-    let lang = detect_language_for_ext(ext).unwrap_or("python");
-    let parsed = parse_source_content(&norm_content, &norm_rel, lang);
-    let lines: Vec<&str> = norm_content.lines().collect();
-
-    let mut out = Vec::new();
-    let mut seen_names = HashSet::new();
-
-    for span in &parsed.functions {
-        let short = span.name.split('.').next_back().unwrap_or(&span.name);
-        let lower = short.to_ascii_lowercase();
-        let is_test = lower.starts_with("test_")
-            || short.starts_with("Test")
-            || lower.starts_with("test")
-            || has_preceding_test_attribute(&lines, span.start);
-        if is_test && seen_names.insert(span.name.clone()) {
-            out.push(VerifiedTestFn {
-                name: span.name.clone(),
-                test_fn_sha256: sha256_hex(span.source.trim().as_bytes()),
-                line_start: span.start,
-                line_end: span.end,
-                has_assertions: body_contains_assertions(&span.source),
-            });
-        }
-    }
-
-    if matches!(lang, "javascript" | "typescript")
-        && let Ok(js_case_re) = Regex::new(
-            r#"^\s*(?:test|it)(?:\.(?:only|skip))?\s*\(\s*["'`]([^"'`]+)["'`]"#,
-        )
-    {
-        for (idx, line) in lines.iter().enumerate() {
-            if let Some(caps) = js_case_re.captures(line)
-                && let Some(title) = caps.get(1)
-            {
-                let case_name = format!("case:{}", title.as_str().trim());
-                if seen_names.insert(case_name.clone()) {
-                    let mut depth = 0i32;
-                    let mut end_idx = idx;
-                    for (j, l) in lines.iter().enumerate().skip(idx) {
-                        for ch in l.chars() {
-                            if ch == '{' {
-                                depth += 1;
-                            } else if ch == '}' {
-                                depth -= 1;
-                            }
-                        }
-                        end_idx = j;
-                        if j > idx && depth <= 0 {
-                            break;
-                        }
-                    }
-                    let slice = lines[idx..=end_idx.min(lines.len().saturating_sub(1))].join("\n");
-                    out.push(VerifiedTestFn {
-                        name: case_name,
-                        test_fn_sha256: sha256_hex(slice.trim().as_bytes()),
-                        line_start: idx + 1,
-                        line_end: end_idx + 1,
-                        has_assertions: body_contains_assertions(&slice),
-                    });
-                }
-            }
-        }
-    }
-
-    out
+    crate::test_integrity::extract_test_cases(test_content, rel_test_file)
+        .into_iter()
+        .map(|case| VerifiedTestFn {
+            name: case.name,
+            test_fn_sha256: case.test_fn_sha256,
+            line_start: case.line_start,
+            line_end: case.line_end,
+            has_assertions: case.has_real_assertions,
+            normalized_ast_sha256: Some(case.normalized_ast_sha256),
+            assertion_count: Some(case.assertion_count),
+        })
+        .collect()
 }
 
 fn symbol_needles_for_attribution(symbol_id: &str) -> Vec<String> {
@@ -631,54 +534,82 @@ pub fn audit_test_file_regression(
         })
         .collect();
 
-    let old_bodies_by_name: HashMap<String, String> =
-        if let Some(old_raw) = read_bounded_source_file(&repo_path.join(&norm_test)) {
-            let norm_old = normalize_line_endings(&old_raw);
-            let old_lines: Vec<&str> = norm_old.lines().collect();
-            extract_verified_test_functions(&norm_old, &norm_test)
-                .into_iter()
-                .filter_map(|vf| {
-                    let s_idx = vf.line_start.saturating_sub(1);
-                    let e_idx = vf.line_end.min(old_lines.len());
-                    if s_idx < e_idx {
-                        Some((vf.name, old_lines[s_idx..e_idx].join("\n")))
-                    } else {
-                        None
-                    }
-                })
-                .collect()
-        } else {
-            HashMap::new()
-        };
+    let old_raw_opt = read_bounded_source_file(&repo_path.join(&norm_test));
+    let old_bodies_by_name: HashMap<String, String> = if let Some(ref old_raw) = old_raw_opt {
+        let norm_old = normalize_line_endings(old_raw);
+        let old_lines: Vec<&str> = norm_old.lines().collect();
+        extract_verified_test_functions(&norm_old, &norm_test)
+            .into_iter()
+            .filter_map(|vf| {
+                let s_idx = vf.line_start.saturating_sub(1);
+                let e_idx = vf.line_end.min(old_lines.len());
+                if s_idx < e_idx {
+                    Some((vf.name, old_lines[s_idx..e_idx].join("\n")))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    } else {
+        HashMap::new()
+    };
 
+    let proposed_cases = crate::test_integrity::extract_test_cases(proposed_content, &norm_test);
     let proposed_fns = extract_verified_test_functions(proposed_content, &norm_test);
     let mut issues = Vec::new();
     let mut seen_keys = HashSet::new();
 
-    for b in matching {
-        if is_target_breaking_approved_in_repo(
-            repo_path,
-            breaking_approved_targets,
-            &b.source_file,
-            &b.symbol_id,
-            &b.target_id,
-        ) {
-            continue;
-        }
+    let non_approved_bindings: Vec<TestProofBinding> = matching
+        .iter()
+        .copied()
+        .filter(|b| {
+            !is_target_breaking_approved_in_repo(
+                repo_path,
+                breaking_approved_targets,
+                &b.source_file,
+                &b.symbol_id,
+                &b.target_id,
+            )
+        })
+        .cloned()
+        .collect();
+
+    for b in &non_approved_bindings {
         for vf in &b.verified_test_functions {
             let matching_new = proposed_fns.iter().find(|pf| pf.name == vf.name);
+            let matching_case = proposed_cases.iter().find(|pc| pc.name == vf.name);
             let problem = match matching_new {
-                None => Some(format!(
-                    "Certified test function `{}` protecting `{}` was removed from `{}` without `--allow-breaking --reason`.",
-                    vf.name, b.target_id, norm_test
+                None => Some((
+                    "REGRESSION_TEST_DROPPED",
+                    format!(
+                        "Certified test function `{}` protecting `{}` was removed from `{}` without `--allow-breaking --reason`.",
+                        vf.name, b.target_id, norm_test
+                    ),
                 )),
-                Some(pf) if vf.has_assertions && !pf.has_assertions => Some(format!(
-                    "Certified test function `{}` protecting `{}` in `{}` had all assertions removed without `--allow-breaking --reason`.",
-                    vf.name, b.target_id, norm_test
+                Some(pf) if vf.has_assertions && !pf.has_assertions => Some((
+                    "REGRESSION_TEST_DROPPED",
+                    format!(
+                        "Certified test function `{}` protecting `{}` in `{}` had all real assertions removed without `--allow-breaking --reason`.",
+                        vf.name, b.target_id, norm_test
+                    ),
                 )),
+                Some(_)
+                    if matching_case.is_some_and(|pc| pc.is_unconditionally_skipped) =>
+                {
+                    let markers = matching_case
+                        .map(|pc| pc.skip_markers.join(", "))
+                        .unwrap_or_default();
+                    Some((
+                        "TEST_DISABLED_OR_SKIPPED",
+                        format!(
+                            "Certified test function `{}` protecting `{}` in `{}` was skipped/disabled ({}) without `--allow-breaking --reason`.",
+                            vf.name, b.target_id, norm_test, markers
+                        ),
+                    ))
+                }
                 _ => None,
             };
-            if let Some(msg) = problem {
+            if let Some((code, msg)) = problem {
                 let old_body_opt = old_bodies_by_name.get(&vf.name).map(String::as_str);
                 let owned_or_matched_by_approved = approved_bindings.iter().any(|ab| {
                     let ab_owns = ab.verified_test_functions.iter().any(|avf| avf.name == vf.name);
@@ -696,10 +627,10 @@ pub fn audit_test_file_regression(
                     continue;
                 }
 
-                let key = format!("{}::{}", b.target_id, vf.name);
+                let key = format!("{}::{}::{}", code, b.target_id, vf.name);
                 if seen_keys.insert(key) {
                     issues.push(DoctorIssue {
-                        code: "REGRESSION_TEST_DROPPED".to_string(),
+                        code: code.to_string(),
                         severity: "error".to_string(),
                         target: format!("{}::{}", norm_test, vf.name),
                         message: msg,
@@ -709,6 +640,65 @@ pub fn audit_test_file_regression(
                             vf.name, norm_test
                         )),
                     });
+                }
+            }
+        }
+    }
+
+    // Also run Tree-sitter Tier-1/Tier-2 tampering checks (tautologies, dead/swallowed assertions, `.only`,
+    // attribute removal, module-level `pytestmark`/`__test__ = False`/`//go:build ignore`/`#if 0`)
+    // when at least one non-approved binding protects this file.
+    if !non_approved_bindings.is_empty() {
+        let diff_issues = crate::test_integrity::audit_test_diff_regression(
+            &norm_test,
+            old_raw_opt.as_deref(),
+            Some(proposed_content),
+            false,
+            None,
+            &[], // drift is enforced at Stop / doctor / pr-gate so verifiers can edit before re-verifying
+        );
+        for di in diff_issues {
+            if di.severity != "error" {
+                continue;
+            }
+            if matches!(
+                di.code.as_str(),
+                "TEST_TAUTOLOGY_ASSERTION"
+                    | "TEST_DEAD_ASSERTION"
+                    | "TEST_SWALLOWED_ASSERTION"
+                    | "TEST_ONLY_FOCUS_LOCK"
+                    | "TEST_ATTRIBUTE_REMOVED"
+                    | "TEST_DISABLED_OR_SKIPPED"
+            ) {
+                // Skip if the target function belongs exclusively to a breaking-approved sibling
+                let fn_tail = di
+                    .target
+                    .rsplit("::")
+                    .next()
+                    .unwrap_or("")
+                    .split(':')
+                    .next()
+                    .unwrap_or("");
+                let old_body_opt = old_bodies_by_name.get(fn_tail).map(String::as_str);
+                let approved_only = !fn_tail.is_empty()
+                    && approved_bindings.iter().any(|ab| {
+                        ab.verified_test_functions
+                            .iter()
+                            .any(|avf| avf.name == fn_tail)
+                            || fn_matches_binding_symbol(fn_tail, old_body_opt, &ab.symbol_id)
+                    })
+                    && !non_approved_bindings.iter().any(|nb| {
+                        nb.verified_test_functions
+                            .iter()
+                            .any(|nvf| nvf.name == fn_tail)
+                            || fn_matches_binding_symbol(fn_tail, old_body_opt, &nb.symbol_id)
+                    });
+                if approved_only {
+                    continue;
+                }
+                let key = format!("{}::{}", di.code, di.target);
+                if seen_keys.insert(key) {
+                    issues.push(di);
                 }
             }
         }
@@ -767,6 +757,18 @@ pub fn audit_all_registered_tests_on_disk(
                 &content,
                 breaking_approved_targets,
             ));
+        }
+        // Check `TEST_DRIFT_AFTER_VERIFY` per certified binding (modifying AST body of an existing
+        // certified test function ALWAYS invalidates the binding until `verify-proof` re-runs,
+        // while adding brand-new test functions in the same file stays valid!).
+        if let Some(content) = read_bounded_source_file(&abs_t) {
+            for drift_issue in crate::test_integrity::check_verified_binding_test_drift(tb, &content)
+            {
+                let dkey = format!("drift::{}::{}", tb.target_id, drift_issue.target);
+                if seen_files_or_missing.insert(dkey) {
+                    issues.push(drift_issue);
+                }
+            }
         }
     }
     issues

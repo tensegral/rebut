@@ -6352,7 +6352,7 @@ fn test_governance_v12_read_spec_cards_bash_nudge_and_role_firewall() {
     let blind_write_test = serde_json::json!({
         "agent_role": "verifier_blind",
         "tool_name": "Write",
-        "tool_input": { "file_path": "tests/test_new_case.py", "content": "def test_ok(): assert 1 == 1\n" }
+        "tool_input": { "file_path": "tests/test_new_case.py", "content": "def test_ok():\n    assert calc_discount(100) == 90\n" }
     })
     .to_string();
     assert_eq!(run_hook_event(root, "pre-tool", &blind_write_test).exit_code, 0);

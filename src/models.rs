@@ -548,6 +548,10 @@ pub struct VerifiedTestFn {
     pub line_end: usize,
     #[serde(default)]
     pub has_assertions: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalized_ast_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assertion_count: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
