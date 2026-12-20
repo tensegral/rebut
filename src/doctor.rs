@@ -1152,10 +1152,7 @@ pub fn run_doctor_with_roots_and_options(
             if let Some(last) = snaps
                 .iter()
                 .rfind(|s| symbols_match(&s.symbol_id, &rec.span.name))
-                && matches!(
-                    last.verification_state.as_str(),
-                    "TITANIUM_VERIFIED" | "SILVER_VERIFIED"
-                )
+                && crate::models::is_verified_snapshot_state(&last.verification_state)
                 && let Some(ref sealed_hash) = last.ast_sha256
             {
                 let live_hash = normalized_ast_sha256(&rec.span.source, &rec.span.language);
@@ -1193,6 +1190,48 @@ pub fn run_doctor_with_roots_and_options(
             .find(|r| normalize_rel_path(&r.rel_file) == nf && symbols_match(&r.span.name, sym))
         {
             let live_hash = normalized_ast_sha256(&rec.span.source, &rec.span.language);
+            let f_risk = crate::blueprint::assess_file_risk_tier(
+                repo_path,
+                &rec.rel_file,
+                Some(&rec.span.source),
+                0,
+            );
+            let has_real_assertions = if !tb.verified_test_functions.is_empty() {
+                tb.verified_test_functions.iter().any(|f| f.has_assertions)
+            } else {
+                let tf = normalize_rel_path(&tb.test_file);
+                !tf.is_empty()
+                    && read_bounded_source_file(&repo_path.join(&tf)).is_some_and(|tc| {
+                        crate::mutation_gate::test_content_has_assertions(&tc, &tf)
+                    })
+            };
+            let entry_trap_passed =
+                tb.mutation_gate_status.as_deref() == Some("verified_no_mutants");
+            if matches!(tb.proof_grade.as_str(), "INCONCLUSIVE" | "NO_MUTANTS")
+                && !crate::models::is_proof_qualifying(
+                    &tb.proof_grade,
+                    tb.mutation_score,
+                    &f_risk,
+                    has_real_assertions,
+                    entry_trap_passed,
+                )
+            {
+                let target_key = format!("{}::FUNC:{}", rec.rel_file, rec.span.name);
+                issues.push(DoctorIssue {
+                    code: "UNQUALIFIED_PROOF_BINDING".to_string(),
+                    severity: "error".to_string(),
+                    target: target_key.clone(),
+                    message: format!(
+                        "`{}` has non-qualifying proof grade `{}` (risk_tier={}, score={:?}) in `{}`.",
+                        target_key, tb.proof_grade, f_risk, tb.mutation_score, tb.test_file
+                    ),
+                    excerpt: None,
+                    suggested_fix: Some(format!(
+                        "Re-run `rebut verify-proof --target \"{}\" --test \"{}\" --file \"{}\" --mutation-check --json`.",
+                        rec.span.function_id, tb.test_file, rec.rel_file
+                    )),
+                });
+            }
             if tb.ast_sha256 != live_hash {
                 let target_key = format!("{}::FUNC:{}", rec.rel_file, rec.span.name);
                 if drift_seen.insert(target_key.clone()) {

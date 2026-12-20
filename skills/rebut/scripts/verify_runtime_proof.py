@@ -13,7 +13,7 @@ def main() -> int:
     parser.add_argument("--file", default=None)
     parser.add_argument("--path", "--repo", dest="path", default=".")
     parser.add_argument("--mutation-check", action="store_true")
-    parser.add_argument("--max-mutants", type=int, default=3)
+    parser.add_argument("--max-mutants", type=int, default=8)
     parser.add_argument("--pytest-args", default=None)
     parser.add_argument("--strict", "--fail-on-error", dest="strict", action="store_true")
     parser.add_argument("--json", action="store_true")

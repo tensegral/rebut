@@ -519,7 +519,7 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                 args["test"].as_str().unwrap_or(""),
                 args["file"].as_str(),
                 args["mutation_check"].as_bool().unwrap_or(true),
-                args["max_mutants"].as_u64().unwrap_or(10) as usize,
+                args["max_mutants"].as_u64().unwrap_or(8) as usize,
                 args["pytest_args"].as_str(),
             );
             let is_err = res.proof_status != "pass";
@@ -545,7 +545,7 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                         args["test"].as_str().unwrap_or(""),
                         args["file"].as_str(),
                         args["mutation_check"].as_bool().unwrap_or(true),
-                        args["max_mutants"].as_u64().unwrap_or(6) as usize,
+                        args["max_mutants"].as_u64().unwrap_or(8) as usize,
                         args["pytest_args"].as_str(),
                     );
                     let is_err = res.proof_status != "pass";

@@ -8,6 +8,7 @@ use crate::config::{
     read_specs_roots, sha256_hex,
 };
 use crate::memory_cls::GraphMemoryManager;
+pub use crate::models::is_proof_qualifying;
 use crate::models::{
     AxiomEntry, DoctorIssue, GraphEdge, GraphNode, LessonEntry, RepoGraph, TestProofBinding,
     VerifiedTestFn,
@@ -350,9 +351,50 @@ pub fn record_verified_test_binding(
     proof_grade: &str,
     mutants_killed: usize,
     mutants_total: usize,
-    mutation_score: f64,
+    mutation_score: Option<f64>,
 ) -> Result<(), String> {
-    if !matches!(proof_grade, "TITANIUM" | "SILVER") {
+    let default_gate_status = if proof_grade == "NO_MUTANTS" {
+        Some("verified_no_mutants")
+    } else {
+        None
+    };
+    record_verified_test_binding_with_status(
+        repo_path,
+        target_id,
+        source_file,
+        short_sym,
+        test_file,
+        fn_source,
+        test_content,
+        proof_grade,
+        mutants_killed,
+        mutants_total,
+        mutation_score,
+        default_gate_status,
+    )
+}
+
+/// Records or updates a verified test binding in `docs/specs/test_graph.json` with an explicit
+/// `mutation_gate_status` (e.g. `"verified_no_mutants"` for qualifying `NO_MUTANTS` proofs).
+#[allow(clippy::too_many_arguments)]
+pub fn record_verified_test_binding_with_status(
+    repo_path: &Path,
+    target_id: &str,
+    source_file: &str,
+    short_sym: &str,
+    test_file: &str,
+    fn_source: &str,
+    test_content: &str,
+    proof_grade: &str,
+    mutants_killed: usize,
+    mutants_total: usize,
+    mutation_score: Option<f64>,
+    mutation_gate_status: Option<&str>,
+) -> Result<(), String> {
+    if !matches!(proof_grade, "TITANIUM" | "SILVER" | "NO_MUTANTS") {
+        return Ok(());
+    }
+    if proof_grade == "NO_MUTANTS" && mutation_gate_status != Some("verified_no_mutants") {
         return Ok(());
     }
     let norm_src = normalize_rel_path(source_file);
@@ -414,6 +456,7 @@ pub fn record_verified_test_binding(
         existing.test_file_sha256 = test_file_sha256;
         existing.verified_at_utc = now;
         existing.run_count = next_run_count;
+        existing.mutation_gate_status = mutation_gate_status.map(ToString::to_string);
     } else {
         store.bindings.push(TestProofBinding {
             target_id: canonical_target_id,
@@ -430,6 +473,7 @@ pub fn record_verified_test_binding(
             verified_at_utc: now,
             lineage_note: None,
             run_count: 1,
+            mutation_gate_status: mutation_gate_status.map(ToString::to_string),
         });
     }
 
@@ -1213,7 +1257,7 @@ mod tests {
             "TITANIUM",
             2,
             2,
-            1.0,
+            Some(1.0),
         )
         .expect("bind alpha");
         record_verified_test_binding(
@@ -1227,7 +1271,7 @@ mod tests {
             "TITANIUM",
             2,
             2,
-            1.0,
+            Some(1.0),
         )
         .expect("bind beta");
 

@@ -427,7 +427,7 @@ pub struct MutantSpec {
     pub mutated_source: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MutantEvalDetail {
     pub mutant_id: usize,
     pub persona: String,
@@ -437,6 +437,14 @@ pub struct MutantEvalDetail {
     pub mutated_code: String,
     pub status: String,
     pub verdict: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kill_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_snippet: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -455,7 +463,8 @@ pub struct MutationGateResult {
     pub mutants_total: usize,
     pub mutants_killed: usize,
     pub mutants_survived: usize,
-    pub mutation_score: f64,
+    #[serde(default)]
+    pub mutation_score: Option<f64>,
     pub proof_grade: String,
     pub message: String,
     pub details: Vec<MutantEvalDetail>,
@@ -489,7 +498,8 @@ pub struct ArenaRoundResult {
     pub stop_condition: String,
     pub is_titanium: bool,
     pub proof_grade: String,
-    pub mutation_score: f64,
+    #[serde(default)]
+    pub mutation_score: Option<f64>,
     pub message: String,
     pub reflexion_prompt: Option<String>,
     pub red_swarm_summary: HashMap<String, usize>,
@@ -551,7 +561,8 @@ pub struct TestProofBinding {
     pub proof_grade: String,
     pub mutants_killed: usize,
     pub mutants_total: usize,
-    pub mutation_score: f64,
+    #[serde(default)]
+    pub mutation_score: Option<f64>,
     pub ast_sha256: String,
     pub test_file_sha256: String,
     pub verified_at_utc: String,
@@ -559,6 +570,44 @@ pub struct TestProofBinding {
     pub lineage_note: Option<String>,
     #[serde(default)]
     pub run_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation_gate_status: Option<String>,
+}
+
+/// Minimum mutation kill ratio required for a `SILVER` proof to qualify.
+pub const MIN_QUALIFYING_SILVER_SCORE: f64 = 0.80;
+
+/// Canonical proof-qualification rule shared across all governance and verification gates.
+///
+/// - `TITANIUM` => `true`
+/// - `SILVER` => `true` iff `mutation_score >= Some(0.80)` (no `run_count >= 2` bypass)
+/// - `NO_MUTANTS` => `true` iff `!risk_tier.eq_ignore_ascii_case("HIGH")` && `has_real_assertions` && `entry_trap_passed`
+/// - `INCONCLUSIVE`, `BRONZE`, `NONE`, `FAILED`, `UNVERIFIED`, etc. => `false`
+pub fn is_proof_qualifying(
+    proof_grade: &str,
+    mutation_score: Option<f64>,
+    risk_tier: &str,
+    has_real_assertions: bool,
+    entry_trap_passed: bool,
+) -> bool {
+    match proof_grade.trim().to_ascii_uppercase().as_str() {
+        "TITANIUM" => true,
+        "SILVER" => mutation_score.is_some_and(|s| s >= MIN_QUALIFYING_SILVER_SCORE),
+        "NO_MUTANTS" => {
+            !risk_tier.trim().eq_ignore_ascii_case("HIGH")
+                && has_real_assertions
+                && entry_trap_passed
+        }
+        _ => false,
+    }
+}
+
+/// Returns `true` when a `SpecSnapshot.verification_state` represents a sealed proof state.
+pub fn is_verified_snapshot_state(state: &str) -> bool {
+    matches!(
+        state,
+        "TITANIUM_VERIFIED" | "SILVER_VERIFIED" | "NO_MUTANTS_VERIFIED"
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
