@@ -1,45 +1,380 @@
-name: "Rebut — AI Test & Mutation Gate"
-description: "Verify AI-authored code and tests with AST call-graph analysis, anti-tamper guardrails, and sandboxed mutation testing."
+# SECURITY WARNING:
+# NEVER trigger this action via `pull_request_target` when `mutate-paths` is enabled!
+# Layer-2 mutation testing executes repository test commands on checked-out PR code;
+# running it under `pull_request_target` with write secrets would expose repository secrets to untrusted forks.
+# Always use the standard `pull_request` trigger (which safely sandboxes fork PRs).
+
+name: "Rebut — Day-1 Zero-Config PR Gate"
+description: "Hunk-scoped AI test anti-tamper, zero-FP static CodeGuard, and opt-in AST mutation testing across 9 languages."
 author: "Tensegral"
 branding:
   icon: "shield"
   color: "blue"
 
 inputs:
-  base-branch:
-    description: "The base branch or SHA to diff against (e.g., main)."
+  base:
+    description: "Base git ref or commit SHA to diff against (auto-detected for pull_request and push when omitted)."
     required: false
-    default: "main"
-  head-branch:
-    description: "The head branch or SHA to diff against (e.g., HEAD)."
+    default: ""
+  head:
+    description: "Head git ref or commit SHA to evaluate (defaults to PR head SHA or GITHUB_SHA / HEAD)."
     required: false
-    default: "HEAD"
-  fan-out:
-    description: "Generate subagent fan-out tasks in scan output."
+    default: ""
+  path:
+    description: "Repository working directory to inspect."
+    required: false
+    default: "."
+  mutate-paths:
+    description: "Optional comma-separated globs enabling Layer-2 AST mutation testing on changed functions (e.g. 'src/auth/**,src/billing/**')."
+    required: false
+    default: ""
+  max-targets:
+    description: "Maximum changed functions to mutate in Layer-2 mode."
+    required: false
+    default: "10"
+  max-mutants:
+    description: "Maximum viable AST mutants per function in Layer-2 mode."
+    required: false
+    default: "8"
+  mutation-budget-secs:
+    description: "Wall-clock budget in seconds for Layer-2 mutation testing."
+    required: false
+    default: "180"
+  require-tests:
+    description: "Promote NO_MATCHING_TEST_FOUND from warning to error in Layer-2 mode ('true' or 'false')."
     required: false
     default: "false"
+  comment:
+    description: "Post or update one idempotent PR comment on pull_request events ('true' or 'false')."
+    required: false
+    default: "true"
+  annotations:
+    description: "Emit GitHub Actions ::error / ::warning workflow annotations ('true' or 'false')."
+    required: false
+    default: "true"
+  version:
+    description: "Optional explicit Rebut release version without leading 'v' (defaults to Cargo.toml [package].version)."
+    required: false
+    default: ""
+  github-token:
+    description: "GitHub token used ONLY to upsert PR comments on the target repository (never sent to tensegral/rebut binary downloads)."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  verdict:
+    description: "Gate verdict: pass, fail, or error."
+    value: ${{ steps.gate.outputs.verdict }}
+  exit-code:
+    description: "Rebut Exit Code v1: 0 (pass), 1 (violation), or 2 (config/git/runtime error)."
+    value: ${{ steps.gate.outputs.exit-code }}
+  error-count:
+    description: "Number of error findings."
+    value: ${{ steps.gate.outputs.error-count }}
+  warning-count:
+    description: "Number of warning findings."
+    value: ${{ steps.gate.outputs.warning-count }}
+  report-path:
+    description: "Path to the generated JSON report file."
+    value: ${{ steps.gate.outputs.report-path }}
 
 runs:
   using: "composite"
   steps:
-    - name: Set up Toolchain
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Build Rebut Binary
+    - name: Download and verify Rebut binary (SHA256 fail-closed)
+      id: download
       shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_VERSION: ${{ inputs.version }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
       run: |
-        cargo build --release --manifest-path "${{ github.action_path }}/Cargo.toml"
+        set -euo pipefail
 
-    - name: Run Rebut PR Impact Scan
-      shell: bash
-      run: |
-        FAN_OUT_FLAG=""
-        if [ "${{ inputs.fan-out }}" = "true" ]; then
-          FAN_OUT_FLAG="--fan-out"
+        VERSION="$INPUT_VERSION"
+        if [ -z "$VERSION" ]; then
+          VERSION="$(awk '
+            /^\[package\]/ { in_pkg = 1; next }
+            /^\[/ { in_pkg = 0 }
+            in_pkg && /^version[[:space:]]*=/ {
+              gsub(/^[^"]*"/, "", $0)
+              gsub(/".*$/, "", $0)
+              print $0
+              exit
+            }
+          ' "${ACTION_PATH}/Cargo.toml")"
         fi
-        "${{ github.action_path }}/target/release/rebut" scan \
-          --path . \
-          --base "${{ inputs.base-branch }}" \
-          --head "${{ inputs.head-branch }}" \
-          $FAN_OUT_FLAG \
+        VERSION="${VERSION#v}"
+        if [ -z "$VERSION" ]; then
+          echo "::error::Could not determine Rebut version from inputs.version or Cargo.toml"
+          exit 2
+        fi
+
+        UNAME_S="$(uname -s)"
+        UNAME_M="$(uname -m)"
+        ASSET=""
+        case "$UNAME_S" in
+          Linux*)
+            case "$UNAME_M" in
+              x86_64|amd64)
+                if [ -f /etc/alpine-release ] || (command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl); then
+                  ASSET="rebut-linux-x86_64-musl"
+                else
+                  ASSET="rebut-linux-x86_64"
+                fi
+                ;;
+              aarch64|arm64)
+                ASSET="rebut-linux-aarch64"
+                ;;
+            esac
+            ;;
+          Darwin*)
+            case "$UNAME_M" in
+              arm64|aarch64) ASSET="rebut-macos-aarch64" ;;
+              x86_64|amd64) ASSET="rebut-macos-x86_64" ;;
+            esac
+            ;;
+          MINGW*|MSYS*|CYGWIN*)
+            ASSET="rebut-windows-x86_64.exe"
+            ;;
+        esac
+
+        if [ -z "$ASSET" ]; then
+          echo "::error::Unsupported platform for prebuilt Rebut binary: ${UNAME_S} / ${UNAME_M}"
+          exit 2
+        fi
+
+        DEST_DIR="${RUNNER_TEMP_DIR}/rebut-bin-${VERSION}"
+        mkdir -p "$DEST_DIR"
+        BIN_PATH="${DEST_DIR}/${ASSET}"
+        SUMS_PATH="${DEST_DIR}/SHA256SUMS.txt"
+        BASE_URL="https://github.com/tensegral/rebut/releases/download/v${VERSION}"
+
+        # IMPORTANT: Do NOT pass customer GITHUB_TOKEN to tensegral/rebut public release downloads.
+        curl -fsSL --retry 3 --retry-delay 2 -o "$SUMS_PATH" "${BASE_URL}/SHA256SUMS.txt"
+        EXPECTED_SHA="$(awk -v asset="$ASSET" '
+          {
+            fname = $2
+            sub(/^\*/, "", fname)
+            if (fname == asset) { print tolower($1); exit }
+          }
+        ' "$SUMS_PATH")"
+        if [ -z "$EXPECTED_SHA" ] || ! printf '%s' "$EXPECTED_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
+          echo "::error::SHA256SUMS.txt does not contain a valid 64-hex checksum for ${ASSET}"
+          exit 2
+        fi
+
+        curl -fsSL --retry 3 --retry-delay 2 -o "$BIN_PATH" "${BASE_URL}/${ASSET}"
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL_SHA="$(sha256sum "$BIN_PATH" | awk '{print tolower($1)}')"
+        elif command -v shasum >/dev/null 2>&1; then
+          ACTUAL_SHA="$(shasum -a 256 "$BIN_PATH" | awk '{print tolower($1)}')"
+        else
+          echo "::error::Neither sha256sum nor shasum is available to verify Rebut binary checksum"
+          exit 2
+        fi
+
+        if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+          rm -f "$BIN_PATH"
+          echo "::error::SHA256 checksum mismatch for ${ASSET} (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
+          exit 2
+        fi
+
+        chmod +x "$BIN_PATH"
+        echo "bin-path=${BIN_PATH}" >> "$GITHUB_OUTPUT"
+
+    - name: Run Rebut PR Gate
+      id: gate
+      shell: bash
+      env:
+        REBUT_BIN: ${{ steps.download.outputs.bin-path }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_HEAD: ${{ inputs.head }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MUTATE_PATHS: ${{ inputs.mutate-paths }}
+        INPUT_MAX_TARGETS: ${{ inputs.max-targets }}
+        INPUT_MAX_MUTANTS: ${{ inputs.max-mutants }}
+        INPUT_BUDGET_SECS: ${{ inputs.mutation-budget-secs }}
+        INPUT_REQUIRE_TESTS: ${{ inputs.require-tests }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PUSH_BEFORE_SHA: ${{ github.event.before }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        CURRENT_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+
+        BASE_REF="$INPUT_BASE"
+        HEAD_REF="$INPUT_HEAD"
+
+        if [ -z "$BASE_REF" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "pull_request_target" ]; then
+            BASE_REF="$PR_BASE_SHA"
+          elif [ "$EVENT_NAME" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            BASE_REF="$PUSH_BEFORE_SHA"
+          elif [ -n "$DEFAULT_BRANCH" ]; then
+            BASE_REF="$DEFAULT_BRANCH"
+          else
+            BASE_REF="main"
+          fi
+        fi
+
+        if [ -z "$HEAD_REF" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "pull_request_target" ]; then
+            HEAD_REF="${PR_HEAD_SHA:-HEAD}"
+          elif [ -n "$CURRENT_SHA" ]; then
+            HEAD_REF="$CURRENT_SHA"
+          else
+            HEAD_REF="HEAD"
+          fi
+        fi
+
+        REPORT_JSON="${RUNNER_TEMP_DIR}/rebut-pr-gate-report.json"
+        REPORT_MD="${RUNNER_TEMP_DIR}/rebut-pr-gate-summary.md"
+
+        ARGS=(
+          pr-gate
+          --base "$BASE_REF"
+          --head "$HEAD_REF"
+          --path "$INPUT_PATH"
+          --max-targets "$INPUT_MAX_TARGETS"
+          --max-mutants "$INPUT_MAX_MUTANTS"
+          --mutation-budget-secs "$INPUT_BUDGET_SECS"
+          --out-json "$REPORT_JSON"
+          --out-markdown "$REPORT_MD"
           --json
+        )
+        if [ -n "$INPUT_MUTATE_PATHS" ]; then
+          ARGS+=(--mutate-paths "$INPUT_MUTATE_PATHS")
+        fi
+        if [ "$INPUT_REQUIRE_TESTS" = "true" ]; then
+          ARGS+=(--require-tests)
+        fi
+        if [ "$INPUT_ANNOTATIONS" = "true" ]; then
+          ARGS+=(--github-annotations)
+        fi
+
+        GATE_RC=0
+        "$REBUT_BIN" "${ARGS[@]}" || GATE_RC=$?
+
+        if [ -f "$REPORT_MD" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat "$REPORT_MD" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        VERDICT="error"
+        ERR_COUNT="0"
+        WARN_COUNT="0"
+        if [ -f "$REPORT_JSON" ]; then
+          if command -v jq >/dev/null 2>&1; then
+            VERDICT="$(jq -r '.verdict // "error"' "$REPORT_JSON")"
+            ERR_COUNT="$(jq -r '.summary.errors // 0' "$REPORT_JSON")"
+            WARN_COUNT="$(jq -r '.summary.warnings // 0' "$REPORT_JSON")"
+          elif command -v python3 >/dev/null 2>&1; then
+            read -r VERDICT ERR_COUNT WARN_COUNT < <(python3 -c '
+              import json, sys
+              d = json.load(open(sys.argv[1], encoding="utf-8"))
+              print(d.get("verdict", "error"), d.get("summary", {}).get("errors", 0), d.get("summary", {}).get("warnings", 0))
+            ' "$REPORT_JSON")
+          fi
+        fi
+
+        echo "verdict=${VERDICT}" >> "$GITHUB_OUTPUT"
+        echo "exit-code=${GATE_RC}" >> "$GITHUB_OUTPUT"
+        echo "error-count=${ERR_COUNT}" >> "$GITHUB_OUTPUT"
+        echo "warning-count=${WARN_COUNT}" >> "$GITHUB_OUTPUT"
+        echo "report-path=${REPORT_JSON}" >> "$GITHUB_OUTPUT"
+        echo "md-path=${REPORT_MD}" >> "$GITHUB_OUTPUT"
+
+    - name: Upsert idempotent PR comment
+      if: inputs.comment == 'true' && github.event_name == 'pull_request' && github.event.pull_request.number != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_API_URL: ${{ github.api_url }}
+        GH_REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPORT_MD: ${{ steps.gate.outputs.md-path }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+        if [ ! -f "$REPORT_MD" ] || [ -z "$GH_TOKEN" ]; then
+          exit 0
+        fi
+
+        MARKER="<!-- rebut-pr-gate -->"
+        COMMENTS_URL="${GH_API_URL}/repos/${GH_REPO}/issues/${PR_NUMBER}/comments?per_page=100"
+        RESP_FILE="${RUNNER_TEMP_DIR}/rebut-comments-list.json"
+
+        LIST_CODE="$(curl -sS -o "$RESP_FILE" -w '%{http_code}' \
+          -H "Accept: application/vnd.github+json" \
+          -H "Authorization: Bearer ${GH_TOKEN}" \
+          -H "X-GitHub-Api-Version: 2022-11-28" \
+          "$COMMENTS_URL" || echo "000")"
+
+        if [ "$LIST_CODE" = "403" ]; then
+          echo "::notice::Rebut PR Gate: skipped PR comment (HTTP 403 — read-only fork PR token; see Job Summary and Annotations)."
+          exit 0
+        fi
+        if [ "$LIST_CODE" != "200" ]; then
+          echo "::notice::Rebut PR Gate: could not list PR comments (HTTP ${LIST_CODE}); skipping PR comment."
+          exit 0
+        fi
+
+        EXISTING_ID=""
+        if command -v jq >/dev/null 2>&1; then
+          EXISTING_ID="$(jq -r --arg m "$MARKER" '[.[] | select((.body // "") | contains($m))][0].id // empty' "$RESP_FILE")"
+        elif command -v python3 >/dev/null 2>&1; then
+          EXISTING_ID="$(python3 -c '
+            import json, sys
+            marker = sys.argv[2]
+            for c in json.load(open(sys.argv[1], encoding="utf-8")):
+                if marker in (c.get("body") or ""):
+                    print(c.get("id", ""))
+                    break
+          ' "$RESP_FILE" "$MARKER")"
+        fi
+
+        PAYLOAD_FILE="${RUNNER_TEMP_DIR}/rebut-comment-payload.json"
+        if command -v jq >/dev/null 2>&1; then
+          jq -Rs '{ body: . }' < "$REPORT_MD" > "$PAYLOAD_FILE"
+        else
+          python3 -c '
+            import json, sys
+            body = open(sys.argv[1], encoding="utf-8").read()
+            open(sys.argv[2], "w", encoding="utf-8").write(json.dumps({"body": body}))
+          ' "$REPORT_MD" "$PAYLOAD_FILE"
+        fi
+
+        if [ -n "$EXISTING_ID" ]; then
+          POST_URL="${GH_API_URL}/repos/${GH_REPO}/issues/comments/${EXISTING_ID}"
+          METHOD="PATCH"
+        else
+          POST_URL="${GH_API_URL}/repos/${GH_REPO}/issues/${PR_NUMBER}/comments"
+          METHOD="POST"
+        fi
+
+        POST_CODE="$(curl -sS -o /dev/null -w '%{http_code}' \
+          -X "$METHOD" \
+          -H "Accept: application/vnd.github+json" \
+          -H "Authorization: Bearer ${GH_TOKEN}" \
+          -H "X-GitHub-Api-Version: 2022-11-28" \
+          -H "Content-Type: application/json" \
+          --data-binary "@${PAYLOAD_FILE}" \
+          "$POST_URL" || echo "000")"
+
+        if [ "$POST_CODE" = "403" ]; then
+          echo "::notice::Rebut PR Gate: skipped PR comment write (HTTP 403 — read-only fork PR token; see Job Summary and Annotations)."
+        elif [ "$POST_CODE" != "200" ] && [ "$POST_CODE" != "201" ]; then
+          echo "::notice::Rebut PR Gate: PR comment ${METHOD} returned HTTP ${POST_CODE}; see Job Summary."
+        fi
+
+    - name: Propagate Rebut PR Gate Exit Code
+      shell: bash
+      env:
+        GATE_RC: ${{ steps.gate.outputs.exit-code }}
+      run: |
+        exit "${GATE_RC:-2}"

@@ -3,14 +3,64 @@ name: Release Binaries
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]+.[0-9]+.[0-9]+*"
 
 permissions:
   contents: write
 
 jobs:
+  verify-version-parity:
+    name: Verify Version Parity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify tag matches Cargo.toml, .skills.json, SKILL.md, and _rust_bridge.py
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys, tomllib
+          from pathlib import Path
+
+          tag = os.environ["TAG_NAME"]
+          if not tag.startswith("v"):
+              sys.exit(f"Tag must start with 'v', got: {tag}")
+          expected = tag[1:]
+
+          cargo = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          cargo_ver = cargo["package"]["version"]
+          rust_ver = cargo["package"].get("rust-version", "")
+          if rust_ver != "1.85":
+              sys.exit(f"Cargo.toml rust-version must be '1.85', got: {rust_ver!r}")
+
+          skills_json = json.loads(Path(".skills.json").read_text(encoding="utf-8"))
+          skills_ver = skills_json["skills"][0]["version"]
+
+          skill_md = Path("skills/rebut/SKILL.md").read_text(encoding="utf-8")
+          m_md = re.search(r"(?m)^version:\s*([^\s#]+)\s*$", skill_md)
+          skill_md_ver = m_md.group(1).strip("'\"") if m_md else ""
+
+          bridge_py = Path("skills/rebut/scripts/_rust_bridge.py").read_text(encoding="utf-8")
+          m_br = re.search(r'(?m)^SKILL_VERSION\s*=\s*["\']([^"\']+)["\']\s*$', bridge_py)
+          bridge_ver = m_br.group(1) if m_br else ""
+
+          versions = {
+              "tag": expected,
+              "Cargo.toml": cargo_ver,
+              ".skills.json": skills_ver,
+              "skills/rebut/SKILL.md": skill_md_ver,
+              "skills/rebut/scripts/_rust_bridge.py": bridge_ver,
+          }
+          print("Version parity check:", json.dumps(versions, indent=2))
+          if len(set(versions.values())) != 1:
+              sys.exit(f"Version parity mismatch: {versions}")
+          PY
+
   build:
     name: Build (${{ matrix.asset }})
+    needs: verify-version-parity
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -20,22 +70,57 @@ jobs:
             target: x86_64-unknown-linux-gnu
             bin: rebut
             asset: rebut-linux-x86_64
+            musl: false
+            smoke: true
+            unix: true
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-musl
+            bin: rebut
+            asset: rebut-linux-x86_64-musl
+            musl: true
+            smoke: true
+            unix: true
+          # Note: `ubuntu-24.04-arm` is available on public GitHub repos; private repos may use cross-compilation fallback.
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            bin: rebut
+            asset: rebut-linux-aarch64
+            musl: false
+            smoke: true
+            unix: true
           - os: macos-latest
             target: aarch64-apple-darwin
             bin: rebut
             asset: rebut-macos-aarch64
+            musl: false
+            smoke: true
+            unix: true
+          # Cross-compiled on Apple Silicon runner: never run x86_64 binary without Rosetta.
           - os: macos-latest
             target: x86_64-apple-darwin
             bin: rebut
             asset: rebut-macos-x86_64
+            musl: false
+            smoke: false
+            unix: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             bin: rebut.exe
             asset: rebut-windows-x86_64.exe
+            musl: false
+            smoke: true
+            unix: false
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install musl-tools (Linux static musl build)
+        if: matrix.musl
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
 
       - name: Set up Toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -43,13 +128,34 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+        shell: bash
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+          IS_MUSL: ${{ matrix.musl }}
+        run: |
+          if [ "$IS_MUSL" = "true" ]; then
+            export CC_x86_64_unknown_linux_musl=musl-gcc
+            export RUSTFLAGS="-C target-feature=+crt-static"
+          fi
+          cargo build --release --locked --target "$BUILD_TARGET"
 
       - name: Stage release asset
         shell: bash
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+          BIN_NAME: ${{ matrix.bin }}
+          ASSET_NAME: ${{ matrix.asset }}
+          IS_UNIX: ${{ matrix.unix }}
+          DO_SMOKE: ${{ matrix.smoke }}
         run: |
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.asset }}"
+          cp "target/${BUILD_TARGET}/release/${BIN_NAME}" "dist/${ASSET_NAME}"
+          if [ "$IS_UNIX" = "true" ]; then
+            chmod +x "dist/${ASSET_NAME}"
+          fi
+          if [ "$DO_SMOKE" = "true" ]; then
+            "./dist/${ASSET_NAME}" --version
+          fi
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -62,17 +168,40 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
+      - name: Detect prerelease metadata
+        id: meta
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if [[ "$TAG_NAME" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Generate SHA256 checksums
         run: |
           cd artifacts
-          chmod +x rebut-linux-x86_64 rebut-macos-aarch64 rebut-macos-x86_64
-          sha256sum rebut-* > SHA256SUMS.txt
+          chmod +x rebut-linux-x86_64 rebut-linux-x86_64-musl rebut-linux-aarch64 rebut-macos-aarch64 rebut-macos-x86_64
+          LC_ALL=C sha256sum \
+            rebut-linux-x86_64 \
+            rebut-linux-x86_64-musl \
+            rebut-linux-aarch64 \
+            rebut-macos-aarch64 \
+            rebut-macos-x86_64 \
+            rebut-windows-x86_64.exe > SHA256SUMS.txt
+          test "$(wc -l < SHA256SUMS.txt)" -eq 6
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
@@ -80,7 +209,24 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
+          prerelease: ${{ steps.meta.outputs.prerelease }}
           files: |
-            artifacts/rebut-*
+            artifacts/rebut-linux-x86_64
+            artifacts/rebut-linux-x86_64-musl
+            artifacts/rebut-linux-aarch64
+            artifacts/rebut-macos-aarch64
+            artifacts/rebut-macos-x86_64
+            artifacts/rebut-windows-x86_64.exe
             artifacts/SHA256SUMS.txt
           generate_release_notes: true
+
+      - name: Update floating v1 tag (stable v1.x.y releases only; skipped for -rc.N prereleases)
+        if: steps.meta.outputs.prerelease == 'false' && startsWith(github.ref_name, 'v1.')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          TARGET_SHA: ${{ github.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -fa v1 -m "Update v1 floating tag to ${TAG_NAME}" "$TARGET_SHA"
+          git push origin refs/tags/v1 --force

@@ -2,7 +2,7 @@
 name: rebut
 description: |
   Mandatory Coding Agent Governance, 8-field Spec-in-Graph, function-level Skill routing, <50ms static CodeGuard, and sandboxed AST mutation verification across 9 languages. Use whenever you create, modify, debug, refactor, or fix production logic, and whenever you write, update, or run tests (pytest, vitest, jest, cargo test, go test, dotnet test, etc.) — including tests written as a follow-up step to a bug fix or feature — or when orchestrating multi-agent Architect/Coder/Verifier handoffs.
-version: 0.1.0
+version: 1.0.0-rc.1
 author: Tensegral (LTCD)
 license: MIT OR Apache-2.0
 tags:

@@ -179,48 +179,28 @@ pub fn install_ci_workflow(repo_path: &Path) -> serde_json::Value {
     }
     let wf_rel = ".github/workflows/rebut-gate.yml";
     let wf_path = repo_path.join(wf_rel);
-    let content = r#"name: Rebut Graph Gate
+    let content = r#"name: Rebut PR Gate
 
 on:
   pull_request:
-    branches: [ main, master ]
   push:
     branches: [ main, master ]
 
 permissions:
   contents: read
+  pull-requests: write
 
 jobs:
   rebut-gate:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout Repository
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Set up Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Build Rebut CLI
-        run: cargo build --release
-
-      - name: Validate 8-Field Specs
-        run: ./target/release/rebut spec validate --path . --json
-
-      - name: Run Static Code Guard on Changed Files
-        shell: bash
-        run: |
-          CHANGED=$(git diff --name-only HEAD~1 HEAD -- || true)
-          if [ -n "$CHANGED" ]; then
-            FILES_CSV=$(echo "$CHANGED" | tr '\n' ',' | sed 's/,$//')
-            ./target/release/rebut check-code --files "$FILES_CSV" --path . --json
-          else
-            echo "No changed files in diff; skipping check-code."
-          fi
-
-      - name: Run Rebut Graph Doctor
-        run: ./target/release/rebut doctor --path . --json
+      - name: Run Rebut PR Gate
+        uses: tensegral/rebut@v1
 "#;
     if let Err(e) = fs::write(&wf_path, content) {
         return json!({
@@ -232,7 +212,8 @@ jobs:
     json!({
         "status": "success",
         "workflow_file": wf_rel,
-        "checks": ["rebut spec validate", "rebut check-code", "rebut doctor"],
+        "uses": "tensegral/rebut@v1",
+        "checks": ["rebut pr-gate"],
     })
 }
 

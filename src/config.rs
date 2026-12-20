@@ -180,7 +180,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     }
     padded.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in padded.as_chunks::<64>().0 {
+    for chunk in padded.chunks_exact(64) {
         let mut w = [0u32; 64];
         for (i, slot) in w.iter_mut().enumerate().take(16) {
             let base = i * 4;

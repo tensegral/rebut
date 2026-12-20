@@ -5422,14 +5422,14 @@ fn test_sleep_evolve_skills_isolation_init_ci_and_mcp_doctor() {
         "Expected companion pitfalls micro-skill for community-bound module"
     );
 
-    // Verify `rebut init --ci` workflow generation
+    // Verify `rebut init --ci` workflow generation (Day-1 Zero-Config `tensegral/rebut@v1`)
     let ci_res = install_ci_workflow(root);
     assert_eq!(ci_res["status"], "success");
     let wf_content =
         fs::read_to_string(root.join(".github/workflows/rebut-gate.yml")).unwrap();
-    assert!(wf_content.contains("rebut spec validate"));
-    assert!(wf_content.contains("rebut check-code"));
-    assert!(wf_content.contains("rebut doctor"));
+    assert!(wf_content.contains("uses: tensegral/rebut@v1"));
+    assert!(wf_content.contains("fetch-depth: 0"));
+    assert!(wf_content.contains("pull-requests: write"));
 
     // Verify MCP tools `rebut_doctor` and `rebut_manage_test_graph`
     let (doc_mcp, doc_err) =

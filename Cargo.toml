@@ -1,7 +1,8 @@
 [package]
 name = "rebut"
-version = "0.1.0"
+version = "1.0.0-rc.1"
 edition = "2024"
+rust-version = "1.85"
 description = "Rebut AI-written tests before production does — polyglot AST call-graph, anti-tamper guardrails, and sandboxed mutation testing."
 authors = ["Tensegral <LTCD>"]
 license = "MIT OR Apache-2.0"

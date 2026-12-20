@@ -3,7 +3,7 @@
   "skills": [
     {
       "name": "rebut",
-      "version": "0.1.0",
+      "version": "1.0.0-rc.1",
       "description": "Rebut AI-written tests before production does — polyglot AST call-graph, anti-tamper guardrails, failure memory, and sandboxed mutation testing.",
       "path": "skills/rebut",
       "entry": "SKILL.md",
