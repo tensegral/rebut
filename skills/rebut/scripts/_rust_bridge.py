@@ -125,7 +125,9 @@ def _download_prebuilt_binary(dest_bin: Path) -> bool:
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return False
-        return False
+        raise RuntimeError(
+            f"Failed to fetch SHA256SUMS.txt from {sums_url}: HTTP {exc.code}"
+        ) from exc
     except (urllib.error.URLError, TimeoutError, OSError):
         return False
 
@@ -146,7 +148,9 @@ def _download_prebuilt_binary(dest_bin: Path) -> bool:
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             return False
-        return False
+        raise RuntimeError(
+            f"Failed to download release binary from {asset_url}: HTTP {exc.code}"
+        ) from exc
     except (urllib.error.URLError, TimeoutError, OSError):
         return False
 

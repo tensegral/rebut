@@ -307,6 +307,32 @@ fn test_w5_2_layer2_mutate_paths_auto_discovery_require_tests_and_read_only() {
         !repo.join(".rebut/session_state.json").exists(),
         "Layer-2 pr-gate must NOT create session_state.json"
     );
+
+    // Audit M1 regression: Layer-2 `NONE` / `!target_invoked` path MUST also stay 100% read-only (no `audit_events.jsonl`!)
+    fs::write(
+        repo.join("tests/test_untested.py"),
+        "# mentions orphan_calc in comment/import only without invoking it\nfrom src.untested import orphan_calc\n\ndef test_unrelated():\n    assert 2 + 2 == 4\n",
+    )
+    .unwrap();
+    git(repo, &["add", "tests/test_untested.py"]);
+    git(repo, &["commit", "-m", "add non-invoking test"]);
+    let rep_none = run_pr_gate(
+        repo,
+        &PrGateOptions {
+            base: "main".into(),
+            head: "HEAD".into(),
+            mutate_paths: vec![" src/untested.py ".into()],
+            max_targets: 5,
+            max_mutants: 4,
+            mutation_budget_secs: 60,
+            require_tests: true,
+        },
+    );
+    assert_eq!(rep_none.exit_code, 1, "Non-invoking test must fail Layer-2: {:?}", rep_none);
+    assert!(
+        !repo.join(".rebut/audit_events.jsonl").exists(),
+        "Audit M1: Layer-2 NONE/!target_invoked path must NOT write .rebut/audit_events.jsonl!"
+    );
 }
 
 #[test]

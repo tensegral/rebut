@@ -410,15 +410,18 @@ pub fn is_discoverable_test_file(rel_path: &str) -> bool {
                 || fname.starts_with("test_")
                 || fname.ends_with("_test.ts")
                 || fname.ends_with("_test.tsx")
+                || fname.ends_with("_test.mts")
+                || fname.ends_with("_test.cts")
                 || fname.ends_with("_test.js")
                 || fname.ends_with("_test.jsx")
+                || fname.ends_with("_test.mjs")
+                || fname.ends_with("_test.cjs")
         }
         "java" => {
             in_tests_dir
                 || fname.ends_with("test.java")
                 || fname.ends_with("tests.java")
                 || fname.ends_with("it.java")
-                || fname.starts_with("test")
         }
         "csharp" => {
             in_tests_dir
@@ -557,15 +560,25 @@ pub fn compute_pr_diff(
     let u0_text = String::from_utf8_lossy(&u0_bytes);
     let added_ranges_map = parse_u0_added_ranges(&u0_text);
 
-    // Collect deleted source files & stems for `source_also_deleted` exemption
+    // Collect deleted supported source files & `(lang_family, stem)` pairs for `source_also_deleted` exemption
+    let lang_family = |p: &str| -> &'static str {
+        let ext = Path::new(p)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        match detect_language_for_ext(ext).unwrap_or("") {
+            "typescript" | "javascript" => "js_ts",
+            other => other,
+        }
+    };
     let mut deleted_source_paths: HashSet<String> = HashSet::new();
-    let mut deleted_source_stems: HashSet<String> = HashSet::new();
+    let mut deleted_source_stems: HashSet<(&'static str, String)> = HashSet::new();
     for (st, p, _) in &status_records {
-        if st == "D" && !is_test_file_path(p) {
+        if st == "D" && is_supported_code_file(p) {
             deleted_source_paths.insert(p.clone());
             let s = source_stem(p);
             if !s.is_empty() {
-                deleted_source_stems.insert(s);
+                deleted_source_stems.insert((lang_family(p), s));
             }
         }
     }
@@ -598,12 +611,17 @@ pub fn compute_pr_diff(
         let renamed_test_to_non_test = status == "R" && old_is_test && !new_is_test;
         let is_test = new_is_test || renamed_test_to_non_test;
         let is_code = !is_binary && !is_test && is_supported_code_file(&path);
-        let is_rust_inline_candidate =
-            !is_binary && !is_test && path.to_ascii_lowercase().ends_with(".rs");
+        let old_is_rs = old_path
+            .as_deref()
+            .is_some_and(|op| op.to_ascii_lowercase().ends_with(".rs"));
+        let is_rust_inline_candidate = !is_binary
+            && !is_test
+            && (path.to_ascii_lowercase().ends_with(".rs") || (status == "R" && old_is_rs));
 
         let source_also_deleted = if status == "D" && is_test {
             let t_stem = normalized_test_stem(&path);
-            let stem_match = !t_stem.is_empty() && deleted_source_stems.contains(&t_stem);
+            let stem_match = !t_stem.is_empty()
+                && deleted_source_stems.contains(&(lang_family(&path), t_stem));
             let binding_match = test_graph_store.bindings.iter().any(|b| {
                 normalize_rel_path(&b.test_file) == path
                     && deleted_source_paths.contains(&normalize_rel_path(&b.source_file))

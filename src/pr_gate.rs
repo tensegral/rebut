@@ -529,12 +529,26 @@ pub fn run_pr_gate(repo_path: &Path, opts: &PrGateOptions) -> PrGateReport {
         if !base_has_inline && !prop_has_inline {
             continue;
         }
+        let renamed_rs_to_non_rs = entry.status == "R"
+            && base_path.to_ascii_lowercase().ends_with(".rs")
+            && !entry.path.to_ascii_lowercase().ends_with(".rs")
+            && base_has_inline;
+        let renamed_arg = if renamed_rs_to_non_rs {
+            Some(entry.path.as_str())
+        } else {
+            None
+        };
+        let audit_rel = if renamed_rs_to_non_rs {
+            base_path
+        } else {
+            entry.path.as_str()
+        };
         let issues = audit_test_diff_regression(
-            &entry.path,
+            audit_rel,
             baseline.as_deref(),
             proposed.as_deref(),
             entry.status == "D",
-            None,
+            renamed_arg,
             verified_bindings,
         );
         for iss in issues {
@@ -571,7 +585,7 @@ pub fn run_pr_gate(repo_path: &Path, opts: &PrGateOptions) -> PrGateReport {
     if !opts.mutate_paths.is_empty() && opts.max_targets > 0 {
         let mut candidates: Vec<(String, String, FunctionSpan)> = Vec::new();
         for rel in &diff.changed_code_files {
-            if !opts.mutate_paths.iter().any(|g| glob_matches(g, rel)) {
+            if !opts.mutate_paths.iter().any(|g| glob_matches(g.trim(), rel)) {
                 continue;
             }
             let Some(added_lines) = diff.added_lines_by_file.get(rel) else {

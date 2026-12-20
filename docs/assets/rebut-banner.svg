@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-label="Rebut by Tensegral — Rebut AI-written tests before production does.">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#09090B" />
+      <stop offset="55%" stop-color="#110D10" />
+      <stop offset="100%" stop-color="#191015" />
+    </linearGradient>
+    <linearGradient id="acc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F43F5E" />
+      <stop offset="100%" stop-color="#FB7185" />
+    </linearGradient>
+    <linearGradient id="acc-h" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#F43F5E" />
+      <stop offset="100%" stop-color="#FB7185" />
+    </linearGradient>
+    <radialGradient id="glow" cx="13%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#F43F5E" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#F43F5E" stop-opacity="0" />
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#E4E4E7" stroke-opacity="0.05" stroke-width="1" />
+    </pattern>
+    <linearGradient id="fade" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.1" />
+      <stop offset="55%" stop-color="#FFFFFF" stop-opacity="0.6" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="1" />
+    </linearGradient>
+    <mask id="mask">
+      <rect x="0" y="0" width="1200" height="280" fill="url(#fade)" />
+    </mask>
+  </defs>
+
+  <rect x="1" y="1" width="1198" height="278" rx="16" fill="url(#bg)" stroke="#2B2229" stroke-width="1.5" />
+  <rect x="1" y="1" width="1198" height="278" rx="16" fill="url(#grid)" mask="url(#mask)" />
+  <rect x="1" y="1" width="1198" height="278" rx="16" fill="url(#glow)" />
+
+  <rect x="72" y="1" width="220" height="2.5" rx="1.25" fill="url(#acc-h)" />
+
+  <!-- Rebut Product Mark (Split-R 45° Swiss chamfer) -->
+  <g transform="translate(74, 84)">
+    <rect x="0" y="0" width="112" height="112" rx="22" fill="#0B0A0D" stroke="#32242E" stroke-width="1.5" />
+    <g transform="translate(24, 20)">
+      <path d="M 0 0 L 46 0 L 62 16 L 62 32 L 48 46 L 18 46 L 18 72 L 0 72 Z M 18 16 L 18 30 L 40 30 L 44 26 L 44 20 L 40 16 Z" fill="#FAFAFA" fill-rule="evenodd" />
+      <polygon points="36,52 56,52 64,72 44,72" fill="url(#acc)" />
+    </g>
+  </g>
+
+  <!-- Tensegral Org Signature + Rebut Wordmark & Slogan -->
+  <g transform="translate(220, 0)">
+    <g transform="translate(0, 83) scale(0.103)">
+      <polygon points="64,0 95,0 95,32 32,95 0,95 0,32 32,32" fill="#FB7185" />
+      <polygon points="104,41 136,41 136,104 104,104 72,136 41,136 41,104" fill="#FB7185" />
+    </g>
+    <text x="22" y="95" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="13" font-weight="600" letter-spacing="3.2" fill="#FB7185">TENSEGRAL</text>
+    <text x="-3" y="162" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="72" font-weight="800" letter-spacing="-2.5" fill="#FAFAFA">rebut</text>
+    <text x="0" y="202" font-family="ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-size="19" font-weight="400" fill="#A1A1AA">Rebut AI-written tests before production does.</text>
+  </g>
+
+  <!-- Right Verification Summary Card -->
+  <g transform="translate(868, 76)">
+    <rect x="0" y="0" width="256" height="128" rx="12" fill="#0C090C" fill-opacity="0.82" stroke="#2B2229" stroke-width="1.2" />
+    <circle cx="24" cy="34" r="4.5" fill="#F43F5E" />
+    <text x="40" y="39" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#F4F4F5">ANTI-TAMPER</text>
+    <text x="234" y="39" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#FB7185">GUARD</text>
+
+    <line x1="20" y1="53" x2="236" y2="53" stroke="#2B2229" stroke-width="1" />
+
+    <circle cx="24" cy="70" r="4.5" fill="#E4E4E7" />
+    <text x="40" y="75" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#F4F4F5">CODEGUARD</text>
+    <text x="234" y="75" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#D4D4D8">0 FP</text>
+
+    <line x1="20" y1="89" x2="236" y2="89" stroke="#2B2229" stroke-width="1" />
+
+    <circle cx="24" cy="106" r="4.5" fill="#FB7185" />
+    <text x="40" y="111" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="600" fill="#F4F4F5">MUTATION</text>
+    <text x="234" y="111" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12" fill="#FB7185">9 LANGS</text>
+  </g>
+</svg>

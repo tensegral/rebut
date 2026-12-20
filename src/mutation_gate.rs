@@ -1265,24 +1265,26 @@ impl MicroMutationGate {
                     test_target, target_id
                 )
             };
-            crate::audit::record_audit_event(
-                repo_path,
-                "MUTATION_PROOF_RECORDED",
-                if resolved_source.is_empty() {
-                    source_file
-                } else {
-                    Some(resolved_source.as_str())
-                },
-                Some(target_id),
-                &none_msg,
-                Some(json!({
-                    "proof_grade": "NONE",
-                    "mutants_killed": 0,
-                    "mutants_total": 0,
-                    "mutation_score": serde_json::Value::Null,
-                    "test_target": test_target,
-                })),
-            );
+            if !read_only {
+                crate::audit::record_audit_event(
+                    repo_path,
+                    "MUTATION_PROOF_RECORDED",
+                    if resolved_source.is_empty() {
+                        source_file
+                    } else {
+                        Some(resolved_source.as_str())
+                    },
+                    Some(target_id),
+                    &none_msg,
+                    Some(json!({
+                        "proof_grade": "NONE",
+                        "mutants_killed": 0,
+                        "mutants_total": 0,
+                        "mutation_score": serde_json::Value::Null,
+                        "test_target": test_target,
+                    })),
+                );
+            }
             return VerifyProofResult {
                 status: "success".to_string(),
                 track: "rust_native".to_string(),

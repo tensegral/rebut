@@ -1,12 +1,26 @@
-# Rebut
+<div align="center">
 
-**Rebut AI-written tests before production does.**
+<img src="docs/assets/rebut-banner.svg" alt="Rebut by Tensegral — Rebut AI-written tests before production does." width="100%" />
 
-`rebut` is a single polyglot Rust binary (`v1.0.0-rc.1`, MSRV `1.85`) from **Tensegral** that delivers **Tree-sitter anti-tamper test guardrails**, **hunk-scoped zero-FP static `CodeGuard`**, **sandboxed AST mutation testing**, **real failure memory**, and **function-level call-graph skill routing** — through three interfaces: **GitHub Action**, **Agent Skill + MCP**, and **Standalone CLI**.
+<br />
+
+A zero-dependency verification gate by [Tensegral](https://github.com/tensegral) for pull requests and coding agents.
+
+9 languages · Single binary · `< 6 s` on PRs
+
+[Quick Start](#quick-start) · [GitHub Action](#1-day-1-zero-config-github-action-10s-0-runtime-deps) · [CLI Reference](docs/cli-reference.md) · [Dogfood](#dogfood-results-on-tensegralrebut-v100-rc1)
+
+</div>
 
 ---
 
-## Architecture: One Rust Binary, Three Clean Interfaces
+| **Anti-Tamper** | **CodeGuard** | **Mutation Gate** |
+| :--- | :--- | :--- |
+| Catches deleted, skipped, or fake tests on every PR diff and agent edit. | Flags high-signal AI bugs on changed lines only — `0` false-positive errors. | Mutates changed code in an isolated sandbox to prove assertions actually hold. |
+
+---
+
+## Three Interfaces, One Native Binary
 
 | Interface | Target Audience | How You Use It |
 | :--- | :--- | :--- |
@@ -14,14 +28,7 @@
 | **Agent Plugin (`skills/rebut/` + MCP)** | Claude Code, Cursor, Antigravity, Codex, Windsurf | `npx skills add tensegral/rebut` · `rebut mcp serve` |
 | **Standalone CLI (`rebut`)** | Local workflows & pre-commit | `cargo install --git https://github.com/tensegral/rebut` |
 
----
-
-## Polyglot Language Support
-
-Built on an embedded 9-language `tree-sitter` parser inside a single zero-runtime-dependency binary:
-
-- **Tier-1 (CI-Verified Built-In Sandbox Runners):** `Rust`, `Python`, `TypeScript / JavaScript`, `Go`
-- **Tier-2 (AST Call-Graph + Anti-Tamper + `[runners.custom]`):** `Java`, `C#`, `C`, `C++`
+> **Languages (embedded 9-language parser, 0 runtime deps):** Tier-1 built-in sandbox runners (`Rust`, `Python`, `TypeScript / JavaScript`, `Go`) · Tier-2 AST + `[runners.custom]` (`Java`, `C#`, `C`, `C++`).
 
 ---
 

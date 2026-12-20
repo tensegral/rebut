@@ -94,6 +94,7 @@ runs:
         VERSION="$INPUT_VERSION"
         if [ -z "$VERSION" ]; then
           VERSION="$(awk '
+            { sub(/\r$/, "") }
             /^\[package\]/ { in_pkg = 1; next }
             /^\[/ { in_pkg = 0 }
             in_pkg && /^version[[:space:]]*=/ {
@@ -154,9 +155,15 @@ runs:
         curl -fsSL --retry 3 --retry-delay 2 -o "$SUMS_PATH" "${BASE_URL}/SHA256SUMS.txt"
         EXPECTED_SHA="$(awk -v asset="$ASSET" '
           {
+            sub(/\r$/, "")
             fname = $2
             sub(/^\*/, "", fname)
-            if (fname == asset) { print tolower($1); exit }
+            if (fname == asset) {
+              h = tolower($1)
+              sub(/^\\/, "", h)
+              print h
+              exit
+            }
           }
         ' "$SUMS_PATH")"
         if [ -z "$EXPECTED_SHA" ] || ! printf '%s' "$EXPECTED_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
@@ -167,9 +174,9 @@ runs:
         curl -fsSL --retry 3 --retry-delay 2 -o "$BIN_PATH" "${BASE_URL}/${ASSET}"
 
         if command -v sha256sum >/dev/null 2>&1; then
-          ACTUAL_SHA="$(sha256sum "$BIN_PATH" | awk '{print tolower($1)}')"
+          ACTUAL_SHA="$(cd "$DEST_DIR" && sha256sum "$ASSET" | awk '{h=tolower($1); sub(/^\\/, "", h); print h}')"
         elif command -v shasum >/dev/null 2>&1; then
-          ACTUAL_SHA="$(shasum -a 256 "$BIN_PATH" | awk '{print tolower($1)}')"
+          ACTUAL_SHA="$(cd "$DEST_DIR" && shasum -a 256 "$ASSET" | awk '{h=tolower($1); sub(/^\\/, "", h); print h}')"
         else
           echo "::error::Neither sha256sum nor shasum is available to verify Rebut binary checksum"
           exit 2

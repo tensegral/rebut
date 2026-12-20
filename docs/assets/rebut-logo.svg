@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Rebut Product Logo">
+  <defs>
+    <linearGradient id="acc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F43F5E" />
+      <stop offset="100%" stop-color="#FB7185" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="248" height="248" rx="48" fill="#0B0A0D" stroke="#32242E" stroke-width="3" />
+  <g transform="translate(64, 56) scale(2)">
+    <path d="M 0 0 L 46 0 L 62 16 L 62 32 L 48 46 L 18 46 L 18 72 L 0 72 Z M 18 16 L 18 30 L 40 30 L 44 26 L 44 20 L 40 16 Z" fill="#FAFAFA" fill-rule="evenodd" />
+    <polygon points="36,52 56,52 64,72 44,72" fill="url(#acc)" />
+  </g>
+</svg>
