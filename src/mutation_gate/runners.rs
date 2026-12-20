@@ -15,8 +15,8 @@ static RUNNER_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static REWRITTEN_CARGO_SANDBOXES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
 /// Minimum compile timeout (ms) for the Cargo mutation-target warmup pass (`cargo test --no-run`).
-#[allow(dead_code)]
-pub(crate) const MIN_CARGO_WARMUP_TIMEOUT_MS: u64 = 180_000;
+/// Kept >= 180s (300s) so cold 80-crate + C-grammar warmups under low `CARGO_BUILD_JOBS` never flake.
+pub(crate) const MIN_CARGO_WARMUP_TIMEOUT_MS: u64 = 300_000;
 
 /// Execution phase for a test runner invocation.
 ///
@@ -26,7 +26,6 @@ pub(crate) const MIN_CARGO_WARMUP_TIMEOUT_MS: u64 = 180_000;
 ///   + `--cap-lints=allow`, Go `-vet=off`, Python `pyshim`).
 /// - `Mutant`: runs a generated mutant inside the mutation sandbox (same isolation as `Probe`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
 pub(crate) enum RunnerPhase {
     Baseline,
     Probe,
@@ -1114,7 +1113,6 @@ pub(crate) fn resolve_rust_mut_target_dir(
 /// `>= 180s`, under `.rebut/.cargo_mut_target.lock` acquired before starting the timer, and with
 /// preserved `CARGO_ENCODED_RUSTFLAGS` + `--cap-lints=allow`) so subsequent sandbox baseline /
 /// Entry-Trap / mutant runs reuse compiled dependencies without touching the user's live `target/`.
-#[allow(dead_code)]
 pub(crate) fn warmup_rust_mut_target(
     run_root: &Path,
     orig_repo: &Path,
@@ -1170,6 +1168,51 @@ pub(crate) fn warmup_rust_mut_target(
             );
         }
     };
+
+    // If `.rebut/mut_target` already has compiled artifacts from a prior mutation run (which may
+    // have ended on a mutated binary with a newer timestamp than `orig_repo`'s copied files),
+    // refresh mtimes on sandbox `.rs` files so Cargo always recompiles clean local crates while
+    // keeping all external registry dependencies cached.
+    if mut_target.join("debug").exists() && !same_canonical_dir(run_root, orig_repo) {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let now = std::time::SystemTime::now();
+        let skip_dirs = [
+            ".git",
+            "target",
+            ".rebut",
+            "mut_target",
+            "node_modules",
+            ".venv",
+            "venv",
+            "vendor",
+        ];
+        let walker = WalkDir::new(run_root)
+            .max_depth(16)
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                if e.depth() == 0 {
+                    return true;
+                }
+                if e.file_type().is_dir() {
+                    let lower = e.file_name().to_string_lossy().to_ascii_lowercase();
+                    return !skip_dirs.iter().any(|s| lower == *s);
+                }
+                true
+            });
+        for entry in walker.flatten() {
+            if entry.file_type().is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
+                && let Ok(f) = fs::OpenOptions::new().write(true).open(entry.path())
+            {
+                let _ = f.set_modified(now);
+            }
+        }
+    }
 
     let mut cmd = build_resolved_command("cargo", &warmup_args);
     cmd.current_dir(&plan.cwd)
@@ -1777,6 +1820,7 @@ fn resolve_go_bin() -> String {
 
 /// Executes the configured language test runner (backwards-compatible wrapper for callers that
 /// do not yet pass explicit `RunnerPhase` and `Option<&MutationSandbox>`).
+#[allow(dead_code)]
 pub(crate) fn run_test_runner_with_config(
     run_root: &Path,
     config_root: &Path,
@@ -2393,7 +2437,7 @@ pub(crate) fn run_test_runner_with_phase(
         }
         _ => {
             let py_bin = resolve_python_bin(run_root, config_root);
-            let py_env = build_python_runner_env(run_root, config_root, false, sandbox);
+            let py_env = build_python_runner_env(run_root, config_root, true, sandbox);
 
             let mut args: Vec<String> = vec![
                 "-B".to_string(),

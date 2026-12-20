@@ -15,18 +15,109 @@ use crate::ast_graph::{
     parse_source_content, read_bounded_source_file, resolve_source_file,
     sanitize_repo_relative_path, strip_python_string_prefix, update_triple_quote_state,
 };
-use crate::config::{RebutConfig, normalized_ast_sha256};
+use crate::config::{RebutConfig, RunnersConfig, normalized_ast_sha256};
 use crate::memory_cls::GraphMemoryManager;
 use crate::models::{MutantEvalDetail, MutantSpec, MutationGateResult, VerifyProofResult};
 use classify::{MutantOutcomeKind, classify_mutant_outcome};
 use rayon::prelude::*;
 use regex::Regex;
+use runners::RunnerPhase;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use walkdir::WalkDir;
+
+fn is_rust_test_target(test_target: &str) -> bool {
+    let file_part = test_target.trim().split("::").next().unwrap_or(test_target);
+    Path::new(file_part)
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("rs"))
+}
+
+fn has_custom_rust_runner(runners_cfg: &RunnersConfig) -> bool {
+    runners_cfg
+        .custom
+        .get("rust")
+        .or_else(|| runners_cfg.custom.get("rs"))
+        .is_some_and(|s| !s.trim().is_empty())
+}
+
+/// Runs a single Cargo warmup (`cargo test --no-run` into `.rebut/mut_target` under
+/// `.cargo_mut_target.lock` and `CARGO_ENCODED_RUSTFLAGS`, compile timeout >= 180s) and then
+/// measures `sandbox_baseline_ms` on the unmodified sandbox so Entry-Trap and mutant timeouts
+/// reflect warm test execution latency rather than cold compilation time.
+fn warmup_rust_sandbox_and_measure_baseline(
+    sandbox: &MutationSandbox,
+    repo_path: &Path,
+    test_target: &str,
+    pytest_args: Option<&str>,
+    runners_cfg: &RunnersConfig,
+) -> Result<u64, String> {
+    let (w_ok, w_code, w_out) =
+        runners::warmup_rust_mut_target(sandbox.path(), repo_path, test_target, runners_cfg, None);
+    if !w_ok {
+        let tail: Vec<&str> = w_out.lines().rev().take(6).collect();
+        let snippet = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
+        return Err(format!("CARGO_WARMUP_FAILED (exit {}): {}", w_code, snippet));
+    }
+
+    let sb_t0 = Instant::now();
+    let (sb_ok, sb_code, sb_out) = runners::run_test_runner_with_phase(
+        sandbox.path(),
+        repo_path,
+        test_target,
+        pytest_args,
+        runners_cfg,
+        Some(runners_cfg.max_timeout_ms),
+        RunnerPhase::Mutant,
+        Some(sandbox),
+    );
+    let sandbox_baseline_ms = (sb_t0.elapsed().as_millis() as u64).max(1);
+    if !sb_ok {
+        let tail: Vec<&str> = sb_out.lines().rev().take(6).collect();
+        let snippet = tail.into_iter().rev().collect::<Vec<_>>().join(" | ");
+        return Err(format!(
+            "SANDBOX_BASELINE_FAILED (exit {}): {}",
+            sb_code, snippet
+        ));
+    }
+
+    crate::diag::debug(
+        "sandbox",
+        format!(
+            "Rust Cargo warmup succeeded; measured sandbox_baseline_ms={}ms",
+            sandbox_baseline_ms
+        ),
+    );
+    Ok(sandbox_baseline_ms)
+}
+
+fn verify_proof_error(
+    target_id: &str,
+    test_target: &str,
+    pytest_passed: bool,
+    pytest_returncode: i32,
+    message: String,
+) -> VerifyProofResult {
+    VerifyProofResult {
+        status: "error".to_string(),
+        track: "rust_native".to_string(),
+        proof_status: "fail".to_string(),
+        proof_grade: "FAILED".to_string(),
+        target_id: target_id.to_string(),
+        test_target: test_target.to_string(),
+        pytest_passed,
+        pytest_returncode,
+        message,
+        covered_fraction: 0.0,
+        covered_lines: Vec::new(),
+        covered_line_count: 0,
+        function_line_count: 0,
+        mutation_proof: None,
+    }
+}
 
 /// Checks whether a test file actually invokes or references `short_sym` in executable test code
 /// (ignoring `#` / `//` / `/*...*/` comments, multi-line `"""`/`'''` docstrings, multi-line
@@ -198,6 +289,31 @@ impl MicroMutationGate {
         pytest_args: Option<&str>,
         baseline_ms_opt: Option<u64>,
     ) -> MutationGateResult {
+        Self::evaluate_mutations_with_sandbox(
+            repo_path,
+            target_id,
+            source_file,
+            test_target,
+            max_mutants,
+            pytest_args,
+            baseline_ms_opt,
+            None,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_mutations_with_sandbox(
+        repo_path: &Path,
+        target_id: &str,
+        source_file: &str,
+        test_target: &str,
+        max_mutants: usize,
+        pytest_args: Option<&str>,
+        baseline_ms_opt: Option<u64>,
+        shared_sandbox: Option<&MutationSandbox>,
+        rust_sandbox_warmed: bool,
+    ) -> MutationGateResult {
         let Some(safe_source_rel) = sanitize_repo_relative_path(repo_path, source_file) else {
             return MutationGateResult {
                 status: "error".to_string(),
@@ -359,14 +475,52 @@ impl MicroMutationGate {
         let _repo_lock = if cfg.runners.sandbox {
             None
         } else {
-            Some(RepoMutationLockGuard::acquire(repo_path))
+            match RepoMutationLockGuard::try_acquire(repo_path) {
+                Ok(guard) => Some(guard),
+                Err(err) => {
+                    return MutationGateResult {
+                        status: "error".to_string(),
+                        mutation_gate_status: "lock_error".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: 0.0,
+                        proof_grade: "FAILED".to_string(),
+                        message: format!("LOCK_ERROR (fail-closed): {}", err),
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                    };
+                }
+            }
         };
-        let sandbox = if cfg.runners.sandbox {
-            MutationSandbox::create(repo_path).ok()
+
+        let owned_sandbox = if cfg.runners.sandbox && shared_sandbox.is_none() {
+            match MutationSandbox::create(repo_path) {
+                Ok(sb) => Some(sb),
+                Err(err) => {
+                    return MutationGateResult {
+                        status: "error".to_string(),
+                        mutation_gate_status: "sandbox_error".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: 0.0,
+                        proof_grade: "FAILED".to_string(),
+                        message: format!(
+                            "SANDBOX_ERROR (fail-closed, live tree untouched): {}",
+                            err
+                        ),
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                    };
+                }
+            }
         } else {
             None
         };
-        let _restore_guard = if sandbox.is_none() {
+        let active_sandbox: Option<&MutationSandbox> = shared_sandbox.or(owned_sandbox.as_ref());
+
+        let _restore_guard = if active_sandbox.is_none() {
             Some(FileRestoreGuard::new(
                 abs_source.clone(),
                 original_code.clone(),
@@ -375,23 +529,58 @@ impl MicroMutationGate {
             None
         };
 
-        let run_root: &Path = sandbox
-            .as_ref()
-            .map(MutationSandbox::path)
-            .unwrap_or(repo_path);
+        let run_root: &Path = active_sandbox.map(MutationSandbox::path).unwrap_or(repo_path);
         let mut_source_path = run_root.join(&safe_source_rel);
 
-        let baseline_ms = if let Some(ms) = baseline_ms_opt {
+        let warmed_rust_baseline_ms = if let Some(sb) = active_sandbox
+            && is_rust_test_target(test_target)
+            && !has_custom_rust_runner(&cfg.runners)
+            && !rust_sandbox_warmed
+        {
+            match warmup_rust_sandbox_and_measure_baseline(
+                sb,
+                repo_path,
+                test_target,
+                pytest_args,
+                &cfg.runners,
+            ) {
+                Ok(ms) => Some(ms),
+                Err(err) => {
+                    return MutationGateResult {
+                        status: "error".to_string(),
+                        mutation_gate_status: "sandbox_error".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: 0.0,
+                        proof_grade: "FAILED".to_string(),
+                        message: err,
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                    };
+                }
+            }
+        } else {
+            None
+        };
+
+        let baseline_ms = if let Some(ms) = warmed_rust_baseline_ms.or(baseline_ms_opt) {
             ms.max(1)
         } else {
             let t0 = Instant::now();
-            let _ = runners::run_test_runner_with_config(
+            let _ = runners::run_test_runner_with_phase(
                 run_root,
                 repo_path,
                 test_target,
                 pytest_args,
                 &cfg.runners,
                 Some(cfg.runners.max_timeout_ms),
+                if active_sandbox.is_some() {
+                    RunnerPhase::Mutant
+                } else {
+                    RunnerPhase::Baseline
+                },
+                active_sandbox,
             );
             (t0.elapsed().as_millis() as u64).max(1)
         };
@@ -405,18 +594,57 @@ impl MicroMutationGate {
         let mut infra_timeouts = 0usize;
 
         for spec in specs {
-            if fs::write(&mut_source_path, &spec.mutated_source).is_err() {
-                continue;
+            let write_res = if let Some(sb) = active_sandbox {
+                sb.overwrite_rel(&safe_source_rel, &spec.mutated_source)
+                    .map(|_| ())
+            } else {
+                sandbox::write_file_replacing(&mut_source_path, &spec.mutated_source)
+            };
+            if let Err(err) = write_res {
+                return MutationGateResult {
+                    status: "error".to_string(),
+                    mutation_gate_status: "sandbox_error".to_string(),
+                    mutants_total: details.len(),
+                    mutants_killed: killed,
+                    mutants_survived: survived,
+                    mutation_score: 0.0,
+                    proof_grade: "FAILED".to_string(),
+                    message: format!("SANDBOX_WRITE_ERROR (fail-closed): {}", err),
+                    details,
+                    causal_reflexion: None,
+                };
             }
-            let (passed, code, _output) = runners::run_test_runner_with_config(
+
+            let (passed, code, _output) = runners::run_test_runner_with_phase(
                 run_root,
                 repo_path,
                 test_target,
                 pytest_args,
                 &cfg.runners,
                 Some(mutant_timeout_ms),
+                RunnerPhase::Mutant,
+                active_sandbox,
             );
-            let _ = fs::write(&mut_source_path, &original_code);
+
+            let restore_res = if let Some(sb) = active_sandbox {
+                sb.restore_rel(&safe_source_rel, &original_code).map(|_| ())
+            } else {
+                sandbox::write_file_replacing(&mut_source_path, &original_code)
+            };
+            if let Err(err) = restore_res {
+                return MutationGateResult {
+                    status: "error".to_string(),
+                    mutation_gate_status: "sandbox_error".to_string(),
+                    mutants_total: details.len(),
+                    mutants_killed: killed,
+                    mutants_survived: survived,
+                    mutation_score: 0.0,
+                    proof_grade: "FAILED".to_string(),
+                    message: format!("SANDBOX_RESTORE_ERROR (fail-closed): {}", err),
+                    details,
+                    causal_reflexion: None,
+                };
+            }
 
             let (kind, status, verdict) =
                 classify_mutant_outcome(passed, code, baseline_ms, mutant_timeout_ms);
@@ -591,20 +819,33 @@ impl MicroMutationGate {
         let _repo_lock = if cfg.runners.sandbox {
             None
         } else {
-            Some(RepoMutationLockGuard::acquire(repo_path))
+            match RepoMutationLockGuard::try_acquire(repo_path) {
+                Ok(guard) => Some(guard),
+                Err(err) => {
+                    return verify_proof_error(
+                        target_id,
+                        test_target,
+                        false,
+                        1,
+                        format!("LOCK_ERROR (fail-closed): {}", err),
+                    );
+                }
+            }
         };
         let resolved_source =
             resolve_source_file(repo_path, target_id, source_file).unwrap_or_default();
         let t0 = Instant::now();
-        let (passed, code, output) = runners::run_test_runner_with_config(
+        let (passed, code, output) = runners::run_test_runner_with_phase(
             repo_path,
             repo_path,
             test_target,
             pytest_args,
             &cfg.runners,
             Some(cfg.runners.max_timeout_ms),
+            RunnerPhase::Baseline,
+            None,
         );
-        let baseline_ms = (t0.elapsed().as_millis() as u64).max(1);
+        let mut baseline_ms = (t0.elapsed().as_millis() as u64).max(1);
 
         if !passed {
             let err_msg = if code == 124 {
@@ -764,11 +1005,56 @@ impl MicroMutationGate {
             target_invoked = true;
             transitive_slice_info = Some(found_slice);
         }
-        if !target_invoked
+        let needs_entry_probe = !target_invoked
             && !is_file_target
+            && src_content_opt.is_some()
+            && matched_fn_owned.is_some();
+        let needs_shared_sandbox = cfg.runners.sandbox && (needs_entry_probe || mutation_check);
+        let mut rust_sandbox_warmed = false;
+        let shared_sandbox = if needs_shared_sandbox {
+            let sb = match MutationSandbox::create(repo_path) {
+                Ok(sb) => sb,
+                Err(err) => {
+                    return verify_proof_error(
+                        target_id,
+                        test_target,
+                        true,
+                        0,
+                        format!(
+                            "SANDBOX_ERROR (fail-closed, live tree untouched): {}",
+                            err
+                        ),
+                    );
+                }
+            };
+            if is_rust_test_target(test_target) && !has_custom_rust_runner(&cfg.runners) {
+                match warmup_rust_sandbox_and_measure_baseline(
+                    &sb,
+                    repo_path,
+                    test_target,
+                    pytest_args,
+                    &cfg.runners,
+                ) {
+                    Ok(sb_ms) => {
+                        baseline_ms = sb_ms;
+                        rust_sandbox_warmed = true;
+                    }
+                    Err(err) => {
+                        return verify_proof_error(target_id, test_target, true, 0, err);
+                    }
+                }
+            }
+            Some(sb)
+        } else {
+            None
+        };
+
+        if needs_entry_probe
             && let (Some(sc), Some(fn_span)) =
                 (src_content_opt.as_deref(), matched_fn_owned.as_ref())
-            && probe::run_runtime_entry_trap_probe(
+        {
+            match probe::run_runtime_entry_trap_probe_with_sandbox(
+                shared_sandbox.as_ref(),
                 repo_path,
                 &resolved_source,
                 lang,
@@ -778,10 +1064,22 @@ impl MicroMutationGate {
                 pytest_args,
                 &cfg.runners,
                 baseline_ms,
-            )
-        {
-            target_invoked = true;
-            entry_trap_confirmed = true;
+            ) {
+                Ok(true) => {
+                    target_invoked = true;
+                    entry_trap_confirmed = true;
+                }
+                Ok(false) => {}
+                Err(err) => {
+                    return verify_proof_error(
+                        target_id,
+                        test_target,
+                        true,
+                        0,
+                        format!("SANDBOX_PROBE_ERROR (fail-closed): {}", err),
+                    );
+                }
+            }
         }
         if !target_invoked {
             let none_msg = format!(
@@ -902,7 +1200,7 @@ impl MicroMutationGate {
         };
 
         if mutation_check {
-            let m_res = Self::evaluate_mutations_internal(
+            let m_res = Self::evaluate_mutations_with_sandbox(
                 repo_path,
                 target_id,
                 &resolved_source,
@@ -910,6 +1208,8 @@ impl MicroMutationGate {
                 max_mutants.max(1),
                 pytest_args,
                 Some(baseline_ms),
+                shared_sandbox.as_ref(),
+                rust_sandbox_warmed,
             );
             proof_grade = m_res.proof_grade.clone();
             msg.push('\n');
@@ -1541,11 +1841,11 @@ mod tests {
 
         let tmp = tempfile::tempdir().expect("tempdir");
         let clean_src = tmp.path().join("src");
-        fs::create_dir_all(&clean_src).expect("mkdir src");
-        fs::write(clean_src.join("rebate.py"), "x = 1\n").expect("write rebate.py");
+        std::fs::create_dir_all(&clean_src).expect("mkdir src");
+        std::fs::write(clean_src.join("rebate.py"), "x = 1\n").expect("write rebate.py");
         assert!(!src_dir_shadows_python_stdlib(&clean_src));
 
-        fs::write(clean_src.join("math.py"), "x = 2\n").expect("write math.py");
+        std::fs::write(clean_src.join("math.py"), "x = 2\n").expect("write math.py");
         assert!(src_dir_shadows_python_stdlib(&clean_src));
     }
 }
