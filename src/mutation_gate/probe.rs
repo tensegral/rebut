@@ -1,9 +1,8 @@
 use super::classify::is_probe_syntax_or_compile_error;
-use super::runners::run_test_runner_with_config;
-use super::sandbox::MutationSandbox;
+use super::runners::{RunnerPhase, run_test_runner_with_phase};
+use super::sandbox::{FileRestoreGuard, MutationSandbox, write_file_replacing};
 use crate::config::RunnersConfig;
 use crate::models::FunctionSpan;
-use std::fs;
 use std::path::Path;
 
 fn find_fn_ast_node<'a>(
@@ -225,7 +224,8 @@ pub(crate) fn build_entry_trap_source(
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_runtime_entry_trap_probe(
+pub(crate) fn run_runtime_entry_trap_probe_with_sandbox(
+    sandbox: Option<&MutationSandbox>,
     repo_path: &Path,
     resolved_source: &str,
     lang: &str,
@@ -235,32 +235,46 @@ pub(crate) fn run_runtime_entry_trap_probe(
     pytest_args: Option<&str>,
     runners_cfg: &RunnersConfig,
     baseline_ms: u64,
-) -> bool {
+) -> Result<bool, String> {
     let Some((probe_source, grammar_tag)) =
         build_entry_trap_source(src_content, resolved_source, lang, fn_span)
     else {
-        return false;
+        return Ok(false);
     };
-    let Ok(sandbox) = MutationSandbox::create(repo_path) else {
-        return false;
-    };
-    let probe_file = sandbox.path().join(resolved_source);
-    if let Some(parent) = probe_file.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if fs::write(&probe_file, &probe_source).is_err() {
-        return false;
-    }
+
     let probe_timeout_ms = baseline_ms
         .saturating_mul(runners_cfg.timeout_multiplier)
         .clamp(runners_cfg.min_timeout_ms, runners_cfg.max_timeout_ms);
-    let (probe_passed, _probe_code, probe_output) = run_test_runner_with_config(
-        sandbox.path(),
-        repo_path,
-        test_target,
-        pytest_args,
-        runners_cfg,
-        Some(probe_timeout_ms),
-    );
-    !probe_passed && !is_probe_syntax_or_compile_error(grammar_tag, &probe_output)
+
+    let (probe_passed, _probe_code, probe_output) = if let Some(sb) = sandbox {
+        sb.overwrite_rel(resolved_source, &probe_source)?;
+        let res = run_test_runner_with_phase(
+            sb.path(),
+            repo_path,
+            test_target,
+            pytest_args,
+            runners_cfg,
+            Some(probe_timeout_ms),
+            RunnerPhase::Probe,
+            Some(sb),
+        );
+        sb.restore_rel(resolved_source, src_content)?;
+        res
+    } else {
+        let abs_src = repo_path.join(resolved_source);
+        let _restore_guard = FileRestoreGuard::new(abs_src.clone(), src_content.to_string());
+        write_file_replacing(&abs_src, &probe_source)?;
+        run_test_runner_with_phase(
+            repo_path,
+            repo_path,
+            test_target,
+            pytest_args,
+            runners_cfg,
+            Some(probe_timeout_ms),
+            RunnerPhase::Probe,
+            None,
+        )
+    };
+
+    Ok(!probe_passed && !is_probe_syntax_or_compile_error(grammar_tag, &probe_output))
 }

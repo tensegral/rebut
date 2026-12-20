@@ -168,7 +168,8 @@ fn clear_readonly_if_needed(path: &Path) {
 
 /// Safely replaces `path` by removing any existing file first (clearing read-only attributes on
 /// Windows NTFS if needed) before writing `content`, so read-only or linked inodes are never
-/// mutated in-place.
+/// mutated in-place. Also guarantees strict mtime monotonicity when overwriting an existing file
+/// so incremental build tools (Cargo/Make) never miss rapid back-to-back mutant writes.
 pub(crate) fn write_file_replacing(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| {
@@ -179,6 +180,7 @@ pub(crate) fn write_file_replacing(path: &Path, content: &str) -> Result<(), Str
             )
         })?;
     }
+    let prev_mtime = fs::metadata(path).ok().and_then(|m| m.modified().ok());
     if fs::symlink_metadata(path).is_ok() {
         clear_readonly_if_needed(path);
         fs::remove_file(path).map_err(|e| {
@@ -190,7 +192,17 @@ pub(crate) fn write_file_replacing(path: &Path, content: &str) -> Result<(), Str
         })?;
     }
     fs::write(path, content)
-        .map_err(|e| format!("Failed to write file '{}': {}", path.display(), e))
+        .map_err(|e| format!("Failed to write file '{}': {}", path.display(), e))?;
+    if let Some(prev) = prev_mtime
+        && let Ok(cur_mtime) = fs::metadata(path).and_then(|m| m.modified())
+        && cur_mtime <= prev
+    {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        if let Ok(f) = fs::OpenOptions::new().write(true).open(path) {
+            let _ = f.set_modified(SystemTime::now());
+        }
+    }
+    Ok(())
 }
 
 fn remove_dir_all_force(dir: &Path) {

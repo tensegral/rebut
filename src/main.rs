@@ -50,6 +50,9 @@ struct Cli {
     /// Enable verbose diagnostic logging to stderr
     #[arg(short = 'v', long = "verbose", global = true)]
     verbose: bool,
+    /// Keep temporary mutation sandbox directories on disk for post-mortem debugging
+    #[arg(long = "keep-sandbox", global = true)]
+    keep_sandbox: bool,
     #[command(subcommand)]
     command: Commands,
 }
@@ -1355,7 +1358,7 @@ fn normalize_cli_args(mut raw_args: Vec<String>) -> Vec<String> {
     let mut idx = 1;
     while idx < raw_args.len() {
         let arg = raw_args[idx].as_str();
-        if arg == "-v" || arg == "--verbose" {
+        if arg == "-v" || arg == "--verbose" || arg == "--keep-sandbox" {
             idx += 1;
             continue;
         }
@@ -1376,6 +1379,7 @@ fn main() {
             let raw_args = normalize_cli_args(std::env::args().collect());
             let cli = Cli::parse_from(raw_args);
             rebut::diag::set_verbose(cli.verbose);
+            rebut::diag::set_keep_sandbox(cli.keep_sandbox);
             execute_command(cli.command);
         })
         .unwrap_or_else(|e| {
@@ -1419,6 +1423,32 @@ mod main_cli_tests {
         assert_eq!(args_plain, vec!["rebut", "doctor"]);
         let parsed_plain = Cli::try_parse_from(&args_plain).expect("parse agent doctor");
         assert!(!parsed_plain.verbose);
+        assert!(!parsed_plain.keep_sandbox);
+
+        let args_keep = normalize_cli_args(vec![
+            "rebut".into(),
+            "--keep-sandbox".into(),
+            "agent".into(),
+            "verify-proof".into(),
+            "--target".into(),
+            "FUNC:foo".into(),
+            "--test".into(),
+            "tests/test_foo.py".into(),
+        ]);
+        assert_eq!(
+            args_keep,
+            vec![
+                "rebut",
+                "--keep-sandbox",
+                "verify-proof",
+                "--target",
+                "FUNC:foo",
+                "--test",
+                "tests/test_foo.py"
+            ]
+        );
+        let parsed_keep = Cli::try_parse_from(&args_keep).expect("parse --keep-sandbox");
+        assert!(parsed_keep.keep_sandbox);
     }
 }
 
