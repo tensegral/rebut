@@ -1353,6 +1353,13 @@ fn format_read_blueprint_brief(
         }) || latest_tb.is_some_and(|tb| tb.proof_grade == "SILVER" && tb.ast_sha256 == ast_hash)
         {
             "[SILVER]".to_string()
+        } else if latest_snap.is_some_and(|s| {
+            s.verification_state == "NO_MUTANTS_VERIFIED"
+                && s.ast_sha256.as_deref() == Some(ast_hash.as_str())
+        }) || latest_tb
+            .is_some_and(|tb| tb.proof_grade == "NO_MUTANTS" && tb.ast_sha256 == ast_hash)
+        {
+            "[NO_MUTANTS]".to_string()
         } else if contract.is_some_and(|c| c.is_legacy_unverified) {
             "[LEGACY_DRAFT]".to_string()
         } else if contract.is_some() {
@@ -1616,20 +1623,30 @@ fn extract_breaking_reason_for_symbol(spec_txt: &str, symbol: &str) -> Option<St
 }
 
 fn is_binding_qualifying_for_stop(
+    repo_path: &Path,
     tb: &crate::models::TestProofBinding,
     ast_hash: &str,
+    risk_tier: &str,
 ) -> bool {
     if tb.ast_sha256 != ast_hash {
         return false;
     }
-    if tb.proof_grade == "TITANIUM" {
-        return true;
-    }
-    if tb.proof_grade == "SILVER" {
-        let survived = tb.mutants_total.saturating_sub(tb.mutants_killed);
-        return tb.mutation_score >= 0.80 || (survived <= 1 && tb.run_count >= 2);
-    }
-    false
+    let has_real_assertions = if !tb.verified_test_functions.is_empty() {
+        tb.verified_test_functions.iter().any(|f| f.has_assertions)
+    } else {
+        let tf = normalize_rel_path(&tb.test_file);
+        !tf.is_empty()
+            && read_bounded_source_file(&repo_path.join(&tf))
+                .is_some_and(|tc| crate::mutation_gate::test_content_has_assertions(&tc, &tf))
+    };
+    let entry_trap_passed = tb.mutation_gate_status.as_deref() == Some("verified_no_mutants");
+    crate::models::is_proof_qualifying(
+        &tb.proof_grade,
+        tb.mutation_score,
+        risk_tier,
+        has_real_assertions,
+        entry_trap_passed,
+    )
 }
 
 fn collect_unverified_modified_function_cmds(
@@ -1685,7 +1702,7 @@ fn collect_unverified_modified_function_cmds(
 
             let in_test_graph = matching_bindings
                 .iter()
-                .any(|tb| is_binding_qualifying_for_stop(tb, &ast_hash));
+                .any(|tb| is_binding_qualifying_for_stop(repo_path, tb, &ast_hash, &f_risk));
 
             let has_non_qualifying_current_binding = !in_test_graph
                 && matching_bindings
@@ -1701,21 +1718,28 @@ fn collect_unverified_modified_function_cmds(
                 .or_else(|| state.verified_targets.get(&norm_rel));
 
             let in_session = session_val.is_some_and(|raw| {
-                if let Some((grade, hash)) = raw.split_once(':') {
+                let grade = if let Some((g, hash)) = raw.split_once(':') {
                     if hash != ast_hash {
                         return false;
                     }
-                    match grade {
-                        "TITANIUM" => true,
-                        "SILVER" => !has_non_qualifying_current_binding,
-                        _ => false,
-                    }
+                    g
                 } else {
-                    match raw.as_str() {
-                        "TITANIUM" => true,
-                        "SILVER" => !has_non_qualifying_current_binding,
-                        _ => false,
+                    raw.as_str()
+                };
+                match grade {
+                    "TITANIUM" => true,
+                    "SILVER" => !has_non_qualifying_current_binding,
+                    "NO_MUTANTS" => {
+                        !has_non_qualifying_current_binding
+                            && crate::models::is_proof_qualifying(
+                                "NO_MUTANTS",
+                                None,
+                                &f_risk,
+                                true,
+                                true,
+                            )
                     }
+                    _ => false,
                 }
             });
 
@@ -1730,6 +1754,16 @@ fn collect_unverified_modified_function_cmds(
                 match s.verification_state.as_str() {
                     "TITANIUM_VERIFIED" => true,
                     "SILVER_VERIFIED" => !has_non_qualifying_current_binding,
+                    "NO_MUTANTS_VERIFIED" => {
+                        !has_non_qualifying_current_binding
+                            && crate::models::is_proof_qualifying(
+                                "NO_MUTANTS",
+                                None,
+                                &f_risk,
+                                true,
+                                true,
+                            )
+                    }
                     _ => false,
                 }
             });
@@ -3437,7 +3471,7 @@ mod tests {
             Some("TEST_MISSING_ASSERTIONS")
         );
 
-        // Sub-threshold SILVER must block Stop, whereas qualifying SILVER passes
+        // Sub-threshold SILVER must block Stop (even with run_count >= 2); only >= 80% SILVER passes
         let lang = "python";
         let fn_src = "def calc(x: int) -> int:\n    if x < 0:\n        return 0\n    return x * 2";
         let ast_hash = normalized_ast_sha256(fn_src, lang);
@@ -3451,12 +3485,13 @@ mod tests {
             proof_grade: "SILVER".to_string(),
             mutants_killed: 1,
             mutants_total: 3,
-            mutation_score: 0.33,
+            mutation_score: Some(0.33),
             ast_sha256: ast_hash.clone(),
             test_file_sha256: "abc".to_string(),
             verified_at_utc: now_utc_iso8601(),
             lineage_note: None,
             run_count: 1,
+            mutation_gate_status: None,
         });
         crate::test_graph::save_test_graph_store(repo, &store).expect("save store");
         let missing_sub = collect_unverified_modified_function_cmds(
@@ -3468,14 +3503,32 @@ mod tests {
         assert_eq!(missing_sub.len(), 1, "sub-threshold SILVER must fail stop");
 
         store.bindings[0].mutants_killed = 2;
-        store.bindings[0].mutation_score = 0.67;
+        store.bindings[0].mutation_score = Some(0.67);
         store.bindings[0].run_count = 2;
+        let missing_run2 = collect_unverified_modified_function_cmds(
+            repo,
+            &st,
+            &store,
+            &["src/calc.py".to_string()],
+        );
+        assert_eq!(
+            missing_run2.len(),
+            1,
+            "run_count >= 2 bypass is deleted: SILVER < 0.80 must still block stop"
+        );
+
+        store.bindings[0].mutants_killed = 4;
+        store.bindings[0].mutants_total = 5;
+        store.bindings[0].mutation_score = Some(0.80);
         let missing_qual = collect_unverified_modified_function_cmds(
             repo,
             &st,
             &store,
             &["src/calc.py".to_string()],
         );
-        assert!(missing_qual.is_empty(), "SILVER with <=1 survivor and >=2 runs must pass");
+        assert!(
+            missing_qual.is_empty(),
+            "SILVER with mutation_score >= 0.80 must pass stop"
+        );
     }
 }

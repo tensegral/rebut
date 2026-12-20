@@ -819,10 +819,11 @@ pub fn seal_verified_snapshot(
     if contract.is_legacy_unverified {
         return;
     }
-    let state = if proof_grade == "TITANIUM" {
-        "TITANIUM_VERIFIED"
-    } else {
-        "SILVER_VERIFIED"
+    let state = match proof_grade {
+        "TITANIUM" => "TITANIUM_VERIFIED",
+        "SILVER" => "SILVER_VERIFIED",
+        "NO_MUTANTS" => "NO_MUTANTS_VERIFIED",
+        _ => return,
     };
     let ext = Path::new(&norm_src)
         .extension()

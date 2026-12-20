@@ -110,7 +110,7 @@ enum Commands {
         path: String,
         #[arg(long)]
         mutation_check: bool,
-        #[arg(long, default_value_t = 3)]
+        #[arg(long, default_value_t = 8)]
         max_mutants: usize,
         #[arg(long)]
         pytest_args: Option<String>,
@@ -558,7 +558,7 @@ enum TestSubcommands {
         file: Option<String>,
         #[arg(long)]
         no_mutation_check: bool,
-        #[arg(long, default_value_t = 6)]
+        #[arg(long, default_value_t = 8)]
         max_mutants: usize,
         #[arg(long)]
         pytest_args: Option<String>,

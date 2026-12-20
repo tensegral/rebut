@@ -1,5 +1,7 @@
 use crate::memory_cls::GraphMemoryManager;
-use crate::models::{ArenaRoundResult, CausalReflexionReport, MutantEvalDetail};
+use crate::models::{
+    ArenaRoundResult, CausalReflexionReport, MutantEvalDetail, is_proof_qualifying,
+};
 use crate::mutation_gate::MicroMutationGate;
 use std::collections::HashMap;
 use std::path::Path;
@@ -119,7 +121,7 @@ impl TriAgentArena {
             test_target,
             None,
             true,
-            6,
+            8,
             pytest_args,
         );
 
@@ -128,13 +130,13 @@ impl TriAgentArena {
         red_swarm_summary.insert("Red2_SideEffectNullifier".to_string(), 0);
         red_swarm_summary.insert("Red3_ChaosPoisoner".to_string(), 0);
 
-        let mut mutation_score = 0.0;
-        let mut mutants_survived = usize::MAX;
+        let mut mutation_score: Option<f64> = None;
+        let mut entry_trap_passed = false;
         let mut reflexion_prompt = None;
 
         if let Some(m_proof) = &proof.mutation_proof {
             mutation_score = m_proof.mutation_score;
-            mutants_survived = m_proof.mutants_survived;
+            entry_trap_passed = m_proof.mutation_gate_status == "verified_no_mutants";
             for d in &m_proof.details {
                 *red_swarm_summary.entry(d.persona.clone()).or_insert(0) += 1;
             }
@@ -143,13 +145,45 @@ impl TriAgentArena {
             }
         }
 
+        let resolved_src = crate::ast_graph::resolve_source_file(repo_path, target_id, None)
+            .unwrap_or_default();
+        let src_content = if resolved_src.is_empty() {
+            None
+        } else {
+            crate::ast_graph::read_bounded_source_file(&repo_path.join(&resolved_src))
+        };
+        let risk_tier = if resolved_src.is_empty() {
+            "MEDIUM".to_string()
+        } else {
+            crate::blueprint::assess_file_risk_tier(
+                repo_path,
+                &resolved_src,
+                src_content.as_deref(),
+                0,
+            )
+        };
+        let raw_tf = test_target.split("::").next().unwrap_or(test_target);
+        let has_real_assertions = crate::ast_graph::sanitize_repo_relative_path(repo_path, raw_tf)
+            .and_then(|safe_tf| {
+                crate::ast_graph::read_bounded_source_file(&repo_path.join(&safe_tf))
+                    .map(|tc| crate::mutation_gate::test_content_has_assertions(&tc, &safe_tf))
+            })
+            .unwrap_or(false);
+
         let is_titanium = proof.proof_grade == "TITANIUM";
-        let is_silver_qualifying = proof.proof_grade == "SILVER"
-            && (mutation_score >= 0.80 || (mutants_survived <= 1 && round_no >= 2));
+        let qualifies = is_proof_qualifying(
+            &proof.proof_grade,
+            mutation_score,
+            &risk_tier,
+            has_real_assertions,
+            entry_trap_passed,
+        );
         let stop_condition = if is_titanium {
             "TITANIUM_VICTORY".to_string()
-        } else if is_silver_qualifying {
+        } else if qualifies && proof.proof_grade == "SILVER" {
             "SILVER_ACCEPTED".to_string()
+        } else if qualifies && proof.proof_grade == "NO_MUTANTS" {
+            "NO_MUTANTS_ACCEPTED".to_string()
         } else if round_no >= Self::MAX_ROUNDS {
             let target_ast_sha =
                 GraphMemoryManager::resolve_target_ast_sha256(repo_path, target_id, None);

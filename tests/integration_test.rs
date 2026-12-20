@@ -499,6 +499,7 @@ fn test_full_4_regime_arena_init_solve_and_grade_100_percent() {
         mutated_code: "if amount >= 0:".to_string(),
         status: "SURVIVED".to_string(),
         verdict: "SURVIVED".to_string(),
+        ..Default::default()
     };
     let report = CausalReflexionEngine::diagnose("FUNC:compute_final_price", &dummy_mut);
     assert_eq!(report.failure_mode, "WEAK_ASSERTION");
@@ -1819,6 +1820,7 @@ fn test_logical_bitwise_membership_operators_and_compile_safety_guards() {
         mutated_code: "if is_admin or is_active:".to_string(),
         status: "survived".to_string(),
         verdict: "SURVIVED".to_string(),
+        ..Default::default()
     };
     let diag = CausalReflexionEngine::diagnose("FUNC:check_permissions", &logic_detail);
     assert_eq!(diag.failure_mode, "WEAK_ASSERTION");
@@ -7286,7 +7288,8 @@ def multi_op(x: int) -> int:
         stop_1.stdout_json
     );
 
-    // 2nd run increments run_count to 2 -> qualifying SILVER (<=1 survivor & run_count >= 2) passes Stop!
+    // 2nd run increments run_count to 2, but the legacy run_count >= 2 bypass is deleted:
+    // SILVER < 0.80 must STILL block Stop and must NOT be accepted by Arena!
     let s2 = MicroMutationGate::verify_proof(
         root,
         "FUNC:calc_silver",
@@ -7300,9 +7303,13 @@ def multi_op(x: int) -> int:
     let store_after = load_test_graph_store(root);
     assert_eq!(store_after.bindings[0].run_count, 2);
     let stop_2 = run_hook_event(root, "stop", &stop_payload);
-    assert_eq!(stop_2.exit_code, 0, "{:?}", stop_2.stderr_msg);
+    assert_eq!(
+        stop_2.exit_code, 2,
+        "run_count >= 2 bypass must be deleted; sub-80% SILVER must still block Stop: {:?}",
+        stop_2.stdout_json
+    );
 
-    // Arena round 2 with qualifying SILVER -> SILVER_ACCEPTED without pinning VULNERABILITY
+    // Arena round 2 with sub-80% SILVER must continue (NOT SILVER_ACCEPTED!)
     let arena_res = TriAgentArena::referee_round(
         root,
         "FUNC:calc_silver",
@@ -7310,13 +7317,7 @@ def multi_op(x: int) -> int:
         2,
         None,
     );
-    assert_eq!(arena_res.stop_condition, "SILVER_ACCEPTED");
-    let pinned = GraphMemoryManager::get_pinned_lessons(root, Some("FUNC:calc_silver"));
-    assert!(
-        !pinned.iter().any(|l| l.failure_mode == "VULNERABILITY"),
-        "SILVER_ACCEPTED must not pin VULNERABILITY: {:?}",
-        pinned
-    );
+    assert_eq!(arena_res.stop_condition, "CONTINUE_NEXT_ROUND");
 
     // >= 80% SILVER (e.g., 4/5 killed) passes Stop immediately even on 1st run
     let dir2 = tempdir().unwrap();
@@ -7372,12 +7373,27 @@ def multi_op(x: int) -> int:
         None,
     );
     assert_eq!(s80.proof_grade, "SILVER", "{}", s80.message);
-    assert!(s80.mutation_proof.as_ref().unwrap().mutation_score >= 0.80);
+    assert!(s80.mutation_proof.as_ref().unwrap().mutation_score >= Some(0.80));
     let mut st2 = SessionState::load(root2);
     SessionState::push_unique(&mut st2.modified_files, "src/billing/high_silver.py");
     st2.save(root2).unwrap();
     let stop_80 = run_hook_event(root2, "stop", &stop_payload);
     assert_eq!(stop_80.exit_code, 0, "{:?} | s80={:?}", stop_80, s80);
+    // Qualifying >= 80% SILVER in Arena returns SILVER_ACCEPTED without pinning VULNERABILITY
+    let arena_80 = TriAgentArena::referee_round(
+        root2,
+        "FUNC:score_tier",
+        "tests/test_high_silver.py",
+        2,
+        None,
+    );
+    assert_eq!(arena_80.stop_condition, "SILVER_ACCEPTED");
+    let pinned_80 = GraphMemoryManager::get_pinned_lessons(root2, Some("FUNC:score_tier"));
+    assert!(
+        !pinned_80.iter().any(|l| l.failure_mode == "VULNERABILITY"),
+        "SILVER_ACCEPTED must not pin VULNERABILITY: {:?}",
+        pinned_80
+    );
 }
 
 #[test]
@@ -8043,18 +8059,20 @@ fn test_p1_11_crlf_paths_noisy_dirs_scan_and_toml_warnings() {
     let lf_test = "from src.env.cfg import load_port\n\ndef test_port():\n    assert load_port() == 8080\n";
     fs::write(root.join("tests/test_cfg.py"), lf_test).unwrap();
 
+    let port_proof = MicroMutationGate::verify_proof(
+        root,
+        "FUNC:load_port",
+        "tests/test_cfg.py",
+        Some("src/env/cfg.py"),
+        true,
+        4,
+        None,
+    );
+    assert_eq!(port_proof.proof_grade, "NO_MUTANTS", "{}", port_proof.message);
+    assert_eq!(port_proof.proof_status, "pass");
     assert_eq!(
-        MicroMutationGate::verify_proof(
-            root,
-            "FUNC:load_port",
-            "tests/test_cfg.py",
-            Some("src/env/cfg.py"),
-            true,
-            4,
-            None,
-        )
-        .proof_grade,
-        "TITANIUM"
+        port_proof.mutation_proof.as_ref().and_then(|m| m.mutation_score),
+        None
     );
     let h_lf = load_test_graph_store(root).bindings[0]
         .test_file_sha256

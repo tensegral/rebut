@@ -3220,7 +3220,9 @@ fn git_ref_exists(repo_path: &Path, git_ref: &str) -> bool {
 }
 
 struct CertLookup<'a> {
+    repo_path: &'a Path,
     rel_file: &'a str,
+    risk_tier: &'a str,
     live_file_hash: &'a str,
     live_file_ast_hash: &'a str,
     test_graph_store: &'a crate::test_graph::TestGraphStore,
@@ -3237,23 +3239,47 @@ fn is_function_already_certified(
     let short_fn = fn_span.name.split('.').next_back().unwrap_or(&fn_span.name);
     let file_target_id = format!("FILE:{}", norm_rel);
 
-    let certified_in_test_graph = cert.test_graph_store.bindings.iter().any(|b| {
-        if crate::config::normalize_rel_path(&b.source_file) != norm_rel {
-            return false;
-        }
-        if !matches!(b.proof_grade.as_str(), "TITANIUM" | "SILVER") {
-            return false;
-        }
-        if b.symbol_id == file_target_id {
-            b.ast_sha256 == cert.live_file_hash || b.ast_sha256 == cert.live_file_ast_hash
+    let matching_bindings: Vec<&crate::models::TestProofBinding> = cert
+        .test_graph_store
+        .bindings
+        .iter()
+        .filter(|b| {
+            if crate::config::normalize_rel_path(&b.source_file) != norm_rel {
+                return false;
+            }
+            if b.symbol_id == file_target_id {
+                b.ast_sha256 == cert.live_file_hash || b.ast_sha256 == cert.live_file_ast_hash
+            } else {
+                crate::skill_graph::symbols_match(&b.symbol_id, &fn_span.name)
+                    && b.ast_sha256 == live_ast_hash
+            }
+        })
+        .collect();
+
+    let certified_in_test_graph = matching_bindings.iter().any(|b| {
+        let has_real_assertions = if !b.verified_test_functions.is_empty() {
+            b.verified_test_functions.iter().any(|f| f.has_assertions)
         } else {
-            crate::skill_graph::symbols_match(&b.symbol_id, &fn_span.name)
-                && b.ast_sha256 == live_ast_hash
-        }
+            let tf = crate::config::normalize_rel_path(&b.test_file);
+            !tf.is_empty()
+                && read_bounded_source_file(&cert.repo_path.join(&tf))
+                    .is_some_and(|tc| crate::mutation_gate::test_content_has_assertions(&tc, &tf))
+        };
+        let entry_trap_passed =
+            b.mutation_gate_status.as_deref() == Some("verified_no_mutants");
+        crate::models::is_proof_qualifying(
+            &b.proof_grade,
+            b.mutation_score,
+            cert.risk_tier,
+            has_real_assertions,
+            entry_trap_passed,
+        )
     });
     if certified_in_test_graph {
         return true;
     }
+
+    let has_non_qualifying_current_binding = !matching_bindings.is_empty();
 
     let latest_snap = cert
         .snapshots
@@ -3261,14 +3287,45 @@ fn is_function_already_certified(
         .rev()
         .find(|s| crate::skill_graph::symbols_match(&s.symbol_id, &fn_span.name));
     if let Some(snap) = latest_snap
-        && matches!(
-            snap.verification_state.as_str(),
-            "TITANIUM_VERIFIED" | "SILVER_VERIFIED"
-        )
         && snap.ast_sha256.as_deref() == Some(live_ast_hash)
     {
-        return true;
+        let snap_qualifies = match snap.verification_state.as_str() {
+            "TITANIUM_VERIFIED" => true,
+            "SILVER_VERIFIED" => !has_non_qualifying_current_binding,
+            "NO_MUTANTS_VERIFIED" => {
+                !has_non_qualifying_current_binding
+                    && crate::models::is_proof_qualifying(
+                        "NO_MUTANTS",
+                        None,
+                        cert.risk_tier,
+                        true,
+                        true,
+                    )
+            }
+            _ => false,
+        };
+        if snap_qualifies {
+            return true;
+        }
     }
+
+    let session_grade_qualifies = |grade: &str| -> bool {
+        match grade {
+            "TITANIUM" => true,
+            "SILVER" => !has_non_qualifying_current_binding,
+            "NO_MUTANTS" => {
+                !has_non_qualifying_current_binding
+                    && crate::models::is_proof_qualifying(
+                        "NO_MUTANTS",
+                        None,
+                        cert.risk_tier,
+                        true,
+                        true,
+                    )
+            }
+            _ => false,
+        }
+    };
 
     for key in [
         format!("{}::{}", norm_rel, short_fn),
@@ -3280,7 +3337,7 @@ fn is_function_already_certified(
     ] {
         if let Some(val) = cert.session_state.verified_targets.get(&key)
             && let Some((grade, hash)) = val.split_once(':')
-            && matches!(grade, "TITANIUM" | "SILVER")
+            && session_grade_qualifies(grade)
             && hash == live_ast_hash
         {
             return true;
@@ -3290,7 +3347,7 @@ fn is_function_already_certified(
     for file_key in [norm_rel.as_str(), file_target_id.as_str()] {
         if let Some(val) = cert.session_state.verified_targets.get(file_key)
             && let Some((grade, hash)) = val.split_once(':')
-            && matches!(grade, "TITANIUM" | "SILVER")
+            && session_grade_qualifies(grade)
             && (hash == cert.live_file_hash || hash == cert.live_file_ast_hash)
         {
             return true;
@@ -3456,6 +3513,8 @@ pub fn scan_repository_changes_with_options(
         let live_file_hash =
             crate::config::sha256_hex(crate::config::normalize_line_endings(&content).as_bytes());
         let live_file_ast_hash = crate::config::normalized_ast_sha256(&content, lang);
+        let risk_tier =
+            crate::blueprint::assess_file_risk_tier(repo_path, rel_file, Some(&content), 0);
         let snapshots = crate::spec_manager::load_snapshots_for_source(repo_path, rel_file);
         let summary = parse_source_content(&content, rel_file, lang);
         for fn_span in summary.functions {
@@ -3473,7 +3532,9 @@ pub fn scan_repository_changes_with_options(
                 }));
                 let live_ast_hash = crate::config::normalized_ast_sha256(&fn_span.source, lang);
                 let cert_ctx = CertLookup {
+                    repo_path,
                     rel_file,
+                    risk_tier: &risk_tier,
                     live_file_hash: &live_file_hash,
                     live_file_ast_hash: &live_file_ast_hash,
                     test_graph_store: &test_graph_store,

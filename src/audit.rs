@@ -149,7 +149,15 @@ pub fn build_audit_report_summary(events: &[AuditEvent]) -> Value {
     let mut proof_grades: BTreeMap<String, usize> = BTreeMap::new();
     let mut catches_blocks: Vec<&AuditEvent> = Vec::new();
 
-    for grade in ["TITANIUM", "SILVER", "BRONZE", "NONE", "FAILED"] {
+    for grade in [
+        "TITANIUM",
+        "SILVER",
+        "NO_MUTANTS",
+        "INCONCLUSIVE",
+        "BRONZE",
+        "NONE",
+        "FAILED",
+    ] {
         proof_grades.insert(grade.to_string(), 0);
     }
 
@@ -214,7 +222,15 @@ pub fn format_audit_report_markdown(repo_path: &Path, events: &[AuditEvent]) -> 
     let mut event_counts: BTreeMap<String, usize> = BTreeMap::new();
     let mut role_seat_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut proof_grades: BTreeMap<String, usize> = BTreeMap::new();
-    for grade in ["TITANIUM", "SILVER", "BRONZE", "NONE", "FAILED"] {
+    for grade in [
+        "TITANIUM",
+        "SILVER",
+        "NO_MUTANTS",
+        "INCONCLUSIVE",
+        "BRONZE",
+        "NONE",
+        "FAILED",
+    ] {
         proof_grades.insert(grade.to_string(), 0);
     }
 
@@ -299,14 +315,22 @@ pub fn format_audit_report_markdown(repo_path: &Path, events: &[AuditEvent]) -> 
 
     out.push_str("## Proof Grade Distribution\n\n");
     out.push_str("| Proof Grade | Count |\n| :--- | ---: |\n");
-    for grade in ["TITANIUM", "SILVER", "BRONZE", "NONE", "FAILED"] {
+    for grade in [
+        "TITANIUM",
+        "SILVER",
+        "NO_MUTANTS",
+        "INCONCLUSIVE",
+        "BRONZE",
+        "NONE",
+        "FAILED",
+    ] {
         let count = proof_grades.get(grade).copied().unwrap_or(0);
         out.push_str(&format!("| `{}` | {} |\n", grade, count));
     }
     for (grade, count) in &proof_grades {
         if !matches!(
             grade.as_str(),
-            "TITANIUM" | "SILVER" | "BRONZE" | "NONE" | "FAILED"
+            "TITANIUM" | "SILVER" | "NO_MUTANTS" | "INCONCLUSIVE" | "BRONZE" | "NONE" | "FAILED"
         ) {
             out.push_str(&format!("| `{}` | {} |\n", escape_md_cell(grade), count));
         }

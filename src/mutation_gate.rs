@@ -5,6 +5,7 @@ pub(crate) mod process;
 pub(crate) mod runners;
 pub(crate) mod sandbox;
 
+pub use classify::{has_real_test_execution_failure, is_compile_error_output};
 pub use runners::sanitize_pytest_extra_args;
 pub use sandbox::{FileRestoreGuard, MutationSandbox, RepoMutationLockGuard};
 
@@ -17,8 +18,10 @@ use crate::ast_graph::{
 };
 use crate::config::{RebutConfig, RunnersConfig, normalized_ast_sha256};
 use crate::memory_cls::GraphMemoryManager;
-use crate::models::{MutantEvalDetail, MutantSpec, MutationGateResult, VerifyProofResult};
-use classify::{MutantOutcomeKind, classify_mutant_outcome};
+use crate::models::{
+    MutantEvalDetail, MutantSpec, MutationGateResult, VerifyProofResult, is_proof_qualifying,
+};
+use classify::{MutantOutcomeKind, classify_mutant_outcome, extract_output_snippet};
 use rayon::prelude::*;
 use regex::Regex;
 use runners::RunnerPhase;
@@ -215,7 +218,7 @@ fn is_target_invoked_in_test(test_content: &str, short_sym: &str) -> bool {
     false
 }
 
-fn test_content_has_assertions(test_content: &str, rel_test_file: &str) -> bool {
+pub fn test_content_has_assertions(test_content: &str, rel_test_file: &str) -> bool {
     let extracted = crate::test_graph::extract_verified_test_functions(test_content, rel_test_file);
     if extracted.is_empty() {
         crate::test_graph::body_contains_assertions(test_content)
@@ -299,6 +302,7 @@ impl MicroMutationGate {
             baseline_ms_opt,
             None,
             false,
+            true,
         )
     }
 
@@ -313,6 +317,7 @@ impl MicroMutationGate {
         baseline_ms_opt: Option<u64>,
         shared_sandbox: Option<&MutationSandbox>,
         rust_sandbox_warmed: bool,
+        entry_trap_passed: bool,
     ) -> MutationGateResult {
         let Some(safe_source_rel) = sanitize_repo_relative_path(repo_path, source_file) else {
             return MutationGateResult {
@@ -321,7 +326,7 @@ impl MicroMutationGate {
                 mutants_total: 0,
                 mutants_killed: 0,
                 mutants_survived: 0,
-                mutation_score: 0.0,
+                mutation_score: None,
                 proof_grade: "FAILED".to_string(),
                 message: format!(
                     "Security boundary violation: rejected unsafe source_file path '{}'",
@@ -342,7 +347,7 @@ impl MicroMutationGate {
                     mutants_total: 0,
                     mutants_killed: 0,
                     mutants_survived: 0,
-                    mutation_score: 0.0,
+                    mutation_score: None,
                     proof_grade: "FAILED".to_string(),
                     message: format!("INVALID_REBUT_TOML: {}", err),
                     details: Vec::new(),
@@ -358,7 +363,7 @@ impl MicroMutationGate {
                 mutants_total: 0,
                 mutants_killed: 0,
                 mutants_survived: 0,
-                mutation_score: 0.0,
+                mutation_score: None,
                 proof_grade: "FAILED".to_string(),
                 message: format!(
                     "Source file not found or exceeds 1MB limit: {}",
@@ -405,7 +410,7 @@ impl MicroMutationGate {
                 mutants_total: 0,
                 mutants_killed: 0,
                 mutants_survived: 0,
-                mutation_score: 0.0,
+                mutation_score: None,
                 proof_grade: "FAILED".to_string(),
                 message: format!(
                     "Target '{}' not found in source file '{}'",
@@ -425,6 +430,7 @@ impl MicroMutationGate {
             .and_then(|s| s.to_str())
             .and_then(detect_language_for_ext);
         let effective_max = max_mutants.max(1);
+        let max_total_runs = effective_max.saturating_mul(2);
         let specs = Self::collect_mutants_for_target_with_context(
             &original_code,
             Some(&safe_source_rel),
@@ -444,15 +450,43 @@ impl MicroMutationGate {
 
         if specs.is_empty() {
             if has_assertions {
+                let risk_tier = crate::blueprint::assess_file_risk_tier(
+                    repo_path,
+                    &safe_source_rel,
+                    Some(&original_code),
+                    0,
+                );
+                if is_proof_qualifying("NO_MUTANTS", None, &risk_tier, true, entry_trap_passed) {
+                    return MutationGateResult {
+                        status: "passed".to_string(),
+                        mutation_gate_status: "verified_no_mutants".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: None,
+                        proof_grade: "NO_MUTANTS".to_string(),
+                        message: "NO_MUTANTS: No mutatable AST operators found in target; real assertions and invocation/entry-trap confirmed.".to_string(),
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                    };
+                }
+                let gate_status = if risk_tier.eq_ignore_ascii_case("HIGH") {
+                    "high_risk_no_mutants"
+                } else {
+                    "unverified_no_mutants"
+                };
                 return MutationGateResult {
-                    status: "passed".to_string(),
-                    mutation_gate_status: "passed".to_string(),
+                    status: "error".to_string(),
+                    mutation_gate_status: gate_status.to_string(),
                     mutants_total: 0,
                     mutants_killed: 0,
                     mutants_survived: 0,
-                    mutation_score: 1.0,
-                    proof_grade: "TITANIUM".to_string(),
-                    message: "No mutatable AST operators found in target function; test assertions confirmed.".to_string(),
+                    mutation_score: None,
+                    proof_grade: "NO_MUTANTS".to_string(),
+                    message: format!(
+                        "NO_MUTANTS rejected (risk_tier={}, entry_trap_passed={}): target has 0 mutatable AST operators and cannot qualify on HIGH-risk paths or without entry-trap confirmation.",
+                        risk_tier, entry_trap_passed
+                    ),
                     details: Vec::new(),
                     causal_reflexion: None,
                 };
@@ -463,7 +497,7 @@ impl MicroMutationGate {
                 mutants_total: 0,
                 mutants_killed: 0,
                 mutants_survived: 0,
-                mutation_score: 0.0,
+                mutation_score: None,
                 proof_grade: "BRONZE".to_string(),
                 message: "BRONZE: No mutatable AST operators found and test has zero assertions."
                     .to_string(),
@@ -484,7 +518,7 @@ impl MicroMutationGate {
                         mutants_total: 0,
                         mutants_killed: 0,
                         mutants_survived: 0,
-                        mutation_score: 0.0,
+                        mutation_score: None,
                         proof_grade: "FAILED".to_string(),
                         message: format!("LOCK_ERROR (fail-closed): {}", err),
                         details: Vec::new(),
@@ -504,7 +538,7 @@ impl MicroMutationGate {
                         mutants_total: 0,
                         mutants_killed: 0,
                         mutants_survived: 0,
-                        mutation_score: 0.0,
+                        mutation_score: None,
                         proof_grade: "FAILED".to_string(),
                         message: format!(
                             "SANDBOX_ERROR (fail-closed, live tree untouched): {}",
@@ -552,7 +586,7 @@ impl MicroMutationGate {
                         mutants_total: 0,
                         mutants_killed: 0,
                         mutants_survived: 0,
-                        mutation_score: 0.0,
+                        mutation_score: None,
                         proof_grade: "FAILED".to_string(),
                         message: err,
                         details: Vec::new(),
@@ -592,8 +626,37 @@ impl MicroMutationGate {
         let mut killed = 0usize;
         let mut survived = 0usize;
         let mut infra_timeouts = 0usize;
+        let mut stillborn = 0usize;
+        let mut viable_count = 0usize;
+        let mut runs_executed = 0usize;
+        let mut first_stillborn_snippet: Option<String> = None;
+        let mut seen_candidates: HashSet<(usize, String, String)> = HashSet::new();
+        let mut queue: std::collections::VecDeque<MutantSpec> = specs.into();
+        let mut backfill_loaded = false;
 
-        for spec in specs {
+        while viable_count < effective_max && runs_executed < max_total_runs {
+            let Some(spec) = queue.pop_front() else {
+                if !backfill_loaded && stillborn > 0 {
+                    backfill_loaded = true;
+                    let backfill_pool = Self::collect_mutants_for_target_with_context(
+                        &original_code,
+                        Some(&safe_source_rel),
+                        src_lang,
+                        start_line,
+                        end_line,
+                        max_total_runs,
+                    );
+                    queue.extend(backfill_pool);
+                    continue;
+                }
+                break;
+            };
+
+            let cand_key = (spec.line, spec.mutation.clone(), spec.mutated_line.clone());
+            if !seen_candidates.insert(cand_key) {
+                continue;
+            }
+
             let write_res = if let Some(sb) = active_sandbox {
                 sb.overwrite_rel(&safe_source_rel, &spec.mutated_source)
                     .map(|_| ())
@@ -604,10 +667,10 @@ impl MicroMutationGate {
                 return MutationGateResult {
                     status: "error".to_string(),
                     mutation_gate_status: "sandbox_error".to_string(),
-                    mutants_total: details.len(),
+                    mutants_total: viable_count,
                     mutants_killed: killed,
                     mutants_survived: survived,
-                    mutation_score: 0.0,
+                    mutation_score: None,
                     proof_grade: "FAILED".to_string(),
                     message: format!("SANDBOX_WRITE_ERROR (fail-closed): {}", err),
                     details,
@@ -615,7 +678,8 @@ impl MicroMutationGate {
                 };
             }
 
-            let (passed, code, _output) = runners::run_test_runner_with_phase(
+            let t_mut = Instant::now();
+            let (passed, code, output) = runners::run_test_runner_with_phase(
                 run_root,
                 repo_path,
                 test_target,
@@ -625,6 +689,7 @@ impl MicroMutationGate {
                 RunnerPhase::Mutant,
                 active_sandbox,
             );
+            let duration_ms = t_mut.elapsed().as_millis() as u64;
 
             let restore_res = if let Some(sb) = active_sandbox {
                 sb.restore_rel(&safe_source_rel, &original_code).map(|_| ())
@@ -635,10 +700,10 @@ impl MicroMutationGate {
                 return MutationGateResult {
                     status: "error".to_string(),
                     mutation_gate_status: "sandbox_error".to_string(),
-                    mutants_total: details.len(),
+                    mutants_total: viable_count,
                     mutants_killed: killed,
                     mutants_survived: survived,
-                    mutation_score: 0.0,
+                    mutation_score: None,
                     proof_grade: "FAILED".to_string(),
                     message: format!("SANDBOX_RESTORE_ERROR (fail-closed): {}", err),
                     details,
@@ -646,16 +711,48 @@ impl MicroMutationGate {
                 };
             }
 
-            let (kind, status, verdict) =
-                classify_mutant_outcome(passed, code, baseline_ms, mutant_timeout_ms);
+            runs_executed += 1;
+            let (kind, status, verdict, kill_reason) = classify_mutant_outcome(
+                lang,
+                passed,
+                code,
+                &output,
+                baseline_ms,
+                mutant_timeout_ms,
+            );
+            let output_snippet = if matches!(
+                kind,
+                MutantOutcomeKind::Unviable | MutantOutcomeKind::InfraTimeout
+            ) || !passed
+            {
+                extract_output_snippet(&output, 400)
+            } else {
+                None
+            };
+
             match kind {
-                MutantOutcomeKind::Survived => survived += 1,
-                MutantOutcomeKind::Killed => killed += 1,
-                MutantOutcomeKind::InfraTimeout => infra_timeouts += 1,
+                MutantOutcomeKind::Survived => {
+                    survived += 1;
+                    viable_count += 1;
+                }
+                MutantOutcomeKind::Killed => {
+                    killed += 1;
+                    viable_count += 1;
+                }
+                MutantOutcomeKind::InfraTimeout => {
+                    infra_timeouts += 1;
+                    viable_count += 1;
+                }
+                MutantOutcomeKind::Unviable => {
+                    stillborn += 1;
+                    if first_stillborn_snippet.is_none() {
+                        first_stillborn_snippet = extract_output_snippet(&output, 500);
+                    }
+                }
             }
 
             details.push(MutantEvalDetail {
-                mutant_id: spec.mutant_id,
+                mutant_id: runs_executed,
                 persona: spec.persona,
                 line: spec.line,
                 mutation: spec.mutation,
@@ -663,14 +760,40 @@ impl MicroMutationGate {
                 mutated_code: spec.mutated_line,
                 status: status.to_string(),
                 verdict: verdict.to_string(),
+                kill_reason: Some(kill_reason.to_string()),
+                duration_ms: Some(duration_ms),
+                output_snippet,
+                command: Some(test_target.to_string()),
             });
         }
 
-        let total = details.len();
-        let score = if total > 0 {
-            ((killed as f64 / total as f64) * 100.0).round() / 100.0
+        let valid_total = viable_count;
+        if stillborn > 0 && valid_total == 0 {
+            let snippet_note = first_stillborn_snippet
+                .as_deref()
+                .map(|s| format!("\nCompiler snippet:\n{}", s))
+                .unwrap_or_default();
+            return MutationGateResult {
+                status: "error".to_string(),
+                mutation_gate_status: "all_stillborn".to_string(),
+                mutants_total: 0,
+                mutants_killed: 0,
+                mutants_survived: 0,
+                mutation_score: None,
+                proof_grade: "INCONCLUSIVE".to_string(),
+                message: format!(
+                    "INCONCLUSIVE: All {} candidate mutant(s) failed to compile/load (0 viable mutants evaluated).{}",
+                    stillborn, snippet_note
+                ),
+                details,
+                causal_reflexion: None,
+            };
+        }
+
+        let score = if valid_total > 0 {
+            Some(((killed as f64 / valid_total as f64) * 100.0).round() / 100.0)
         } else {
-            1.0
+            None
         };
 
         let mut causal_reflexion = None;
@@ -699,7 +822,7 @@ impl MicroMutationGate {
                     "BRONZE".to_string(),
                     format!(
                         "BRONZE (0/{} mutants killed): All {} mutant(s) SURVIVED at line {} ({}: `{}`).",
-                        total,
+                        valid_total,
                         survived,
                         first_survived.line,
                         first_survived.mutation,
@@ -713,7 +836,7 @@ impl MicroMutationGate {
                     format!(
                         "WEAK ASSERTION DETECTED: {}/{} mutant(s) SURVIVED at line {} ({}: `{}`).",
                         survived,
-                        total,
+                        valid_total,
                         first_survived.line,
                         first_survived.mutation,
                         first_survived.original_code
@@ -726,21 +849,27 @@ impl MicroMutationGate {
                 "SILVER".to_string(),
                 format!(
                     "INFRA_TIMEOUT: {}/{} mutant(s) hit timeout near baseline latency ({}ms vs {}ms cap). Increase [runners].max_timeout_ms in rebut.toml.",
-                    infra_timeouts, total, baseline_ms, mutant_timeout_ms
+                    infra_timeouts, valid_total, baseline_ms, mutant_timeout_ms
                 ),
             )
         } else {
+            let stillborn_note = if stillborn > 0 {
+                format!(" ({} unviable/stillborn excluded)", stillborn)
+            } else {
+                String::new()
+            };
             (
                 "passed".to_string(),
                 "TITANIUM".to_string(),
                 format!(
-                    "TITANIUM PROOF CONFIRMED: All {}/{} mutants were KILLED!",
-                    killed, total
+                    "TITANIUM PROOF CONFIRMED: All {}/{} mutants were KILLED!{}",
+                    killed, valid_total, stillborn_note
                 ),
             )
         };
 
-        let result_status = if proof_grade == "BRONZE" {
+        let result_status = if matches!(proof_grade.as_str(), "BRONZE" | "INCONCLUSIVE" | "FAILED")
+        {
             "error".to_string()
         } else {
             "success".to_string()
@@ -749,7 +878,7 @@ impl MicroMutationGate {
         MutationGateResult {
             status: result_status,
             mutation_gate_status: gate_status,
-            mutants_total: total,
+            mutants_total: valid_total,
             mutants_killed: killed,
             mutants_survived: survived,
             mutation_score: score,
@@ -1100,7 +1229,7 @@ impl MicroMutationGate {
                     "proof_grade": "NONE",
                     "mutants_killed": 0,
                     "mutants_total": 0,
-                    "mutation_score": 0.0,
+                    "mutation_score": serde_json::Value::Null,
                     "test_target": test_target,
                 })),
             );
@@ -1199,6 +1328,14 @@ impl MicroMutationGate {
             )
         };
 
+        let risk_tier = crate::blueprint::assess_file_risk_tier(
+            repo_path,
+            &resolved_source,
+            Some(&src_content),
+            0,
+        );
+        let mut no_mutants_gate_status: Option<String> = None;
+
         if mutation_check {
             let m_res = Self::evaluate_mutations_with_sandbox(
                 repo_path,
@@ -1210,8 +1347,10 @@ impl MicroMutationGate {
                 Some(baseline_ms),
                 shared_sandbox.as_ref(),
                 rust_sandbox_warmed,
+                target_invoked,
             );
             proof_grade = m_res.proof_grade.clone();
+            no_mutants_gate_status = Some(m_res.mutation_gate_status.clone());
             msg.push('\n');
             msg.push_str(&m_res.message);
             mutation_res = Some(m_res);
@@ -1232,7 +1371,17 @@ impl MicroMutationGate {
                 proof_grade = "BRONZE".to_string();
                 msg.push_str("\nBRONZE: Target has mutatable AST operators or test lacks assertions; re-run with `--mutation-check` to achieve SILVER/TITANIUM.");
             } else {
-                proof_grade = "SILVER".to_string();
+                proof_grade = "NO_MUTANTS".to_string();
+                if is_proof_qualifying("NO_MUTANTS", None, &risk_tier, true, target_invoked) {
+                    no_mutants_gate_status = Some("verified_no_mutants".to_string());
+                    msg.push_str("\nNO_MUTANTS: Target has 0 mutatable AST operators; assertions and invocation confirmed.");
+                } else {
+                    no_mutants_gate_status = Some("high_risk_no_mutants".to_string());
+                    msg.push_str(&format!(
+                        "\nNO_MUTANTS rejected on risk_tier={}: HIGH-risk paths require killed mutants.",
+                        risk_tier
+                    ));
+                }
             }
         }
 
@@ -1243,7 +1392,17 @@ impl MicroMutationGate {
             }
         }
 
-        let proof_status = if matches!(proof_grade.as_str(), "TITANIUM" | "SILVER") {
+        let eval_score: Option<f64> = mutation_res.as_ref().and_then(|m| m.mutation_score);
+        let entry_ok_for_no_mutants =
+            no_mutants_gate_status.as_deref() == Some("verified_no_mutants");
+        let qualifies = is_proof_qualifying(
+            &proof_grade,
+            eval_score,
+            &risk_tier,
+            has_assertions,
+            entry_ok_for_no_mutants,
+        );
+        let proof_status = if qualifies || proof_grade == "SILVER" {
             "pass".to_string()
         } else {
             "fail".to_string()
@@ -1256,40 +1415,43 @@ impl MicroMutationGate {
                 .map(|f| f.source.as_str())
                 .unwrap_or(src_content.as_str());
             let norm_ast_sha = normalized_ast_sha256(fn_src_slice, lang);
-            let sealed_grade_val = format!("{}:{}", proof_grade, norm_ast_sha);
 
-            let mut state = crate::config::SessionState::load(repo_path);
-            state.verified_targets.insert(
-                format!("{}::{}", norm_src, short_sym),
-                sealed_grade_val.clone(),
-            );
-            if let Some(m) = matched {
+            if qualifies {
+                let sealed_grade_val = format!("{}:{}", proof_grade, norm_ast_sha);
+
+                let mut state = crate::config::SessionState::load(repo_path);
                 state.verified_targets.insert(
-                    format!("{}::{}", norm_src, m.name),
+                    format!("{}::{}", norm_src, short_sym),
                     sealed_grade_val.clone(),
                 );
+                if let Some(m) = matched {
+                    state.verified_targets.insert(
+                        format!("{}::{}", norm_src, m.name),
+                        sealed_grade_val.clone(),
+                    );
+                }
+                if is_file_target {
+                    state
+                        .verified_targets
+                        .insert(norm_src.clone(), sealed_grade_val);
+                }
+                state.breaking_approved_targets.retain(|entry| {
+                    !crate::test_graph::is_target_breaking_approved(
+                        std::slice::from_ref(entry),
+                        &norm_src,
+                        short_sym,
+                        target_id,
+                    )
+                });
+                let _ = state.save(repo_path);
             }
-            if is_file_target {
-                state
-                    .verified_targets
-                    .insert(norm_src.clone(), sealed_grade_val);
-            }
-            state.breaking_approved_targets.retain(|entry| {
-                !crate::test_graph::is_target_breaking_approved(
-                    std::slice::from_ref(entry),
-                    &norm_src,
-                    short_sym,
-                    target_id,
-                )
-            });
-            let _ = state.save(repo_path);
 
             let (mutants_killed, mutants_total, mutation_score) = mutation_res
                 .as_ref()
                 .map(|m| (m.mutants_killed, m.mutants_total, m.mutation_score))
-                .unwrap_or((0, 0, 0.0));
+                .unwrap_or((0, 0, None));
             let canonical_sym = matched.map(|m| m.name.as_str()).unwrap_or(short_sym);
-            let _ = crate::test_graph::record_verified_test_binding(
+            let _ = crate::test_graph::record_verified_test_binding_with_status(
                 repo_path,
                 target_id,
                 &norm_src,
@@ -1301,9 +1463,13 @@ impl MicroMutationGate {
                 mutants_killed,
                 mutants_total,
                 mutation_score,
+                no_mutants_gate_status.as_deref(),
             );
 
-            if mutation_check && (proof_grade == "TITANIUM" || proof_grade == "SILVER") {
+            if qualifies
+                && (mutation_check || proof_grade == "NO_MUTANTS")
+                && matches!(proof_grade.as_str(), "TITANIUM" | "SILVER" | "NO_MUTANTS")
+            {
                 crate::spec_manager::seal_verified_snapshot(
                     repo_path,
                     &norm_src,
@@ -1325,7 +1491,7 @@ impl MicroMutationGate {
         let (audit_killed, audit_total, audit_score) = mutation_res
             .as_ref()
             .map(|m| (m.mutants_killed, m.mutants_total, m.mutation_score))
-            .unwrap_or((0, 0, 0.0));
+            .unwrap_or((0, 0, None));
         crate::audit::record_audit_event(
             repo_path,
             "MUTATION_PROOF_RECORDED",
