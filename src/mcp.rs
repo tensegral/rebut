@@ -323,6 +323,16 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
     match name {
         "rebut_blueprint" => {
             let file = args["file"].as_str().unwrap_or("");
+            if resolved_role.as_deref() == Some("verifier_blind") {
+                return mcp_role_block(
+                    repo_path,
+                    "verifier_blind",
+                    "rebut_blueprint",
+                    Some(file),
+                    args["symbol"].as_str(),
+                    "REBUT ROLE FIREWALL (`verifier_blind`): `rebut_blueprint` leaks production source archetypes and is blocked in blind verification mode. Use `rebut_scoped_context` with `blind: true`.".to_string(),
+                );
+            }
             let sym = args["symbol"].as_str();
             let intent = args["intent"].as_str().unwrap_or("edit");
             let spec = args["spec"].as_str();
@@ -389,7 +399,24 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                     args["from_rev"].as_u64().unwrap_or(1) as usize,
                     args["to_rev"].as_u64().unwrap_or(2) as usize,
                 ),
-                "bootstrap" => bootstrap_spec(repo_path, query),
+                "bootstrap" => {
+                    if let Some(ref role) = resolved_role
+                        && !matches!(role.as_str(), "architect" | "planner")
+                    {
+                        return mcp_role_block(
+                            repo_path,
+                            role,
+                            "rebut_spec_query:bootstrap",
+                            Some(query),
+                            None,
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Only `architect` or `planner` may run `rebut_spec_query` `bootstrap`.",
+                                role
+                            ),
+                        );
+                    }
+                    bootstrap_spec(repo_path, query)
+                }
                 "validate" => validate_specs_in_repo(
                     repo_path,
                     args["file"].as_str().or_else(|| args["query"].as_str()),
@@ -426,6 +453,23 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                 .or_else(|| args["file"].as_str())
                 .unwrap_or("");
             let sym = args["symbol"].as_str();
+            let is_mutator = matches!(action, "add" | "remove" | "bind" | "unbind" | "create" | "sync");
+            if is_mutator
+                && let Some(ref role) = resolved_role
+                && !matches!(role.as_str(), "architect" | "planner")
+            {
+                return mcp_role_block(
+                    repo_path,
+                    role,
+                    &format!("rebut_manage_skill_graph:{}", action),
+                    if target.is_empty() { None } else { Some(target) },
+                    sym,
+                    format!(
+                        "REBUT ROLE FIREWALL (`{}`): Only `architect` or `planner` may mutate the skill graph (`{}`).",
+                        role, action
+                    ),
+                );
+            }
             let res = match action {
                 "catalog" => catalog_global_skills(repo_path, args["query"].as_str()),
                 "add" => add_skill_to_graph(
@@ -466,6 +510,21 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
             let sid = args["skill_id"].as_str().unwrap_or("");
             let target = args["target"].as_str().unwrap_or("");
             let sym = args["symbol"].as_str();
+            if let Some(ref role) = resolved_role
+                && !matches!(role.as_str(), "architect" | "planner")
+            {
+                return mcp_role_block(
+                    repo_path,
+                    role,
+                    &format!("rebut_bind_skill:{}", action),
+                    if target.is_empty() { None } else { Some(target) },
+                    sym,
+                    format!(
+                        "REBUT ROLE FIREWALL (`{}`): Only `architect` or `planner` may call `rebut_bind_skill`.",
+                        role
+                    ),
+                );
+            }
             let res = if action == "unbind" {
                 unbind_skill_with_symbol(repo_path, sid, target, sym)
             } else {
@@ -482,11 +541,27 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
             (res, is_err)
         }
         "rebut_create_micro_skill" => {
+            let target = args["target"].as_str().unwrap_or("");
+            if let Some(ref role) = resolved_role
+                && !matches!(role.as_str(), "architect" | "planner")
+            {
+                return mcp_role_block(
+                    repo_path,
+                    role,
+                    "rebut_create_micro_skill",
+                    if target.is_empty() { None } else { Some(target) },
+                    args["symbol"].as_str(),
+                    format!(
+                        "REBUT ROLE FIREWALL (`{}`): Only `architect` or `planner` may call `rebut_create_micro_skill`.",
+                        role
+                    ),
+                );
+            }
             let res = create_micro_skill_with_symbol(
                 repo_path,
                 args["name"].as_str().unwrap_or(""),
                 args["description"].as_str().unwrap_or(""),
-                args["target"].as_str().unwrap_or(""),
+                target,
                 args["symbol"].as_str(),
                 args["rules"].as_str().unwrap_or(""),
             );
@@ -495,6 +570,16 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
         }
         "rebut_check_code" => {
             let files = str_vec_arg(args, "files");
+            if resolved_role.as_deref() == Some("verifier_blind") {
+                return mcp_role_block(
+                    repo_path,
+                    "verifier_blind",
+                    "rebut_check_code",
+                    files.first().map(String::as_str),
+                    None,
+                    "REBUT ROLE FIREWALL (`verifier_blind`): `rebut_check_code` inspects production source code and is blocked in blind verification mode.".to_string(),
+                );
+            }
             let res = check_code_files(repo_path, &files);
             let is_err = !res.passed;
             (json!(res), is_err)
@@ -513,6 +598,16 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
             (json!(ctx), ctx.status == "error")
         }
         "rebut_verify_proof" => {
+            if resolved_role.as_deref() == Some("verifier_blind") {
+                return mcp_role_block(
+                    repo_path,
+                    "verifier_blind",
+                    "rebut_verify_proof",
+                    args["file"].as_str(),
+                    args["target"].as_str(),
+                    "REBUT ROLE FIREWALL (`verifier_blind`): `rebut_verify_proof` runs live mutations and leaks source diffs; transition to Phase B (`verifier`) before running mutation proof.".to_string(),
+                );
+            }
             let res = MicroMutationGate::verify_proof(
                 repo_path,
                 args["target"].as_str().unwrap_or(""),
@@ -539,6 +634,16 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                     (res, false)
                 }
                 "bind" => {
+                    if resolved_role.as_deref() == Some("verifier_blind") {
+                        return mcp_role_block(
+                            repo_path,
+                            "verifier_blind",
+                            "rebut_manage_test_graph:bind",
+                            args["file"].as_str(),
+                            args["target"].as_str(),
+                            "REBUT ROLE FIREWALL (`verifier_blind`): `rebut_manage_test_graph` `bind` runs live mutation proof and is blocked during blind Phase A.".to_string(),
+                        );
+                    }
                     let res = MicroMutationGate::verify_proof(
                         repo_path,
                         args["target"].as_str().unwrap_or(""),
@@ -555,7 +660,7 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                     let target = args["target"].as_str().unwrap_or("");
                     let file_arg = args["file"].as_str();
                     if let Some(ref role) = resolved_role
-                        && matches!(role.as_str(), "coder" | "worker")
+                        && !matches!(role.as_str(), "architect" | "planner")
                     {
                         return mcp_role_block(
                             repo_path,
@@ -564,7 +669,7 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                             file_arg,
                             Some(target),
                             format!(
-                                "REBUT ROLE FIREWALL (`{}`): Coder/Worker may not unbind regression tests (`{}`).",
+                                "REBUT ROLE FIREWALL (`{}`): Only `architect` or `planner` may unbind regression tests (`{}`).",
                                 role, target
                             ),
                         );
@@ -588,8 +693,28 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
             let action = args["action"].as_str().unwrap_or("audit");
             let container = args["container"].as_bool().unwrap_or(false);
             match action {
-                "audit" | "fix" => {
-                    let report = run_doctor_with_options(repo_path, action == "fix", container);
+                "audit" => {
+                    let report = run_doctor_with_options(repo_path, false, container);
+                    let is_err = report.error_count > 0;
+                    (json!(report), is_err)
+                }
+                "fix" => {
+                    if let Some(ref role) = resolved_role
+                        && !matches!(role.as_str(), "architect" | "planner")
+                    {
+                        return mcp_role_block(
+                            repo_path,
+                            role,
+                            "rebut_doctor:fix",
+                            None,
+                            None,
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Only `architect` or `planner` may run `rebut_doctor` `fix`.",
+                                role
+                            ),
+                        );
+                    }
+                    let report = run_doctor_with_options(repo_path, true, container);
                     let is_err = report.error_count > 0;
                     (json!(report), is_err)
                 }

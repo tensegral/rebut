@@ -1,9 +1,12 @@
 use super::HookOutcome;
 use super::policy::{
-    classify_state_path, enforce_agent_role_firewall, extract_hook_fields,
-    is_high_risk_configured_path, is_skill_or_rule_file, resolve_hook_rel_path,
+    ResolvedRepoPath, classify_state_path, enforce_agent_role_firewall, extract_hook_fields,
+    is_high_risk_configured_path, is_protected_governance_path, is_skill_or_rule_file,
+    resolve_canonical_repo_path,
 };
-use super::shell_parser::{enforce_bash_role_firewall, is_raw_test_runner_command};
+use super::shell_parser::{
+    enforce_always_on_shell_guard, enforce_bash_role_firewall, is_raw_test_runner_command,
+};
 use crate::ast_graph::{
     detect_language_for_ext, is_test_file_path, parse_source_content, read_bounded_source_file,
     sanitize_repo_relative_path, suggest_test_file,
@@ -878,12 +881,21 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                 || ev_lower.contains("shell");
 
             if is_shell_tool {
-                if let Some(ref role) = agent_role
-                    && let Some(ref cmd_str) = fields.shell_command
-                    && let Some(blocked) =
-                        enforce_bash_role_firewall(repo_path, &cfg, role, cmd_str)
-                {
-                    return blocked;
+                if let Some(ref cmd_str) = fields.shell_command {
+                    if let Some(blocked) = enforce_always_on_shell_guard(
+                        repo_path,
+                        &cfg,
+                        agent_role.as_deref(),
+                        cmd_str,
+                    ) {
+                        return blocked;
+                    }
+                    if let Some(ref role) = agent_role
+                        && let Some(blocked) =
+                            enforce_bash_role_firewall(repo_path, &cfg, role, cmd_str)
+                    {
+                        return blocked;
+                    }
                 }
                 return HookOutcome {
                     exit_code: 0,
@@ -894,45 +906,261 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
 
             let is_read =
                 tool_l.contains("read") || tool_l.contains("view") || ev_lower.contains("read");
-            let is_write = tool_l.contains("write") || tool_l.contains("edit");
-            let state_match = classify_state_path(repo_path, &cfg, &raw_file);
+            let is_delete = tool_l.contains("delete") || tool_l.contains("remove");
+            let is_patch_tool = tool_l.contains("patch");
+            let is_write = tool_l.contains("write")
+                || tool_l.contains("edit")
+                || is_patch_tool
+                || tool_l.contains("create_file")
+                || is_delete
+                || tool_l.contains("replace");
 
-            let Some(rel_file) = resolve_hook_rel_path(repo_path, &raw_file) else {
-                if let Some(sm) = state_match
-                    && let Some(ref role) = agent_role
-                    && let Some(blocked) = enforce_agent_role_firewall(
-                        repo_path,
-                        role,
-                        &sm.display_path,
-                        is_read,
-                        is_write,
-                        sm.is_spec_doc,
-                        sm.is_governed_state,
-                        false,
-                        false,
-                        true,
-                    )
-                {
-                    return blocked;
+            // Check any additional paths inside multi-file `apply_patch` payloads first
+            if is_write {
+                for extra_raw in &fields.extra_patch_paths {
+                    let extra_sm = classify_state_path(repo_path, &cfg, extra_raw);
+                    match resolve_canonical_repo_path(repo_path, extra_raw) {
+                        ResolvedRepoPath::Outside(out_p) => {
+                            if let Some(ref sm) = extra_sm {
+                                if sm.is_protected_state {
+                                    return HookOutcome::block(
+                                        repo_path,
+                                        "PROTECTED_GOVERNANCE_PATCH_WRITE",
+                                        "PROTECTED_GOVERNANCE_PATH",
+                                        "PreToolUse",
+                                        agent_role.as_deref(),
+                                        Some(&sm.display_path),
+                                        format!(
+                                            "REBUT GOVERNANCE GUARD: Patch targeting protected governance path `{}` is blocked (human-only).",
+                                            sm.display_path
+                                        ),
+                                        "Governance ledgers and config files are human-only.",
+                                    );
+                                }
+                            } else {
+                                return HookOutcome::block(
+                                    repo_path,
+                                    "PATH_TRAVERSAL_PATCH_WRITE",
+                                    "PATH_TRAVERSAL_BLOCKED",
+                                    "PreToolUse",
+                                    agent_role.as_deref(),
+                                    Some(extra_raw),
+                                    format!(
+                                        "REBUT PATH TRAVERSAL GUARD: Patch path `{}` resolves outside repository (`{}`).",
+                                        extra_raw,
+                                        out_p.display()
+                                    ),
+                                    "Keep all file patches inside the repository root.",
+                                );
+                            }
+                        }
+                        ResolvedRepoPath::Unresolvable(_) => {
+                            return HookOutcome::block(
+                                repo_path,
+                                "PATH_TRAVERSAL_PATCH_WRITE",
+                                "PATH_TRAVERSAL_BLOCKED",
+                                "PreToolUse",
+                                agent_role.as_deref(),
+                                Some(extra_raw),
+                                format!(
+                                    "REBUT PATH TRAVERSAL GUARD: Unresolvable patch target `{}` blocked (fail-closed).",
+                                    extra_raw
+                                ),
+                                "Provide a valid repo-relative path.",
+                            );
+                        }
+                        ResolvedRepoPath::Inside(ep) => {
+                            if is_protected_governance_path(&cfg, &ep)
+                                || extra_sm.as_ref().is_some_and(|m| m.is_protected_state)
+                            {
+                                return HookOutcome::block(
+                                    repo_path,
+                                    "PROTECTED_GOVERNANCE_PATCH_WRITE",
+                                    "PROTECTED_GOVERNANCE_PATH",
+                                    "PreToolUse",
+                                    agent_role.as_deref(),
+                                    Some(&ep),
+                                    format!(
+                                        "REBUT GOVERNANCE GUARD: Patch targeting protected governance path `{}` is blocked (human-only).",
+                                        ep
+                                    ),
+                                    "Governance files are human-only and cannot be modified by agent patches.",
+                                );
+                            }
+                            if crate::test_graph::is_registered_test_file(repo_path, &ep) {
+                                return HookOutcome::block(
+                                    repo_path,
+                                    "OPAQUE_TEST_PATCH_BLOCK",
+                                    "REGRESSION_TEST_DROPPED",
+                                    "PreToolUse",
+                                    agent_role.as_deref(),
+                                    Some(&ep),
+                                    format!(
+                                        "REBUT REGISTERED TEST GUARD: Opaque patch targeting certified test file `{}` is blocked (fail-closed).",
+                                        ep
+                                    ),
+                                    "Edit certified test files with Edit/Write tools so AST anti-tamper validation runs.",
+                                );
+                            }
+                            if let Some(ref role) = agent_role {
+                                let sp_pref = format!(
+                                    "{}/",
+                                    normalize_rel_path(&cfg.project.specs_dir).trim_end_matches('/')
+                                );
+                                let ep_spec = extra_sm.as_ref().is_some_and(|m| m.is_spec_doc)
+                                    || (ep.starts_with(&sp_pref) && ep.ends_with(".spec.md"));
+                                let ep_gov = extra_sm.as_ref().is_some_and(|m| m.is_governed_state);
+                                let ep_prot =
+                                    extra_sm.as_ref().is_some_and(|m| m.is_protected_state);
+                                let ep_test = is_test_file_path(&ep)
+                                    || crate::test_graph::is_registered_test_file(repo_path, &ep);
+                                let ep_skill = is_skill_or_rule_file(&ep).is_some();
+                                let ep_non_code = is_non_code_or_doc_path(&ep);
+                                if let Some(blocked) = enforce_agent_role_firewall(
+                                    repo_path,
+                                    role,
+                                    &ep,
+                                    false,
+                                    true,
+                                    ep_spec,
+                                    ep_gov,
+                                    ep_prot,
+                                    ep_test,
+                                    ep_skill,
+                                    ep_non_code,
+                                ) {
+                                    return blocked;
+                                }
+                            }
+                        }
+                    }
                 }
-                return HookOutcome {
-                    exit_code: 0,
-                    stdout_json: None,
-                    stderr_msg: None,
-                };
+            }
+
+            let state_match = classify_state_path(repo_path, &cfg, &raw_file);
+            let rel_file = match resolve_canonical_repo_path(repo_path, &raw_file) {
+                ResolvedRepoPath::Inside(r) if r != "." => r,
+                ResolvedRepoPath::Outside(out_p) => {
+                    if let Some(sm) = state_match {
+                        if is_write && sm.is_protected_state {
+                            return HookOutcome::block(
+                                repo_path,
+                                "PROTECTED_GOVERNANCE_FILE_WRITE",
+                                "PROTECTED_GOVERNANCE_PATH",
+                                "PreToolUse",
+                                agent_role.as_deref(),
+                                Some(&sm.display_path),
+                                format!(
+                                    "REBUT GOVERNANCE GUARD: Direct write to protected governance path `{}` is blocked (human-only).",
+                                    sm.display_path
+                                ),
+                                "Use sanctioned `rebut` CLI commands or ask a human operator.",
+                            );
+                        }
+                        if let Some(ref role) = agent_role
+                            && let Some(blocked) = enforce_agent_role_firewall(
+                                repo_path,
+                                role,
+                                &sm.display_path,
+                                is_read,
+                                is_write,
+                                sm.is_spec_doc,
+                                sm.is_governed_state,
+                                sm.is_protected_state,
+                                false,
+                                false,
+                                true,
+                            )
+                        {
+                            return blocked;
+                        }
+                        return HookOutcome {
+                            exit_code: 0,
+                            stdout_json: None,
+                            stderr_msg: None,
+                        };
+                    }
+                    if is_write || agent_role.as_deref() == Some("verifier_blind") {
+                        return HookOutcome::block(
+                            repo_path,
+                            "PATH_TRAVERSAL_OUTSIDE_REPO",
+                            "PATH_TRAVERSAL_BLOCKED",
+                            "PreToolUse",
+                            agent_role.as_deref(),
+                            Some(&raw_file),
+                            format!(
+                                "REBUT PATH TRAVERSAL GUARD: Path `{}` resolves outside repository (`{}`).",
+                                raw_file,
+                                out_p.display()
+                            ),
+                            "Restrict file operations to paths inside the repository root.",
+                        );
+                    }
+                    return HookOutcome {
+                        exit_code: 0,
+                        stdout_json: None,
+                        stderr_msg: None,
+                    };
+                }
+                ResolvedRepoPath::Inside(_) | ResolvedRepoPath::Unresolvable(_) => {
+                    if !raw_file.trim().is_empty()
+                        && (is_write || agent_role.as_deref() == Some("verifier_blind"))
+                    {
+                        return HookOutcome::block(
+                            repo_path,
+                            "PATH_TRAVERSAL_UNRESOLVABLE",
+                            "PATH_TRAVERSAL_BLOCKED",
+                            "PreToolUse",
+                            agent_role.as_deref(),
+                            Some(&raw_file),
+                            format!(
+                                "REBUT PATH TRAVERSAL GUARD: Path `{}` could not be canonically resolved inside repository (fail-closed).",
+                                raw_file
+                            ),
+                            "Provide a valid repo-relative path.",
+                        );
+                    }
+                    return HookOutcome {
+                        exit_code: 0,
+                        stdout_json: None,
+                        stderr_msg: None,
+                    };
+                }
             };
 
             let mut state = SessionState::load(repo_path);
 
             // Track SKILL.md / rule reads so subsequent code edits learn Skill -> File edges automatically
-            let specs_prefix = format!("{}/", normalize_rel_path(&cfg.project.specs_dir).trim_end_matches('/'));
+            let specs_prefix = format!(
+                "{}/",
+                normalize_rel_path(&cfg.project.specs_dir).trim_end_matches('/')
+            );
             let is_spec_doc = state_match.as_ref().is_some_and(|m| m.is_spec_doc)
                 || (rel_file.starts_with(&specs_prefix) && rel_file.ends_with(".spec.md"));
             let is_governed_state = state_match.as_ref().is_some_and(|m| m.is_governed_state);
+            let is_protected_state = is_protected_governance_path(&cfg, &rel_file)
+                || state_match.as_ref().is_some_and(|m| m.is_protected_state);
             let is_skill_doc = is_skill_or_rule_file(&rel_file).is_some();
             let is_test_doc = is_test_file_path(&rel_file)
                 || crate::test_graph::is_registered_test_file(repo_path, &rel_file);
             let is_non_code_doc = is_non_code_or_doc_path(&rel_file);
+
+            // ALWAYS-ON Protected Governance Path Guard — enforced EVEN in single-agent mode (`agent_role == None`)!
+            if is_write && is_protected_state {
+                return HookOutcome::block(
+                    repo_path,
+                    "PROTECTED_GOVERNANCE_FILE_WRITE",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    agent_role.as_deref(),
+                    Some(&rel_file),
+                    format!(
+                        "REBUT GOVERNANCE GUARD: Direct write to protected governance path `{}` is blocked (human-only).",
+                        rel_file
+                    ),
+                    "Governance files (`rebut.toml`, `.claude/settings*.json`, `.cursor/hooks.json`, `.cursor/rules/**`, `.git/hooks/**`, `.github/workflows/rebut-gate.yml`, `.rebut/**`, `test_graph.json`, `.snapshots/**`) are human-only.",
+                );
+            }
 
             if let Some(ref role) = agent_role
                 && let Some(blocked) = enforce_agent_role_firewall(
@@ -943,6 +1171,7 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                     is_write,
                     is_spec_doc,
                     is_governed_state,
+                    is_protected_state,
                     is_test_doc,
                     is_skill_doc,
                     is_non_code_doc,
@@ -974,30 +1203,55 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
 
             if is_test_doc {
                 if is_write {
+                    if is_delete {
+                        return HookOutcome::block(
+                            repo_path,
+                            "TEST_FILE_DELETE_BLOCK",
+                            "REGRESSION_TEST_DROPPED",
+                            "PreToolUse",
+                            agent_role.as_deref(),
+                            Some(&rel_file),
+                            format!(
+                                "REBUT ADDITIVE REGRESSION GUARD BLOCKED: Deleting test file `{}` via `{}` is blocked.",
+                                rel_file, tool_name
+                            ),
+                            "Do not delete test files while their corresponding source code exists.",
+                        );
+                    }
                     match extract_proposed_full_test_content(repo_path, &rel_file, stdin_payload) {
                         Err(err_reason) => {
-                            let msg = format!(
-                                "REBUT ADDITIVE REGRESSION GUARD BLOCKED `{}` (FAIL-CLOSED): {}",
-                                rel_file, err_reason
-                            );
-                            crate::audit::record_audit_event_with_role(
+                            return HookOutcome::block(
                                 repo_path,
-                                "HOOK_BLOCKED",
+                                "UNRESOLVABLE_TEST_EDIT",
+                                "REGRESSION_TEST_DROPPED",
+                                "PreToolUse",
                                 agent_role.as_deref(),
                                 Some(&rel_file),
-                                None,
-                                &msg,
-                                Some(json!({ "code": "REGRESSION_TEST_DROPPED", "hook_event": "PreToolUse" })),
+                                format!(
+                                    "REBUT ADDITIVE REGRESSION GUARD BLOCKED `{}` (FAIL-CLOSED): {}",
+                                    rel_file, err_reason
+                                ),
+                                "Provide a valid full-file write or matching old_string/new_string edit so AST anti-tamper checks can run.",
                             );
-                            return HookOutcome {
-                                exit_code: 2,
-                                stdout_json: Some(json!({
-                                    "decision": "block",
-                                    "code": "REGRESSION_TEST_DROPPED",
-                                    "reason": msg,
-                                })),
-                                stderr_msg: Some(msg),
-                            };
+                        }
+                        Ok(None)
+                            if is_patch_tool
+                                && (crate::test_graph::is_registered_test_file(repo_path, &rel_file)
+                                    || repo_path.join(&rel_file).is_file()) =>
+                        {
+                            return HookOutcome::block(
+                                repo_path,
+                                "OPAQUE_TEST_PATCH_BLOCK",
+                                "REGRESSION_TEST_DROPPED",
+                                "PreToolUse",
+                                agent_role.as_deref(),
+                                Some(&rel_file),
+                                format!(
+                                    "REBUT ADDITIVE REGRESSION GUARD BLOCKED `{}` (FAIL-CLOSED): Opaque `{}` edits on test files cannot be AST-verified.",
+                                    rel_file, tool_name
+                                ),
+                                "Use Write or Edit with explicit content/old_string/new_string on test files.",
+                            );
                         }
                         Ok(Some(proposed_full)) => {
                             let mut reg_issues = crate::test_graph::audit_test_file_regression(
@@ -1414,7 +1668,26 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
 
             let raw_file = fields.raw_file;
             let state_match = classify_state_path(repo_path, &cfg, &raw_file);
-            let rel_file_opt = resolve_hook_rel_path(repo_path, &raw_file);
+            let rel_file_opt = match resolve_canonical_repo_path(repo_path, &raw_file) {
+                ResolvedRepoPath::Inside(r) if r != "." => Some(r),
+                ResolvedRepoPath::Outside(out_p) if state_match.is_none() => {
+                    return HookOutcome::block(
+                        repo_path,
+                        "PATH_TRAVERSAL_POST_TOOL",
+                        "PATH_TRAVERSAL_BLOCKED",
+                        "PostToolUse",
+                        fields.agent_role.as_deref(),
+                        Some(&raw_file),
+                        format!(
+                            "REBUT PATH TRAVERSAL GUARD (PostToolUse): Path `{}` resolves outside repository (`{}`).",
+                            raw_file,
+                            out_p.display()
+                        ),
+                        "Keep file edits inside the repository root.",
+                    );
+                }
+                _ => None,
+            };
 
             let specs_prefix = format!("{}/", normalize_rel_path(&cfg.project.specs_dir).trim_end_matches('/'));
             let is_in_repo_spec = rel_file_opt

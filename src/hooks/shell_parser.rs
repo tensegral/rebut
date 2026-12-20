@@ -1,8 +1,10 @@
 use super::HookOutcome;
-use super::policy::{classify_state_path, is_architect_allowed_path, resolve_hook_rel_path};
+use super::policy::{
+    ResolvedRepoPath, classify_state_path, is_architect_allowed_path,
+    is_protected_governance_path, resolve_canonical_repo_path,
+};
 use crate::ast_graph::is_test_file_path;
 use crate::config::{RebutConfig, normalize_rel_path};
-use serde_json::json;
 use std::path::Path;
 
 pub(super) fn split_shell_tokens(seg: &str) -> Vec<String> {
@@ -12,7 +14,10 @@ pub(super) fn split_shell_tokens(seg: &str) -> Vec<String> {
     let mut chars = seg.chars().peekable();
     while let Some(ch) = chars.next() {
         if let Some(q) = quote {
-            if ch == '\\' && q == '"' && let Some(&next) = chars.peek() {
+            if ch == '\\'
+                && q == '"'
+                && let Some(&next) = chars.peek()
+            {
                 cur.push(next);
                 chars.next();
                 continue;
@@ -74,10 +79,20 @@ pub(super) fn split_shell_segments(cmd: &str) -> Vec<String> {
                 }
                 continue;
             }
-            if ch == '&' && chars.get(i + 1) == Some(&'&') {
-                segments.push(std::mem::take(&mut cur));
-                i += 2;
-                continue;
+            if ch == '&' {
+                if chars.get(i + 1) == Some(&'&') {
+                    segments.push(std::mem::take(&mut cur));
+                    i += 2;
+                    continue;
+                }
+                // Preserve shell fd redirections like `2>&1`, `>&2`, `&>`
+                let prev_is_redir = i > 0 && matches!(chars[i - 1], '>' | '<');
+                let next_is_redir = chars.get(i + 1).is_some_and(|c| matches!(*c, '>' | '<'));
+                if !prev_is_redir && !next_is_redir {
+                    segments.push(std::mem::take(&mut cur));
+                    i += 1;
+                    continue;
+                }
             }
             cur.push(ch);
             i += 1;
@@ -89,19 +104,204 @@ pub(super) fn split_shell_segments(cmd: &str) -> Vec<String> {
     segments
 }
 
-pub(super) fn is_allowed_blind_shell_path(repo_path: &Path, cfg: &RebutConfig, raw_tok: &str) -> bool {
-    let cleaned = raw_tok.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+fn extract_command_substitutions(cmd: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = cmd.chars().collect();
+    let mut i = 0;
+    let mut in_single = false;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\'' {
+            in_single = !in_single;
+            i += 1;
+            continue;
+        }
+        if !in_single && ch == '$' && chars.get(i + 1) == Some(&'(') {
+            let start = i + 2;
+            let mut depth = 1i32;
+            let mut j = start;
+            let mut q: Option<char> = None;
+            while j < chars.len() && depth > 0 {
+                let c = chars[j];
+                if let Some(qc) = q {
+                    if c == '\\' && qc == '"' && j + 1 < chars.len() {
+                        j += 2;
+                        continue;
+                    }
+                    if c == qc {
+                        q = None;
+                    }
+                } else if c == '\'' || c == '"' {
+                    q = Some(c);
+                } else if c == '(' {
+                    depth += 1;
+                } else if c == ')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        let inner: String = chars[start..j].iter().collect();
+                        if !inner.trim().is_empty() {
+                            out.push(inner);
+                        }
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            i = j + 1;
+            continue;
+        }
+        if !in_single && ch == '`' {
+            let start = i + 1;
+            let mut j = start;
+            while j < chars.len() && chars[j] != '`' {
+                if chars[j] == '\\' && j + 1 < chars.len() {
+                    j += 2;
+                    continue;
+                }
+                j += 1;
+            }
+            if j < chars.len() {
+                let inner: String = chars[start..j].iter().collect();
+                if !inner.trim().is_empty() {
+                    out.push(inner);
+                }
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn normalize_cmd_base(tok: &str) -> String {
+    tok.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or(tok)
+        .trim_end_matches(".exe")
+        .trim_end_matches(".cmd")
+        .trim_end_matches(".bat")
+        .to_ascii_lowercase()
+}
+
+/// Expands shell command into flat segments, unwrapping `;`/`|`/`&&`/`||`/`&`, `$(...)`,
+/// backticks, `env VAR=val ...`, `bash -c`/`sh -c`/`cmd /c`/`pwsh -Command`/`powershell -c`.
+pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> Vec<String> {
+    if depth >= 4 {
+        return Vec::new();
+    }
+    let mut expanded = Vec::new();
+    for seg in split_shell_segments(cmd) {
+        let trimmed = seg.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        expanded.push(trimmed.to_string());
+
+        for sub in extract_command_substitutions(trimmed) {
+            expanded.extend(expand_shell_segments(&sub, depth + 1));
+        }
+
+        let tokens = split_shell_tokens(trimmed);
+        if tokens.is_empty() {
+            continue;
+        }
+
+        // Unwrap leading `env [flags] [VAR=VAL ...] <inner>` or standalone `VAR=VAL <inner>`
+        let mut idx = 0usize;
+        if normalize_cmd_base(&tokens[0]) == "env" {
+            idx = 1;
+            while idx < tokens.len() {
+                let t = &tokens[idx];
+                if t == "-u" || t == "--unset" {
+                    idx += 2;
+                    continue;
+                }
+                if t.starts_with('-') || t.contains('=') {
+                    idx += 1;
+                    continue;
+                }
+                break;
+            }
+            if idx < tokens.len() {
+                let inner = tokens[idx..].join(" ");
+                expanded.extend(expand_shell_segments(&inner, depth + 1));
+                continue;
+            }
+        } else if tokens[0].contains('=') && !tokens[0].starts_with('-') && tokens.len() > 1 {
+            while idx < tokens.len() && tokens[idx].contains('=') && !tokens[idx].starts_with('-') {
+                idx += 1;
+            }
+            if idx < tokens.len() {
+                let inner = tokens[idx..].join(" ");
+                expanded.extend(expand_shell_segments(&inner, depth + 1));
+            }
+        }
+
+        let base = normalize_cmd_base(&tokens[0]);
+        // Unwrap `bash -c`, `sh -c`, `zsh -c`, `dash -c`
+        if matches!(base.as_str(), "bash" | "sh" | "zsh" | "dash" | "ksh") {
+            for (i, t) in tokens.iter().enumerate().skip(1) {
+                if (t == "-c" || (t.starts_with('-') && !t.starts_with("--") && t.contains('c')))
+                    && let Some(inner) = tokens.get(i + 1)
+                {
+                    expanded.extend(expand_shell_segments(inner, depth + 1));
+                    break;
+                }
+            }
+        }
+        // Unwrap `cmd /c ...` or `cmd /k ...`
+        if base == "cmd" {
+            for (i, t) in tokens.iter().enumerate().skip(1) {
+                if t.eq_ignore_ascii_case("/c") || t.eq_ignore_ascii_case("/k") {
+                    if i + 1 < tokens.len() {
+                        let inner = tokens[i + 1..].join(" ");
+                        expanded.extend(expand_shell_segments(&inner, depth + 1));
+                    }
+                    break;
+                }
+            }
+        }
+        // Unwrap `pwsh -c ...` / `powershell -Command ...`
+        if matches!(base.as_str(), "pwsh" | "powershell") {
+            for (i, t) in tokens.iter().enumerate().skip(1) {
+                let tl = t.to_ascii_lowercase();
+                if matches!(tl.as_str(), "-c" | "-command" | "/c") {
+                    if i + 1 < tokens.len() {
+                        let inner = tokens[i + 1..].join(" ");
+                        expanded.extend(expand_shell_segments(&inner, depth + 1));
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    expanded
+}
+
+pub(super) fn is_allowed_blind_shell_path(
+    repo_path: &Path,
+    cfg: &RebutConfig,
+    raw_tok: &str,
+) -> bool {
+    let cleaned = raw_tok
+        .trim()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '`'));
     if cleaned.is_empty() {
         return true;
     }
     if classify_state_path(repo_path, cfg, cleaned).is_some() {
         return true;
     }
-    let Some(rel) = resolve_hook_rel_path(repo_path, cleaned) else {
-        return false;
+    let rel = match resolve_canonical_repo_path(repo_path, cleaned) {
+        ResolvedRepoPath::Inside(r) if r != "." => r,
+        _ => return false,
     };
     let lower = rel.to_ascii_lowercase();
-    let specs_prefix = format!("{}/", normalize_rel_path(&cfg.project.specs_dir).trim_end_matches('/'));
+    let specs_prefix = format!(
+        "{}/",
+        normalize_rel_path(&cfg.project.specs_dir).trim_end_matches('/')
+    );
     is_test_file_path(&rel)
         || lower == "tests"
         || lower.starts_with("tests/")
@@ -116,12 +316,16 @@ pub(super) fn is_allowed_blind_shell_path(repo_path: &Path, cfg: &RebutConfig, r
 }
 
 pub(super) fn is_test_target_shell_path(repo_path: &Path, raw_tok: &str) -> bool {
-    let cleaned = raw_tok.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+    let cleaned = raw_tok
+        .trim()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '`'));
     if cleaned.is_empty() {
         return false;
     }
-    let norm = resolve_hook_rel_path(repo_path, cleaned)
-        .unwrap_or_else(|| normalize_rel_path(cleaned));
+    let norm = match resolve_canonical_repo_path(repo_path, cleaned) {
+        ResolvedRepoPath::Inside(r) if r != "." => r,
+        _ => return false,
+    };
     let lower = norm.to_ascii_lowercase();
     is_test_file_path(&norm)
         || lower == "tests"
@@ -130,22 +334,91 @@ pub(super) fn is_test_target_shell_path(repo_path: &Path, raw_tok: &str) -> bool
         || lower.starts_with("test/")
 }
 
-pub(super) fn is_spec_or_test_for_coder(repo_path: &Path, cfg: &RebutConfig, raw_tok: &str) -> bool {
-    let cleaned = raw_tok.trim().trim_matches(|c| matches!(c, '"' | '\'' | '`'));
+pub(super) fn is_spec_or_test_for_coder(
+    repo_path: &Path,
+    cfg: &RebutConfig,
+    raw_tok: &str,
+) -> bool {
+    let cleaned = raw_tok
+        .trim()
+        .trim_matches(|c| matches!(c, '"' | '\'' | '`'));
     if cleaned.is_empty() {
         return false;
     }
     if classify_state_path(repo_path, cfg, cleaned).is_some() {
         return true;
     }
-    let norm = resolve_hook_rel_path(repo_path, cleaned)
-        .unwrap_or_else(|| normalize_rel_path(cleaned));
+    let norm = match resolve_canonical_repo_path(repo_path, cleaned) {
+        ResolvedRepoPath::Inside(r) => r,
+        ResolvedRepoPath::Outside(_) | ResolvedRepoPath::Unresolvable(_) => return true,
+    };
     let lower = norm.to_ascii_lowercase();
-    let specs_prefix = format!("{}/", normalize_rel_path(&cfg.project.specs_dir).trim_end_matches('/'));
+    let specs_prefix = format!(
+        "{}/",
+        normalize_rel_path(&cfg.project.specs_dir).trim_end_matches('/')
+    );
     lower.ends_with(".spec.md")
         || lower.starts_with(&specs_prefix)
         || lower.starts_with("docs/specs/")
+        || is_protected_governance_path(cfg, &norm)
         || is_test_target_shell_path(repo_path, cleaned)
+}
+
+fn collect_ps_paths(tokens: &[String], start_idx: usize, all_positional: bool) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut i = start_idx;
+    let mut expect_path = false;
+    let mut expect_skip = false;
+    while i < tokens.len() {
+        let t = &tokens[i];
+        let tl = t.to_ascii_lowercase();
+        if expect_path {
+            out.push(t.clone());
+            expect_path = false;
+            i += 1;
+            continue;
+        }
+        if expect_skip {
+            expect_skip = false;
+            i += 1;
+            continue;
+        }
+        if let Some(val) = tl
+            .strip_prefix("-path:")
+            .or_else(|| tl.strip_prefix("-path="))
+            .or_else(|| tl.strip_prefix("-literalpath:"))
+            .or_else(|| tl.strip_prefix("-literalpath="))
+            .or_else(|| tl.strip_prefix("-destination:"))
+            .or_else(|| tl.strip_prefix("-destination="))
+        {
+            let orig = &t[t.len() - val.len()..];
+            if !orig.is_empty() {
+                out.push(orig.to_string());
+            }
+            i += 1;
+            continue;
+        }
+        if matches!(tl.as_str(), "-path" | "-literalpath" | "-destination") {
+            expect_path = true;
+            i += 1;
+            continue;
+        }
+        if matches!(tl.as_str(), "-value" | "-encoding" | "-newname") {
+            expect_skip = true;
+            i += 1;
+            continue;
+        }
+        if t.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        out.push(t.clone());
+        if !all_positional {
+            break;
+        }
+        i += 1;
+    }
+    out
 }
 
 pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
@@ -154,63 +427,512 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
     let mut i = 0;
     while i < tokens.len() {
         let t = &tokens[i];
-        if t == ">" || t == ">>" || t == "1>" || t == "1>>" || t == "2>" {
+        let base = normalize_cmd_base(t);
+
+        if matches!(t.as_str(), ">" | ">>" | "1>" | "1>>" | "2>" | "&>" | "&>>") {
             if let Some(next) = tokens.get(i + 1) {
                 targets.push(next.clone());
                 i += 2;
                 continue;
             }
-        } else if let Some(rest) = t.strip_prefix(">>").or_else(|| t.strip_prefix('>'))
+        } else if let Some(rest) = t
+            .strip_prefix(">>")
+            .or_else(|| t.strip_prefix("1>>"))
+            .or_else(|| t.strip_prefix("1>"))
+            .or_else(|| t.strip_prefix("2>"))
+            .or_else(|| t.strip_prefix("&>>"))
+            .or_else(|| t.strip_prefix("&>"))
+            .or_else(|| t.strip_prefix('>'))
             && !rest.is_empty()
             && !rest.starts_with('&')
         {
             targets.push(rest.to_string());
-        } else if t.eq_ignore_ascii_case("tee") {
-            for next in tokens.iter().skip(i + 1) {
-                if !next.starts_with('-') {
-                    targets.push(next.clone());
+        } else if i == 0 {
+            match base.as_str() {
+                "tee" => {
+                    for next in tokens.iter().skip(1) {
+                        if !next.starts_with('-') {
+                            targets.push(next.clone());
+                        }
+                    }
                 }
-            }
-        } else if matches!(
-            t.to_ascii_lowercase().as_str(),
-            "set-content" | "out-file" | "add-content" | "sc"
-        ) {
-            for next in tokens.iter().skip(i + 1) {
-                if !next.starts_with('-') {
-                    targets.push(next.clone());
-                    break;
+                "set-content" | "out-file" | "add-content" | "clear-content" | "sc" | "clc"
+                | "new-item" | "ni" => {
+                    targets.extend(collect_ps_paths(&tokens, 1, false));
                 }
-            }
-        } else if matches!(t.to_ascii_lowercase().as_str(), "cp" | "mv" | "copy" | "move") {
-            let non_flags: Vec<&String> = tokens
-                .iter()
-                .skip(i + 1)
-                .filter(|x| !x.starts_with('-'))
-                .collect();
-            if let Some(last) = non_flags.last() {
-                targets.push((*last).clone());
-            }
-        } else if matches!(t.to_ascii_lowercase().as_str(), "rm" | "del" | "remove-item" | "touch") {
-            for next in tokens.iter().skip(i + 1) {
-                if !next.starts_with('-') {
-                    targets.push(next.clone());
+                "remove-item" | "ri" | "rm" | "del" | "erase" | "unlink" | "touch" => {
+                    targets.extend(collect_ps_paths(&tokens, 1, true));
                 }
-            }
-        } else if t.eq_ignore_ascii_case("sed") && tokens.iter().any(|x| x == "-i" || x.starts_with("-i")) {
-            let non_flags: Vec<&String> = tokens
-                .iter()
-                .skip(i + 1)
-                .filter(|x| !x.starts_with('-'))
-                .collect();
-            if non_flags.len() >= 2 {
-                for f in non_flags.into_iter().skip(1) {
-                    targets.push(f.clone());
+                "mv" | "move" | "move-item" | "mi" | "rename-item" | "rni" | "ren" => {
+                    // Both source and destination are mutated when moving/renaming!
+                    targets.extend(collect_ps_paths(&tokens, 1, true));
                 }
+                "cp" | "copy" | "copy-item" | "cpi" => {
+                    let ps = collect_ps_paths(&tokens, 1, true);
+                    if let Some(last) = ps.last() {
+                        targets.push(last.clone());
+                    }
+                }
+                "sed" if tokens
+                    .iter()
+                    .skip(1)
+                    .any(|x| x == "-i" || x.starts_with("-i") || x.starts_with("--in-place")) =>
+                {
+                    let mut has_explicit_expr = false;
+                    let mut pos = Vec::new();
+                    let mut skip_next = false;
+                    for tok in tokens.iter().skip(1) {
+                        if skip_next {
+                            skip_next = false;
+                            continue;
+                        }
+                        if matches!(tok.as_str(), "-e" | "-f") {
+                            has_explicit_expr = true;
+                            skip_next = true;
+                            continue;
+                        }
+                        if tok.starts_with('-') {
+                            continue;
+                        }
+                        pos.push(tok.clone());
+                    }
+                    let skip_first = usize::from(!has_explicit_expr);
+                    for f in pos.into_iter().skip(skip_first) {
+                        targets.push(f);
+                    }
+                }
+                "perl"
+                    if tokens.iter().skip(1).any(|x| {
+                        x == "-i"
+                            || x.starts_with("-i")
+                            || (x.starts_with('-') && !x.starts_with("--") && x.contains('i'))
+                    }) =>
+                {
+                    let mut has_e = false;
+                    let mut skip_next = false;
+                    let mut pos = Vec::new();
+                    for tok in tokens.iter().skip(1) {
+                        if skip_next {
+                            skip_next = false;
+                            continue;
+                        }
+                        if matches!(tok.as_str(), "-e" | "-E") {
+                            has_e = true;
+                            skip_next = true;
+                            continue;
+                        }
+                        if tok.starts_with('-') {
+                            if tok.contains('e') || tok.contains('E') {
+                                has_e = true;
+                                skip_next = true;
+                            }
+                            continue;
+                        }
+                        pos.push(tok.clone());
+                    }
+                    let skip_first = usize::from(!has_e);
+                    for f in pos.into_iter().skip(skip_first) {
+                        targets.push(f);
+                    }
+                }
+                "truncate" => {
+                    let mut skip_next = false;
+                    for tok in tokens.iter().skip(1) {
+                        if skip_next {
+                            skip_next = false;
+                            continue;
+                        }
+                        if matches!(tok.as_str(), "-s" | "--size" | "-r" | "--reference") {
+                            skip_next = true;
+                            continue;
+                        }
+                        if tok.starts_with('-') {
+                            continue;
+                        }
+                        targets.push(tok.clone());
+                    }
+                }
+                "dd" => {
+                    for tok in tokens.iter().skip(1) {
+                        if let Some(of) = tok.strip_prefix("of=")
+                            && !of.is_empty()
+                        {
+                            targets.push(of.to_string());
+                        }
+                    }
+                }
+                "git" => {
+                    let sub = tokens
+                        .get(1)
+                        .map(|s| s.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    match sub.as_str() {
+                        "rm" | "mv" => {
+                            for tok in tokens.iter().skip(2) {
+                                if !tok.starts_with('-') && tok != "--" {
+                                    targets.push(tok.clone());
+                                }
+                            }
+                        }
+                        "checkout" => {
+                            if let Some(dd_pos) = tokens.iter().position(|t| t == "--") {
+                                for tok in tokens.iter().skip(dd_pos + 1) {
+                                    if !tok.is_empty() {
+                                        targets.push(tok.clone());
+                                    }
+                                }
+                            }
+                        }
+                        "restore" => {
+                            let mut skip_next = false;
+                            for tok in tokens.iter().skip(2) {
+                                if skip_next {
+                                    skip_next = false;
+                                    continue;
+                                }
+                                if matches!(tok.as_str(), "-s" | "--source") {
+                                    skip_next = true;
+                                    continue;
+                                }
+                                if tok.starts_with('-') || tok == "--" {
+                                    continue;
+                                }
+                                targets.push(tok.clone());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
             }
         }
         i += 1;
     }
     targets
+}
+
+const PROTECTED_GOV_KEYWORDS: &[&str] = &[
+    "rebut.toml",
+    ".claude/settings",
+    ".cursor/hooks.json",
+    ".cursor/rules",
+    ".git/hooks",
+    "rebut-gate.yml",
+    "rebut-gate.yaml",
+    "test_graph.json",
+    ".snapshots",
+    ".rebut/",
+    ".rebut\\",
+];
+
+fn inline_script_mentions_protected_governance(lower_seg: &str) -> Option<&'static str> {
+    let norm = lower_seg.replace('\\', "/");
+    PROTECTED_GOV_KEYWORDS
+        .iter()
+        .copied()
+        .find(|kw| norm.contains(&kw.replace('\\', "/")))
+}
+
+fn inline_script_has_write_intent(lower_seg: &str) -> bool {
+    [
+        "write_text",
+        "write_bytes",
+        "writefilesync",
+        "writefile(",
+        "appendfilesync",
+        "unlinksync",
+        "rmsync",
+        "renamesync",
+        "truncate",
+        "os.remove",
+        "os.unlink",
+        "os.replace",
+        "os.rename",
+        "shutil.rmtree",
+        "shutil.move",
+        "shutil.copy",
+        "path.unlink",
+        ".unlink(",
+        "'w'",
+        "\"w\"",
+        "'a'",
+        "\"a\"",
+        "'wb'",
+        "\"wb\"",
+        "set-content",
+        "clear-content",
+        "remove-item",
+        "move-item",
+        "out-file",
+        "add-content",
+    ]
+    .iter()
+    .any(|kw| lower_seg.contains(kw))
+}
+
+fn inline_script_mentions_registered_test(repo_path: &Path, lower_seg: &str) -> Option<String> {
+    let norm_seg = lower_seg.replace('\\', "/");
+    let store = crate::test_graph::load_test_graph_store(repo_path);
+    for tb in &store.bindings {
+        let tf = normalize_rel_path(&tb.test_file).to_ascii_lowercase();
+        if !tf.is_empty() && norm_seg.contains(&tf) {
+            return Some(tb.test_file.clone());
+        }
+    }
+    None
+}
+
+fn detect_rebut_python_wrapper(tokens: &[String]) -> Option<(String, Vec<String>)> {
+    if tokens.len() < 2 {
+        return None;
+    }
+    let base = normalize_cmd_base(&tokens[0]);
+    if !matches!(base.as_str(), "python" | "python3" | "py" | "uv") {
+        return None;
+    }
+    for (idx, tok) in tokens.iter().enumerate().skip(1) {
+        let norm = tok.replace('\\', "/").to_ascii_lowercase();
+        if norm.contains("skills/rebut/scripts/") && norm.ends_with(".py") {
+            let script = norm
+                .rsplit('/')
+                .next()
+                .unwrap_or("")
+                .trim_end_matches(".py")
+                .to_string();
+            return Some((script, tokens[idx + 1..].to_vec()));
+        }
+    }
+    None
+}
+
+/// Always-on shell guard enforced for EVERY agent session, INCLUDING single-agent mode (`agent_role == None`).
+pub(super) fn enforce_always_on_shell_guard(
+    repo_path: &Path,
+    cfg: &RebutConfig,
+    role: Option<&str>,
+    cmd: &str,
+) -> Option<HookOutcome> {
+    let segments = expand_shell_segments(cmd, 0);
+    for seg in &segments {
+        let tokens = split_shell_tokens(seg);
+        if tokens.is_empty() {
+            continue;
+        }
+        let cmd_base = normalize_cmd_base(&tokens[0]);
+
+        // 0. Block role spoofing via `REBUT_AGENT_ROLE=...` when a role is already set, or `rebut agent ...`
+        if role.is_some()
+            && tokens
+                .iter()
+                .any(|t| t.to_ascii_uppercase().starts_with("REBUT_AGENT_ROLE="))
+        {
+            return Some(HookOutcome::block(
+                repo_path,
+                "ROLE_ENV_SPOOF_BLOCK",
+                "ROLE_FIREWALL_VIOLATION",
+                "PreToolUse",
+                role,
+                Some(seg),
+                format!(
+                    "REBUT ROLE FIREWALL: Overriding `REBUT_AGENT_ROLE` via shell (`{}`) is blocked.",
+                    seg
+                ),
+                "Do not override `REBUT_AGENT_ROLE` inside shell commands.",
+            ));
+        }
+
+        if cmd_base == "rebut" {
+            let sub1 = tokens
+                .get(1)
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let sub2 = tokens
+                .get(2)
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if sub1 == "agent" || (sub1 == "hook" && sub2 == "install") || sub1 == "init" {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "PROTECTED_GOVERNANCE_CLI_BLOCK",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    format!(
+                        "REBUT GOVERNANCE GUARD: Shell command `rebut {} {}` mutates agent role/hook/governance configuration and is human-only.",
+                        sub1, sub2
+                    ),
+                    "Ask a human operator to run `rebut init`, `rebut hook install`, or change agent roles.",
+                ));
+            }
+        }
+
+        // 1. Check all shell mutation targets (redirections, rm/mv/cp/sed -i/perl -i/truncate/dd/git rm/git checkout --/git restore/PS cmdlets)
+        let write_targets = extract_shell_redirect_targets(seg);
+        for target in &write_targets {
+            if matches!(target.as_str(), "/dev/null" | "NUL" | "nul" | "&1" | "&2") {
+                continue;
+            }
+            if let Some(sm) = classify_state_path(repo_path, cfg, target)
+                && sm.is_protected_state
+            {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "PROTECTED_GOVERNANCE_SHELL_WRITE",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(&sm.display_path),
+                    format!(
+                        "REBUT GOVERNANCE GUARD: Shell mutation targeting protected governance path `{}` is blocked (human-only).",
+                        sm.display_path
+                    ),
+                    "Use sanctioned `rebut` CLI commands or ask a human operator to modify governance state.",
+                ));
+            }
+
+            match resolve_canonical_repo_path(repo_path, target) {
+                ResolvedRepoPath::Inside(rel) => {
+                    if is_protected_governance_path(cfg, &rel) {
+                        return Some(HookOutcome::block(
+                            repo_path,
+                            "PROTECTED_GOVERNANCE_SHELL_WRITE",
+                            "PROTECTED_GOVERNANCE_PATH",
+                            "PreToolUse",
+                            role,
+                            Some(&rel),
+                            format!(
+                                "REBUT GOVERNANCE GUARD: Shell mutation targeting protected governance path `{}` (from `{}`) is blocked (human-only).",
+                                rel, target
+                            ),
+                            "Governance files (`rebut.toml`, `.claude/settings*.json`, `.cursor/hooks.json`, `.cursor/rules/**`, `.git/hooks/**`, `.github/workflows/rebut-gate.yml`, `.rebut/**`, `test_graph.json`, `.snapshots/**`) are human-only.",
+                        ));
+                    }
+                    if crate::test_graph::is_registered_test_file(repo_path, &rel) {
+                        return Some(HookOutcome::block(
+                            repo_path,
+                            "REGISTERED_TEST_SHELL_MUTATION",
+                            "REGRESSION_TEST_DROPPED",
+                            "PreToolUse",
+                            role,
+                            Some(&rel),
+                            format!(
+                                "REBUT REGISTERED TEST GUARD: Shell mutation targeting certified test file `{}` (`{}`) is blocked. Use file Edit/Write tools so AST anti-tamper validation runs.",
+                                rel, seg
+                            ),
+                            "Edit certified test files via structured Edit/Write tools rather than shell mutations.",
+                        ));
+                    }
+                }
+                ResolvedRepoPath::Outside(out_p) => {
+                    if target.contains("..") {
+                        return Some(HookOutcome::block(
+                            repo_path,
+                            "PATH_TRAVERSAL_SHELL_WRITE",
+                            "PATH_TRAVERSAL_BLOCKED",
+                            "PreToolUse",
+                            role,
+                            Some(target),
+                            format!(
+                                "REBUT PATH TRAVERSAL GUARD: Shell mutation target `{}` resolves outside repository (`{}`).",
+                                target,
+                                out_p.display()
+                            ),
+                            "Keep all file mutations inside the repository root without `..` traversal.",
+                        ));
+                    }
+                }
+                ResolvedRepoPath::Unresolvable(_) => {}
+            }
+        }
+
+        // 2. Inline script interpreters (`python -c`, `node -e`, `perl -e`, `pwsh`/`powershell`)
+        let is_inline_interp = (matches!(cmd_base.as_str(), "python" | "python3" | "py")
+            && tokens.iter().any(|t| t == "-c"))
+            || (matches!(cmd_base.as_str(), "node" | "nodejs" | "deno" | "bun")
+                && tokens.iter().any(|t| t == "-e" || t == "--eval"))
+            || (cmd_base == "perl" && tokens.iter().any(|t| t == "-e" || t == "-E"))
+            || (matches!(cmd_base.as_str(), "pwsh" | "powershell")
+                && tokens.iter().any(|t| {
+                    matches!(
+                        t.to_ascii_lowercase().as_str(),
+                        "-c" | "-command" | "-encodedcommand" | "-enc"
+                    )
+                }));
+
+        if is_inline_interp {
+            let lower_seg = seg.to_ascii_lowercase();
+            let has_write = inline_script_has_write_intent(&lower_seg);
+            if let Some(kw) = inline_script_mentions_protected_governance(&lower_seg)
+                && has_write
+            {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "PROTECTED_GOVERNANCE_INLINE_SCRIPT",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(kw),
+                    format!(
+                        "REBUT GOVERNANCE GUARD: Inline `{}` script mutating protected governance path `{}` is blocked.",
+                        cmd_base, kw
+                    ),
+                    "Do not mutate governance configuration or ledgers via inline interpreter scripts.",
+                ));
+            }
+            if has_write
+                && let Some(reg_test) = inline_script_mentions_registered_test(repo_path, &lower_seg)
+            {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "REGISTERED_TEST_INLINE_SCRIPT_MUTATION",
+                    "REGRESSION_TEST_DROPPED",
+                    "PreToolUse",
+                    role,
+                    Some(&reg_test),
+                    format!(
+                        "REBUT REGISTERED TEST GUARD: Inline `{}` script mutating certified test file `{}` is blocked.",
+                        cmd_base, reg_test
+                    ),
+                    "Edit certified test files via structured Edit/Write tools so AST anti-tamper validation runs.",
+                ));
+            }
+            if matches!(cmd_base.as_str(), "pwsh" | "powershell")
+                && tokens
+                    .iter()
+                    .any(|t| matches!(t.to_ascii_lowercase().as_str(), "-encodedcommand" | "-enc"))
+            {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "OPAQUE_ENCODED_POWERSHELL_BLOCK",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    "REBUT GOVERNANCE GUARD: Opaque PowerShell `-EncodedCommand` is blocked (fail-closed).".to_string(),
+                    "Use plain-text shell commands so governance hooks can inspect targets.",
+                ));
+            }
+        }
+
+        // 3. Python wrapper script bypass (`python skills/rebut/scripts/install_skill.py`)
+        if let Some((script, _args)) = detect_rebut_python_wrapper(&tokens)
+            && script == "install_skill"
+        {
+            return Some(HookOutcome::block(
+                repo_path,
+                "PROTECTED_GOVERNANCE_WRAPPER_BLOCK",
+                "PROTECTED_GOVERNANCE_PATH",
+                "PreToolUse",
+                role,
+                Some(&script),
+                "REBUT GOVERNANCE GUARD: Running `install_skill.py` from agent shell is blocked (human-only).".to_string(),
+                "Ask a human operator to install or update skill packages.",
+            ));
+        }
+    }
+
+    None
 }
 
 pub(super) fn enforce_bash_role_firewall(
@@ -219,82 +941,141 @@ pub(super) fn enforce_bash_role_firewall(
     role: &str,
     cmd: &str,
 ) -> Option<HookOutcome> {
-    let block = |reason: String| -> HookOutcome {
-        crate::audit::record_audit_event_with_role(
+    let block = |rule_id: &str, reason: String, remediation: &str| -> HookOutcome {
+        HookOutcome::block(
             repo_path,
+            rule_id,
             "ROLE_FIREWALL_VIOLATION",
+            "PreToolUse",
             Some(role),
-            None,
-            None,
-            &reason,
-            Some(json!({ "tool": "Bash", "command": cmd })),
-        );
-        HookOutcome {
-            exit_code: 2,
-            stdout_json: Some(json!({
-                "decision": "block",
-                "code": "ROLE_FIREWALL_VIOLATION",
-                "role": role,
-                "reason": reason,
-            })),
-            stderr_msg: Some(reason),
-        }
+            Some(cmd),
+            reason,
+            remediation,
+        )
     };
 
-    let segments = split_shell_segments(cmd);
+    let segments = expand_shell_segments(cmd, 0);
     for (seg_idx, seg) in segments.iter().enumerate() {
         let tokens = split_shell_tokens(seg);
         if tokens.is_empty() {
             continue;
         }
-        let cmd_base = tokens[0]
-            .rsplit(['/', '\\'])
-            .next()
-            .unwrap_or(&tokens[0])
-            .trim_end_matches(".exe")
-            .trim_end_matches(".cmd")
-            .trim_end_matches(".bat")
-            .to_ascii_lowercase();
+        let cmd_base = normalize_cmd_base(&tokens[0]);
 
         // 1. Block forbidden `rebut` CLI governance subcommands
         if cmd_base == "rebut" {
-            let sub1 = tokens.get(1).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
-            let sub2 = tokens.get(2).map(|s| s.to_ascii_lowercase()).unwrap_or_default();
+            let sub1 = tokens
+                .get(1)
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let sub2 = tokens
+                .get(2)
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
             let has_allow_breaking = tokens.iter().any(|t| t == "--allow-breaking");
+            let has_fix = tokens.iter().any(|t| t == "--fix");
+            let is_skill_mutator = sub1 == "skill"
+                && matches!(
+                    sub2.as_str(),
+                    "add" | "remove" | "bind" | "unbind" | "create" | "sync"
+                );
             match role {
                 "coder" | "worker" => {
-                    if (sub1 == "spec" && sub2 == "upsert")
+                    if (sub1 == "spec" && matches!(sub2.as_str(), "upsert" | "bootstrap"))
                         || (sub1 == "test" && sub2 == "unbind")
-                        || (sub1 == "doctor" && matches!(sub2.as_str(), "migrate" | "archive"))
+                        || (sub1 == "doctor"
+                            && (has_fix || matches!(sub2.as_str(), "migrate" | "archive")))
+                        || is_skill_mutator
                     {
-                        return Some(block(format!(
-                            "REBUT ROLE FIREWALL (`{}`): Coder/Worker cannot invoke `rebut {} {}` via shell.",
-                            role, sub1, sub2
-                        )));
+                        return Some(block(
+                            "BASH_ROLE_REBUT_CLI_BLOCK",
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Coder/Worker cannot invoke `rebut {} {}` via shell.",
+                                role, sub1, sub2
+                            ),
+                            "Hand off spec/skill/graph mutations to Architect/Planner.",
+                        ));
                     }
                 }
                 "verifier" => {
-                    if (sub1 == "spec" && sub2 == "upsert" && has_allow_breaking)
-                        || (sub1 == "doctor" && matches!(sub2.as_str(), "migrate" | "archive"))
+                    if (sub1 == "spec"
+                        && ((sub2 == "upsert" && has_allow_breaking) || sub2 == "bootstrap"))
+                        || (sub1 == "test" && sub2 == "unbind")
+                        || (sub1 == "doctor"
+                            && (has_fix || matches!(sub2.as_str(), "migrate" | "archive")))
+                        || is_skill_mutator
                     {
-                        return Some(block(format!(
-                            "REBUT ROLE FIREWALL (`verifier`): Verifier cannot invoke `rebut {} {}` via shell.",
-                            sub1, sub2
-                        )));
+                        return Some(block(
+                            "BASH_ROLE_REBUT_CLI_BLOCK",
+                            format!(
+                                "REBUT ROLE FIREWALL (`verifier`): Verifier cannot invoke `rebut {} {}` via shell.",
+                                sub1, sub2
+                            ),
+                            "Hand off spec/test-unbind/graph mutations to Architect/Planner.",
+                        ));
                     }
                 }
                 "verifier_blind"
-                    if (sub1 == "spec" && sub2 == "upsert")
-                        || (sub1 == "test" && sub2 == "unbind")
+                    if (sub1 == "spec" && matches!(sub2.as_str(), "upsert" | "bootstrap"))
+                        || (sub1 == "test" && matches!(sub2.as_str(), "unbind" | "bind"))
                         || (sub1 == "doctor"
-                            && matches!(sub2.as_str(), "migrate" | "archive")) =>
+                            && (has_fix || matches!(sub2.as_str(), "migrate" | "archive")))
+                        || is_skill_mutator
+                        || matches!(sub1.as_str(), "blueprint" | "check-code" | "verify-proof") =>
                 {
-                    return Some(block(format!(
-                        "REBUT ROLE FIREWALL (`verifier_blind`): Blind Verifier cannot invoke `rebut {} {}` via shell.",
-                        sub1, sub2
-                    )));
+                    return Some(block(
+                        "BASH_ROLE_REBUT_CLI_BLOCK",
+                        format!(
+                            "REBUT ROLE FIREWALL (`verifier_blind`): Blind Verifier cannot invoke `rebut {} {}` via shell.",
+                            sub1, sub2
+                        ),
+                        "Use `rebut context --blind` during Phase A; transition to `verifier` for Phase B.",
+                    ));
                 }
                 _ => {}
+            }
+        }
+
+        // 1b. Block bypassing CLI role firewall via `python skills/rebut/scripts/*.py`
+        if let Some((script, s_args)) = detect_rebut_python_wrapper(&tokens) {
+            let sub = s_args
+                .first()
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let has_fix = s_args.iter().any(|a| a == "--fix");
+            let is_restricted_for_non_arch = (script == "manage_spec"
+                && matches!(sub.as_str(), "upsert" | "bootstrap"))
+                || (script == "doctor"
+                    && (has_fix || matches!(sub.as_str(), "migrate" | "archive")))
+                || (script == "route_skills"
+                    && matches!(
+                        sub.as_str(),
+                        "add" | "remove" | "bind" | "unbind" | "create" | "sync"
+                    ));
+            if is_restricted_for_non_arch && !matches!(role, "architect" | "planner") {
+                return Some(block(
+                    "BASH_ROLE_PYTHON_WRAPPER_BLOCK",
+                    format!(
+                        "REBUT ROLE FIREWALL (`{}`): Cannot bypass role firewall via `skills/rebut/scripts/{}.py {}`.",
+                        role, script, sub
+                    ),
+                    "Only `architect`/`planner` may run spec/skill/doctor graph mutator wrappers.",
+                ));
+            }
+            if role == "verifier_blind"
+                && matches!(
+                    script.as_str(),
+                    "blueprint" | "check_code" | "verify_runtime_proof" | "run_arena"
+                )
+            {
+                return Some(block(
+                    "BASH_ROLE_BLIND_WRAPPER_BLOCK",
+                    format!(
+                        "REBUT ROLE FIREWALL (`verifier_blind`): Wrapper `skills/rebut/scripts/{}.py` leaks production code and is blocked in blind Phase A.",
+                        script
+                    ),
+                    "Use `get_target_context.py --blind` during Phase A.",
+                ));
             }
         }
 
@@ -307,107 +1088,146 @@ pub(super) fn enforce_bash_role_firewall(
             match role {
                 "verifier_blind" | "verifier" => {
                     if !is_test_target_shell_path(repo_path, target) {
-                        return Some(block(format!(
-                            "REBUT ROLE FIREWALL (`{}`): Shell write to `{}` blocked; Verifier may only write test files (`tests/**`).",
-                            role, target
-                        )));
+                        return Some(block(
+                            "BASH_VERIFIER_WRITE_TEST_ONLY",
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Shell write to `{}` blocked; Verifier may only write test files (`tests/**`).",
+                                role, target
+                            ),
+                            "Restrict verifier writes strictly to test files.",
+                        ));
                     }
                 }
                 "coder" | "worker" => {
                     if is_spec_or_test_for_coder(repo_path, cfg, target) {
-                        return Some(block(format!(
-                            "REBUT ROLE FIREWALL (`{}`): Shell write to `{}` blocked; Coder/Worker cannot modify specs or tests.",
-                            role, target
-                        )));
+                        return Some(block(
+                            "BASH_CODER_SPEC_TEST_LOCK",
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Shell write to `{}` blocked; Coder/Worker cannot modify specs or tests.",
+                                role, target
+                            ),
+                            "Edit production code only; hand off spec/test updates to Architect/Verifier.",
+                        ));
                     }
                 }
                 "architect" | "planner" => {
                     let state_m = classify_state_path(repo_path, cfg, target);
                     let is_spec_doc = state_m.as_ref().is_some_and(|m| m.is_spec_doc)
                         || target.to_ascii_lowercase().ends_with(".spec.md");
-                    let is_gov = state_m.as_ref().is_some_and(|m| m.is_governed_state);
-                    let rel_disp = resolve_hook_rel_path(repo_path, target)
-                        .unwrap_or_else(|| normalize_rel_path(target));
-                    if !is_architect_allowed_path(&rel_disp, is_spec_doc, is_gov) {
-                        return Some(block(format!(
-                            "REBUT ROLE FIREWALL (`{}`): Shell write to `{}` blocked outside Architect allowlist.",
-                            role, target
-                        )));
+                    let is_protected_state =
+                        state_m.as_ref().is_some_and(|m| m.is_protected_state);
+                    let rel_disp = match resolve_canonical_repo_path(repo_path, target) {
+                        ResolvedRepoPath::Inside(r) => r,
+                        _ => {
+                            return Some(block(
+                                "BASH_ARCHITECT_OUTSIDE_REPO_BLOCK",
+                                format!(
+                                    "REBUT ROLE FIREWALL (`{}`): Shell write target `{}` escapes repository root.",
+                                    role, target
+                                ),
+                                "Keep architect writes inside allowed repo paths.",
+                            ));
+                        }
+                    };
+                    if !is_architect_allowed_path(&rel_disp, is_spec_doc, is_protected_state) {
+                        return Some(block(
+                            "BASH_ARCHITECT_WRITE_ALLOWLIST",
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Shell write to `{}` blocked outside Architect allowlist.",
+                                role, target
+                            ),
+                            "Restrict architect writes to spec/doc/skill files.",
+                        ));
                     }
                 }
                 _ => {}
             }
         }
 
-        // 3. Inline python/node/powershell file mutations or reads
+        // 3. Inline python/node/perl/powershell file mutations or reads
         let is_python_inline = matches!(cmd_base.as_str(), "python" | "python3" | "py")
             && tokens.iter().any(|t| t == "-c");
-        if is_python_inline {
+        let is_node_inline = matches!(cmd_base.as_str(), "node" | "nodejs" | "deno" | "bun")
+            && tokens.iter().any(|t| t == "-e" || t == "--eval");
+        let is_perl_inline = cmd_base == "perl" && tokens.iter().any(|t| t == "-e" || t == "-E");
+        if is_python_inline || is_node_inline || is_perl_inline {
             let lower_seg = seg.to_ascii_lowercase();
             let has_file_io = lower_seg.contains("open(")
                 || lower_seg.contains("read_text")
                 || lower_seg.contains("read_bytes")
-                || lower_seg.contains("write_text")
-                || lower_seg.contains("write_bytes")
+                || lower_seg.contains("readfilesync")
+                || lower_seg.contains("readfile(")
+                || lower_seg.contains("readdirsync")
                 || lower_seg.contains("os.walk")
-                || lower_seg.contains("glob.");
+                || lower_seg.contains("glob.")
+                || inline_script_has_write_intent(&lower_seg);
             if role == "verifier_blind" && has_file_io {
-                // Only allow if it strictly does not reference production paths or only reads allowed paths
                 let touches_allowed_only = (lower_seg.contains("tests/")
                     || lower_seg.contains("docs/specs/"))
                     && !lower_seg.contains("src/")
                     && !lower_seg.contains("app/")
-                    && !lower_seg.contains("lib/");
+                    && !lower_seg.contains("lib/")
+                    && !lower_seg.contains("..");
                 if !touches_allowed_only {
                     return Some(block(
-                        "REBUT ROLE FIREWALL (`verifier_blind`): Inline `python -c` file I/O is blocked in blind verification mode."
-                            .to_string(),
+                        "BASH_BLIND_INLINE_SCRIPT_BLOCK",
+                        format!(
+                            "REBUT ROLE FIREWALL (`verifier_blind`): Inline `{}` file I/O is blocked in blind verification mode.",
+                            cmd_base
+                        ),
+                        "Do not inspect production source via inline interpreter scripts in blind mode.",
                     ));
                 }
             }
-            if matches!(role, "coder" | "worker")
-                && (lower_seg.contains("write_text")
-                    || lower_seg.contains("write_bytes")
-                    || lower_seg.contains("'w'")
-                    || lower_seg.contains("\"w\""))
-                && (lower_seg.contains("tests/")
-                    || lower_seg.contains("docs/specs/")
-                    || lower_seg.contains(".spec.md"))
-            {
-                return Some(block(format!(
-                    "REBUT ROLE FIREWALL (`{}`): Inline `python -c` write to specs/tests is blocked.",
-                    role
-                )));
-            }
-            if matches!(role, "verifier")
-                && (lower_seg.contains("write_text")
-                    || lower_seg.contains("write_bytes")
-                    || lower_seg.contains("'w'")
-                    || lower_seg.contains("\"w\""))
-                && (lower_seg.contains("src/")
-                    || lower_seg.contains("app/")
-                    || lower_seg.contains("lib/")
-                    || lower_seg.contains(".spec.md"))
-            {
-                return Some(block(
-                    "REBUT ROLE FIREWALL (`verifier`): Inline `python -c` write to production/spec files is blocked."
-                        .to_string(),
-                ));
-            }
-            if matches!(role, "architect" | "planner")
-                && (lower_seg.contains("write_text")
-                    || lower_seg.contains("write_bytes")
-                    || lower_seg.contains("'w'")
-                    || lower_seg.contains("\"w\""))
-                && (lower_seg.contains("src/")
-                    || lower_seg.contains("app/")
-                    || lower_seg.contains("lib/")
-                    || lower_seg.contains("tests/"))
-            {
-                return Some(block(format!(
-                    "REBUT ROLE FIREWALL (`{}`): Inline `python -c` write to production/test files is blocked.",
-                    role
-                )));
+            if inline_script_has_write_intent(&lower_seg) {
+                if matches!(role, "coder" | "worker")
+                    && (lower_seg.contains("tests/")
+                        || lower_seg.contains("test_")
+                        || lower_seg.contains("docs/specs/")
+                        || lower_seg.contains(".spec.md")
+                        || lower_seg.contains(".."))
+                {
+                    return Some(block(
+                        "BASH_CODER_INLINE_SCRIPT_WRITE",
+                        format!(
+                            "REBUT ROLE FIREWALL (`{}`): Inline `{}` write to specs/tests is blocked.",
+                            role, cmd_base
+                        ),
+                        "Coder/Worker cannot mutate specs or tests via inline scripts.",
+                    ));
+                }
+                if matches!(role, "verifier")
+                    && (lower_seg.contains("src/")
+                        || lower_seg.contains("app/")
+                        || lower_seg.contains("lib/")
+                        || lower_seg.contains(".spec.md")
+                        || lower_seg.contains(".."))
+                {
+                    return Some(block(
+                        "BASH_VERIFIER_INLINE_SCRIPT_WRITE",
+                        format!(
+                            "REBUT ROLE FIREWALL (`verifier`): Inline `{}` write to production/spec files is blocked.",
+                            cmd_base
+                        ),
+                        "Verifier may only edit test files.",
+                    ));
+                }
+                if matches!(role, "architect" | "planner")
+                    && (lower_seg.contains("src/")
+                        || lower_seg.contains("app/")
+                        || lower_seg.contains("lib/")
+                        || lower_seg.contains("tests/")
+                        || lower_seg.contains(".."))
+                {
+                    return Some(block(
+                        "BASH_ARCHITECT_INLINE_SCRIPT_WRITE",
+                        format!(
+                            "REBUT ROLE FIREWALL (`{}`): Inline `{}` write to production/test files is blocked.",
+                            role, cmd_base
+                        ),
+                        "Architect/Planner may only edit specs/docs/skills.",
+                    ));
+                }
             }
         }
 
@@ -416,7 +1236,7 @@ pub(super) fn enforce_bash_role_firewall(
             let is_git_inspect = cmd_base == "git"
                 && tokens
                     .get(1)
-                    .is_some_and(|s| matches!(s.as_str(), "show" | "diff"));
+                    .is_some_and(|s| matches!(s.as_str(), "show" | "diff" | "grep" | "log"));
             if is_git_inspect {
                 let path_args: Vec<&String> = tokens
                     .iter()
@@ -428,10 +1248,14 @@ pub(super) fn enforce_bash_role_firewall(
                         .iter()
                         .all(|p| is_allowed_blind_shell_path(repo_path, cfg, p));
                 if !all_allowed {
-                    return Some(block(format!(
-                        "REBUT ROLE FIREWALL (`verifier_blind`): `git {}` may reveal production source code; only `tests/**` or `docs/specs/**` paths are permitted.",
-                        tokens.get(1).map(String::as_str).unwrap_or("diff")
-                    )));
+                    return Some(block(
+                        "BASH_BLIND_GIT_INSPECT_BLOCK",
+                        format!(
+                            "REBUT ROLE FIREWALL (`verifier_blind`): `git {}` may reveal production source code; only `tests/**` or `docs/specs/**` paths are permitted.",
+                            tokens.get(1).map(String::as_str).unwrap_or("diff")
+                        ),
+                        "Limit git inspection to `tests/**` or `docs/specs/**` in blind Phase A.",
+                    ));
                 }
             }
 
@@ -502,7 +1326,6 @@ pub(super) fn enforce_bash_role_firewall(
                     if t.starts_with('-') {
                         let t_l = t.to_ascii_lowercase();
 
-                        // Handle embedded path flags: -Path:..., -LiteralPath=..., --file=..., -File:..., -f<path>
                         if let Some(val) = t_l
                             .strip_prefix("-path:")
                             .or_else(|| t_l.strip_prefix("-path="))
@@ -527,7 +1350,6 @@ pub(super) fn enforce_bash_role_firewall(
                             continue;
                         }
 
-                        // Next token is ALWAYS a file path (never skipped!)
                         if matches!(
                             t_l.as_str(),
                             "-path" | "-literalpath" | "-file" | "--file" | "-f"
@@ -539,7 +1361,6 @@ pub(super) fn enforce_bash_role_firewall(
                             continue;
                         }
 
-                        // Pattern flags
                         if t_l.starts_with("-e=")
                             || t_l.starts_with("--regexp=")
                             || t_l.starts_with("-pattern:")
@@ -554,7 +1375,6 @@ pub(super) fn enforce_bash_role_firewall(
                             continue;
                         }
 
-                        // Count flags: -n / -c / --lines / --bytes ONLY take numeric arg on head/tail
                         if is_head_or_tail
                             && matches!(t_l.as_str(), "-n" | "-c" | "--lines" | "--bytes")
                         {
@@ -580,14 +1400,12 @@ pub(super) fn enforce_bash_role_firewall(
 
                 let mut path_candidates: Vec<&str> = explicit_path_args;
 
-                // For search tools (`rg`/`grep`/`sls`), first positional arg is pattern unless it's `find` or `-e`/`-f`/`-Pattern` was passed
                 if is_search_tool && cmd_base != "find" {
                     if has_explicit_pattern {
                         path_candidates.extend(positional_args);
                     } else if positional_args.len() > 1 {
                         path_candidates.extend(positional_args[1..].iter().copied());
                     } else if seg_idx == 0 && path_candidates.is_empty() {
-                        // Standalone `rg pattern` with no path searches `.` (including src/) -> block!
                         path_candidates.push(".");
                     }
                 } else if matches!(cmd_base.as_str(), "sed" | "awk") {
@@ -602,10 +1420,14 @@ pub(super) fn enforce_bash_role_firewall(
 
                 for cand in path_candidates {
                     if !is_allowed_blind_shell_path(repo_path, cfg, cand) {
-                        return Some(block(format!(
-                            "REBUT ROLE FIREWALL (`verifier_blind`): Shell command `{}` targeting `{}` is blocked in blind verification mode.",
-                            cmd_base, cand
-                        )));
+                        return Some(block(
+                            "BASH_BLIND_SOURCE_READ_BLOCK",
+                            format!(
+                                "REBUT ROLE FIREWALL (`verifier_blind`): Shell command `{}` targeting `{}` is blocked in blind verification mode.",
+                                cmd_base, cand
+                            ),
+                            "Read only `docs/specs/**` or `tests/**` during blind Phase A.",
+                        ));
                     }
                 }
             }
@@ -646,9 +1468,7 @@ pub(super) fn is_raw_test_runner_command(cmd: &str) -> bool {
             {
                 return true;
             }
-            if matches!(base, "node" | "tsx")
-                && tokens[i + 1..].contains(&"--test")
-            {
+            if matches!(base, "node" | "tsx") && tokens[i + 1..].contains(&"--test") {
                 return true;
             }
             if matches!(base, "python" | "python3" | "py")
@@ -671,4 +1491,3 @@ pub(super) fn is_raw_test_runner_command(cmd: &str) -> bool {
     }
     false
 }
-

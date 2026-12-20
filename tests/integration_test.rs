@@ -6391,11 +6391,10 @@ fn test_p0_1_role_gated_stop_hook_and_architect_allowlist() {
     )
     .unwrap();
 
-    // 1. Expanded architect write allowlist in PreToolUse
+    // 1. Expanded architect write allowlist in PreToolUse (`rebut.toml` is strictly human-only)
     for allowed in [
         "docs/specs/src/billing/pay.py.spec.md",
         "docs/architecture.md",
-        "rebut.toml",
         ".env.example",
         "services/api/.env.example",
         ".agents/skills/helper/SKILL.md",
@@ -6429,6 +6428,18 @@ fn test_p0_1_role_gated_stop_hook_and_architect_allowlist() {
             Some("ROLE_FIREWALL_VIOLATION")
         );
     }
+    let arch_toml = serde_json::json!({
+        "agent_role": "architect",
+        "tool_name": "Write",
+        "tool_input": { "file_path": "rebut.toml", "content": "[gate]\nmode = \"gradual\"\n" }
+    })
+    .to_string();
+    let out_toml = run_hook_event(root, "pre-tool", &arch_toml);
+    assert_eq!(out_toml.exit_code, 2, "rebut.toml is human-only");
+    assert_eq!(
+        out_toml.stdout_json.as_ref().and_then(|v| v["code"].as_str()),
+        Some("PROTECTED_GOVERNANCE_PATH")
+    );
 
     // 2. Write an invalid spec (missing required 8-field sections) -> architect Stop MUST block SPEC_VALIDATION_FAILED
     fs::write(

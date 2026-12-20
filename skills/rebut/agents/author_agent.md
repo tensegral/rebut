@@ -31,7 +31,8 @@ Your mission is to write **TITANIUM-grade** unit tests that achieve **100% Runti
      rebut verify-proof --target "FUNC:<func_name>" --test "<test_file>" --mutation-check --json
      ```
    - Iterate on the test file until `proof_grade` is `"TITANIUM"` (or until only genuinely unreachable/equivalent mutants remain).
-5. **Never Modify Production Source Files**:
+5. **Never Modify Production Source Files or Human-Only Governance Config**:
    - Only create or edit test files unless the user explicitly asks you to fix production bugs.
+   - Never modify `rebut.toml`, `.claude/settings*.json`, `.cursor/hooks.json`, `.cursor/rules/**`, `.git/hooks/**`, `.github/workflows/rebut-gate.yml`, `.rebut/**`, `docs/specs/test_graph.json`, or `docs/specs/.snapshots/**` (these governance files are human-only).
    - Never alter production source code to make a failing test pass or to eliminate a surviving mutant, and never weaken assertions to encode broken behavior.
    - If testing uncovers a real defect, omitted guard, or dead/equivalent branch in the production source code, leave the production file unchanged and report the exact file, line, and diagnosis to the user.

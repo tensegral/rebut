@@ -18,6 +18,74 @@ pub struct HookOutcome {
     pub stderr_msg: Option<String>,
 }
 
+impl HookOutcome {
+    #[allow(clippy::too_many_arguments)]
+    pub fn block(
+        repo_path: &std::path::Path,
+        rule_id: &str,
+        code: &str,
+        event: &str,
+        role: Option<&str>,
+        matched: Option<&str>,
+        reason: impl Into<String>,
+        remediation: impl Into<String>,
+    ) -> Self {
+        let reason_str = reason.into();
+        let remediation_str = remediation.into();
+        crate::diag::debug(
+            "hooks",
+            format!(
+                "BLOCK event={} role={} rule={} code={} matched={} reason={}",
+                event,
+                role.unwrap_or("single"),
+                rule_id,
+                code,
+                matched.unwrap_or("-"),
+                reason_str
+            ),
+        );
+        let audit_event_type = if code == "ROLE_FIREWALL_VIOLATION" {
+            "ROLE_FIREWALL_VIOLATION"
+        } else {
+            "HOOK_BLOCKED"
+        };
+        crate::audit::record_audit_event_with_role(
+            repo_path,
+            audit_event_type,
+            role,
+            matched,
+            None,
+            &reason_str,
+            Some(serde_json::json!({
+                "rule_id": rule_id,
+                "code": code,
+                "hook_event": event,
+                "role": role,
+                "matched": matched,
+                "remediation": remediation_str,
+            })),
+        );
+        let mut payload = serde_json::json!({
+            "decision": "block",
+            "rule_id": rule_id,
+            "code": code,
+            "reason": reason_str,
+            "remediation": remediation_str,
+        });
+        if let Some(r) = role {
+            payload["role"] = serde_json::json!(r);
+        }
+        if let Some(m) = matched {
+            payload["matched"] = serde_json::json!(m);
+        }
+        Self {
+            exit_code: 2,
+            stdout_json: Some(payload),
+            stderr_msg: Some(reason_str),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,11 +105,10 @@ mod tests {
         let settings_raw = fs::read_to_string(repo.join(".claude/settings.json")).expect("read settings");
         assert!(settings_raw.contains("Read|Write|Edit|MultiEdit|Bash"));
 
-        // Architect allowlist
+        // Architect allowlist (`rebut.toml` is human-only and must be blocked!)
         for allowed in [
             "docs/specs/src/app.py.spec.md",
             "docs/design.md",
-            "rebut.toml",
             ".env.example",
             "services/api/.env.example",
             ".agents/skills/my-skill/SKILL.md",
@@ -76,6 +143,20 @@ mod tests {
                 Some("ROLE_FIREWALL_VIOLATION")
             );
         }
+
+        // `rebut.toml` is strictly human-only (blocked even for architect!)
+        let arch_toml = json!({
+            "agent_role": "architect",
+            "tool_name": "Write",
+            "tool_input": { "file_path": "rebut.toml", "content": "[gate]\nmode = \"gradual\"\n" }
+        })
+        .to_string();
+        let out_toml = run_hook_event(repo, "pre-tool", &arch_toml);
+        assert_eq!(out_toml.exit_code, 2, "architect must be blocked on rebut.toml");
+        assert_eq!(
+            out_toml.stdout_json.as_ref().and_then(|v| v["code"].as_str()),
+            Some("PROTECTED_GOVERNANCE_PATH")
+        );
 
         // Bash firewall for verifier_blind (including flag/pipe bypass vectors)
         for bad_cmd in [
