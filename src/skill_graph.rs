@@ -1,7 +1,9 @@
 use crate::ast_graph::{
-    build_repo_graph_parallel, detect_language_for_ext, parse_source_content,
+    ParsedFileSummary, build_repo_graph_parallel, detect_language_for_ext, parse_source_content,
     read_bounded_source_file, sanitize_repo_relative_path,
 };
+use std::borrow::Cow;
+use std::sync::{Arc, RwLock};
 use crate::config::{
     FileLockGuard, RebutConfig, SessionState, atomic_write_locked, estimate_tokens, glob_matches,
     normalize_rel_path, now_utc_iso8601, rebut_specs_dir, read_specs_roots,
@@ -1883,6 +1885,554 @@ pub fn inject_skill_nodes_into_graph(repo_path: &Path, graph: &mut RepoGraph) {
     }
 }
 
+struct CachedParsedFile {
+    lang: String,
+    imports: Vec<String>,
+    functions: Vec<FunctionSpan>,
+}
+
+/// Reusable, thread-safe (`Sync`) inspection context for function-level & file-level skill
+/// discovery. Builds discovered skills, config, skill store, and repository graph adjacency once
+/// so callers (`doctor`, `code_guard`, `memory_cls`, `ast_graph`) inspect many files in O(N).
+pub struct SkillInspectionContext<'a> {
+    repo_path: &'a Path,
+    skills: Cow<'a, [DiscoveredSkill]>,
+    cfg: RebutConfig,
+    store: Cow<'a, SkillGraphStore>,
+    graph: Option<RepoGraph>,
+    outgoing_deps: HashMap<String, Vec<String>>,
+    fn_nodes_by_file: HashMap<String, Vec<(String, String)>>,
+    parsed_cache: RwLock<HashMap<String, Arc<CachedParsedFile>>>,
+}
+
+struct SkillGraphIndexes {
+    graph: Option<RepoGraph>,
+    outgoing_deps: HashMap<String, Vec<String>>,
+    fn_nodes_by_file: HashMap<String, Vec<(String, String)>>,
+}
+
+impl<'a> SkillInspectionContext<'a> {
+    fn build_graph_indexes(repo_path: &Path, has_skills: bool) -> SkillGraphIndexes {
+        if !has_skills {
+            return SkillGraphIndexes {
+                graph: None,
+                outgoing_deps: HashMap::new(),
+                fn_nodes_by_file: HashMap::new(),
+            };
+        }
+        let graph = build_repo_graph_parallel(repo_path);
+        let adj = graph.build_adjacency();
+        let mut outgoing_deps: HashMap<String, Vec<String>> = HashMap::new();
+        for (&src, edges) in &adj.outgoing {
+            let mut dsts: Vec<String> = Vec::new();
+            for edge in edges {
+                if matches!(edge.relation.as_str(), "calls" | "uses" | "instantiates") {
+                    dsts.push(edge.dst.clone());
+                }
+            }
+            if !dsts.is_empty() {
+                outgoing_deps.insert(src.to_string(), dsts);
+            }
+        }
+        let mut fn_nodes_by_file: HashMap<String, Vec<(String, String)>> = HashMap::new();
+        for node in graph.nodes.values() {
+            if node.node_type == "Function"
+                && let Some(ref defined_in) = node.defined_in
+            {
+                fn_nodes_by_file
+                    .entry(defined_in.clone())
+                    .or_default()
+                    .push((node.id.clone(), node.name.clone()));
+            }
+        }
+        SkillGraphIndexes {
+            graph: Some(graph),
+            outgoing_deps,
+            fn_nodes_by_file,
+        }
+    }
+
+    pub fn new(repo_path: &'a Path) -> Self {
+        Self::with_global_roots(repo_path, None)
+    }
+
+    pub fn with_global_roots(repo_path: &'a Path, global_roots: Option<&[PathBuf]>) -> Self {
+        let skills = discover_skills_with_global_roots(repo_path, global_roots);
+        let cfg = RebutConfig::load(repo_path);
+        let store = load_skill_graph_store(repo_path);
+        let indexes = Self::build_graph_indexes(repo_path, !skills.is_empty());
+        Self {
+            repo_path,
+            skills: Cow::Owned(skills),
+            cfg,
+            store: Cow::Owned(store),
+            graph: indexes.graph,
+            outgoing_deps: indexes.outgoing_deps,
+            fn_nodes_by_file: indexes.fn_nodes_by_file,
+            parsed_cache: RwLock::new(HashMap::new()),
+        }
+    }
+
+    /// Reuses caller-owned `skills` (preserving custom `global_roots`), `cfg`, and `store`.
+    pub fn from_parts(
+        repo_path: &'a Path,
+        skills: &'a [DiscoveredSkill],
+        cfg: RebutConfig,
+        store: &'a SkillGraphStore,
+    ) -> Self {
+        let indexes = Self::build_graph_indexes(repo_path, !skills.is_empty());
+        Self {
+            repo_path,
+            skills: Cow::Borrowed(skills),
+            cfg,
+            store: Cow::Borrowed(store),
+            graph: indexes.graph,
+            outgoing_deps: indexes.outgoing_deps,
+            fn_nodes_by_file: indexes.fn_nodes_by_file,
+            parsed_cache: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub fn skills(&self) -> &[DiscoveredSkill] {
+        self.skills.as_ref()
+    }
+
+    fn get_or_parse_callee_file(&self, callee_file: &str) -> Option<Arc<CachedParsedFile>> {
+        if let Ok(guard) = self.parsed_cache.read()
+            && let Some(cached) = guard.get(callee_file)
+        {
+            return Some(Arc::clone(cached));
+        }
+        let c_src = read_bounded_source_file(&self.repo_path.join(callee_file))?;
+        let c_ext = Path::new(callee_file)
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("py");
+        let c_lang = detect_language_for_ext(c_ext).unwrap_or("python");
+        let c_parsed = parse_source_content(&c_src, callee_file, c_lang);
+        let entry = Arc::new(CachedParsedFile {
+            lang: c_lang.to_string(),
+            imports: c_parsed.imports,
+            functions: c_parsed.functions,
+        });
+        if let Ok(mut guard) = self.parsed_cache.write() {
+            guard.insert(callee_file.to_string(), Arc::clone(&entry));
+        }
+        Some(entry)
+    }
+
+    pub fn inspect_target(
+        &self,
+        target_file: &str,
+        target_symbol: Option<&str>,
+    ) -> FileSkillInspection {
+        self.inspect_target_inner(target_file, target_symbol, None)
+    }
+
+    /// Inspects `target_file` reusing already-read source content and parsed AST summary.
+    pub fn inspect_target_with_parsed(
+        &self,
+        target_file: &str,
+        target_symbol: Option<&str>,
+        content: &str,
+        parsed: &ParsedFileSummary,
+    ) -> FileSkillInspection {
+        self.inspect_target_inner(target_file, target_symbol, Some((content, parsed)))
+    }
+
+    fn inspect_target_inner(
+        &self,
+        target_file: &str,
+        target_symbol: Option<&str>,
+        preparsed: Option<(&str, &ParsedFileSummary)>,
+    ) -> FileSkillInspection {
+        let norm_file = sanitize_repo_relative_path(self.repo_path, target_file)
+            .unwrap_or_else(|| normalize_rel_path(target_file));
+        let target_sym_clean = target_symbol
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.strip_prefix("FUNC:").unwrap_or(s).to_string());
+
+        let skills = self.skills.as_ref();
+        if skills.is_empty() || norm_file.is_empty() {
+            return FileSkillInspection {
+                status: "success".to_string(),
+                target_file: norm_file,
+                target_symbol: target_sym_clean.map(|s| format!("FUNC:{}", s)),
+                file_bound_skills: Vec::new(),
+                file_suggested_skills: Vec::new(),
+                functions: Vec::new(),
+                all_skills_summary: Vec::new(),
+            };
+        }
+
+        let cfg = &self.cfg;
+        let store = self.store.as_ref();
+        let skill_info_by_id: HashMap<&str, &SkillNodeInfo> = skills
+            .iter()
+            .map(|s| (s.info.skill_id.as_str(), &s.info))
+            .collect();
+
+        let file_bound_skills = collect_file_level_bound_skills(skills, &norm_file, cfg, store);
+        let file_bound_ids: HashSet<String> = file_bound_skills
+            .iter()
+            .map(|s| s.skill_id.clone())
+            .collect();
+
+        let mut file_suggested_skills = Vec::new();
+        for sk in skills {
+            if sk.info.kind == "repo_instruction" && !file_bound_ids.contains(&sk.info.skill_id) {
+                push_dedup_match(
+                    &mut file_suggested_skills,
+                    make_match_entry(sk, "suggested", "file", vec!["repo_instruction".to_string()]),
+                );
+            }
+        }
+
+        let abs_file = self.repo_path.join(&norm_file);
+        let file_ext = abs_file.extension().and_then(|s| s.to_str()).unwrap_or("py");
+        let file_lang = detect_language_for_ext(file_ext).unwrap_or("python");
+
+        let owned_content: Option<String>;
+        let owned_parsed: Option<ParsedFileSummary>;
+        let (target_content_ref, target_parsed_ref): (Option<&str>, Option<&ParsedFileSummary>) =
+            if let Some((c, p)) = preparsed {
+                (Some(c), Some(p))
+            } else {
+                owned_content = read_bounded_source_file(&abs_file);
+                owned_parsed = owned_content
+                    .as_deref()
+                    .map(|c| parse_source_content(c, &norm_file, file_lang));
+                (owned_content.as_deref(), owned_parsed.as_ref())
+            };
+
+        if let Some(c) = target_content_ref {
+            let f_imps = target_parsed_ref
+                .map(|p| p.imports.as_slice())
+                .unwrap_or(&[]);
+            let f_fns = target_parsed_ref
+                .map(|p| p.functions.as_slice())
+                .unwrap_or(&[]);
+            let mod_suggested = collect_module_outside_fn_suggested_skills(
+                skills,
+                &norm_file,
+                c,
+                file_lang,
+                f_imps,
+                f_fns,
+                &file_bound_ids,
+            );
+            for ms in mod_suggested {
+                push_dedup_match(&mut file_suggested_skills, ms);
+            }
+        }
+
+        if let Some(tp) = target_parsed_ref
+            && let Ok(mut guard) = self.parsed_cache.write()
+            && !guard.contains_key(&norm_file)
+        {
+            guard.insert(
+                norm_file.clone(),
+                Arc::new(CachedParsedFile {
+                    lang: file_lang.to_string(),
+                    imports: tp.imports.clone(),
+                    functions: tp.functions.clone(),
+                }),
+            );
+        }
+
+        let local_spans: &[FunctionSpan] = target_parsed_ref
+            .map(|p| p.functions.as_slice())
+            .unwrap_or(&[]);
+        let local_imports: &[String] = target_parsed_ref
+            .map(|p| p.imports.as_slice())
+            .unwrap_or(&[]);
+
+        let selected_spans: Vec<&FunctionSpan> = if let Some(ref clean_sym) = target_sym_clean {
+            local_spans
+                .iter()
+                .filter(|f| symbols_match(clean_sym, &f.name))
+                .collect()
+        } else {
+            local_spans.iter().collect()
+        };
+
+        let mut functions_out: Vec<FunctionSkillMap> = Vec::new();
+        for fn_span in &selected_spans {
+            let (mut bound_skills, mut suggested_skills) = collect_fn_direct_skills(
+                skills,
+                &norm_file,
+                &fn_span.name,
+                &fn_span.source,
+                local_imports,
+                file_lang,
+                store,
+            );
+
+            // Inherit file-level bound skills into the function map
+            for fb in &file_bound_skills {
+                push_dedup_match(&mut bound_skills, fb.clone());
+            }
+
+            // BFS 1-2 hops strictly along outgoing Function -> Function edges using precomputed adjacency
+            let seed_id = self.graph.as_ref().and_then(|graph| {
+                if graph.nodes.contains_key(&fn_span.function_id) {
+                    Some(fn_span.function_id.clone())
+                } else {
+                    self.fn_nodes_by_file.get(&norm_file).and_then(|fns| {
+                        fns.iter()
+                            .find(|(_, name)| symbols_match(&fn_span.name, name))
+                            .map(|(id, _)| id.clone())
+                    })
+                }
+            });
+
+            if let Some(start_node_id) = seed_id
+                && let Some(ref graph) = self.graph
+            {
+                let mut visited: HashSet<String> = HashSet::from([start_node_id.clone()]);
+                let mut queue: VecDeque<(String, usize)> = VecDeque::from([(start_node_id, 0)]);
+                let mut callee_nodes: Vec<(String, String, String, usize)> = Vec::new();
+
+                while let Some((curr_id, hop)) = queue.pop_front() {
+                    if hop >= 2 {
+                        continue;
+                    }
+                    if let Some(neighbors) = self.outgoing_deps.get(&curr_id) {
+                        for dst_id in neighbors {
+                            if let Some(dst_node) = graph.nodes.get(dst_id) {
+                                let next_hop = hop + 1;
+                                if visited.insert(dst_id.clone()) {
+                                    if dst_node.node_type == "Function"
+                                        && let Some(ref callee_file) = dst_node.defined_in
+                                    {
+                                        callee_nodes.push((
+                                            dst_node.id.clone(),
+                                            dst_node.name.clone(),
+                                            callee_file.clone(),
+                                            next_hop,
+                                        ));
+                                    }
+                                    queue.push_back((dst_id.clone(), next_hop));
+                                }
+                            }
+                        }
+                    }
+                }
+
+                for (callee_id, callee_name, callee_file, hop) in callee_nodes {
+                    let scope_label = if hop == 1 {
+                        "callee_hop1"
+                    } else {
+                        "callee_hop2"
+                    };
+
+                    // File-bound skills on callee's file propagate cleanly
+                    for mut entry in
+                        collect_file_level_bound_skills(skills, &callee_file, cfg, store)
+                    {
+                        let mut reasons = vec![format!(
+                            "callee_hop{}:{}::{}",
+                            hop, callee_file, callee_name
+                        )];
+                        reasons.extend(entry.matched_reasons);
+                        entry.scope = scope_label.to_string();
+                        entry.matched_reasons = reasons;
+                        push_dedup_match(&mut bound_skills, entry);
+                    }
+
+                    // Load & cache callee file AST to isolate strictly `callee_id` / `callee_name`
+                    if let Some(c_cached) = self.get_or_parse_callee_file(&callee_file) {
+                        let c_span_src = c_cached
+                            .functions
+                            .iter()
+                            .find(|s| {
+                                s.function_id == callee_id || symbols_match(&callee_name, &s.name)
+                            })
+                            .map(|s| s.source.as_str())
+                            .unwrap_or("");
+                        let (c_bound, c_suggested) = collect_fn_direct_skills(
+                            skills,
+                            &callee_file,
+                            &callee_name,
+                            c_span_src,
+                            &c_cached.imports,
+                            &c_cached.lang,
+                            store,
+                        );
+                        for mut b in c_bound {
+                            let mut reasons = vec![format!(
+                                "callee_hop{}:{}::{}",
+                                hop, callee_file, callee_name
+                            )];
+                            reasons.extend(b.matched_reasons);
+                            b.scope = scope_label.to_string();
+                            b.matched_reasons = reasons;
+                            push_dedup_match(&mut bound_skills, b);
+                        }
+                        for mut s in c_suggested {
+                            let mut reasons = vec![format!(
+                                "callee_hop{}:{}::{}",
+                                hop, callee_file, callee_name
+                            )];
+                            reasons.extend(s.matched_reasons);
+                            s.scope = scope_label.to_string();
+                            s.matched_reasons = reasons;
+                            push_dedup_match(&mut suggested_skills, s);
+                        }
+                    }
+                }
+            }
+
+            // Surface repo_instruction (`CLAUDE.md`/`AGENTS.md`) as `scope: "file"` suggestion when not bound
+            for fsug in &file_suggested_skills {
+                if fsug.matched_reasons.iter().any(|r| r == "repo_instruction") {
+                    push_dedup_match(&mut suggested_skills, fsug.clone());
+                }
+            }
+
+            // Ensure suggested_skills excludes any skill already present in bound_skills
+            let fn_bound_ids: HashSet<String> =
+                bound_skills.iter().map(|b| b.skill_id.clone()).collect();
+            suggested_skills.retain(|s| !fn_bound_ids.contains(&s.skill_id));
+
+            functions_out.push(FunctionSkillMap {
+                symbol: format!("FUNC:{}", fn_span.name),
+                signature: fn_span.signature.clone(),
+                start_line: fn_span.start,
+                end_line: fn_span.end,
+                bound_skills,
+                suggested_skills,
+            });
+        }
+
+        // If `--symbol FUNC:<name>` was requested before that function exists in source code yet,
+        // still surface any explicit pre-written function binding + inherited file_bound_skills.
+        if let Some(ref clean_sym) = target_sym_clean
+            && functions_out.is_empty()
+        {
+            let mut synthetic_bound = Vec::new();
+            for sk in skills {
+                for b in &store.bindings {
+                    if b.skill_id == sk.info.skill_id
+                        && is_fn_binding_match(b, &norm_file, clean_sym)
+                    {
+                        push_dedup_match(
+                            &mut synthetic_bound,
+                            make_match_entry(
+                                sk,
+                                "bound",
+                                "function",
+                                vec![format!("bound:{}({})", clean_sym, b.reason)],
+                            ),
+                        );
+                    }
+                }
+            }
+            for fb in &file_bound_skills {
+                push_dedup_match(&mut synthetic_bound, fb.clone());
+            }
+            if !synthetic_bound.is_empty() {
+                functions_out.push(FunctionSkillMap {
+                    symbol: format!("FUNC:{}", clean_sym),
+                    signature: String::new(),
+                    start_line: 0,
+                    end_line: 0,
+                    bound_skills: synthetic_bound,
+                    suggested_skills: file_suggested_skills
+                        .iter()
+                        .filter(|s| s.matched_reasons.iter().any(|r| r == "repo_instruction"))
+                        .cloned()
+                        .collect(),
+                });
+            }
+        }
+
+        // Build `applies_to` union scopes and populate deduplicated all_skills_summary
+        let mut applies_map: HashMap<String, Vec<String>> = HashMap::new();
+        let add_scope = |map: &mut HashMap<String, Vec<String>>, sid: &str, scope_tag: &str| {
+            let entry = map.entry(sid.to_string()).or_default();
+            if scope_tag == "*" {
+                *entry = vec!["*".to_string()];
+                return;
+            }
+            if entry.iter().any(|x| x == "*") {
+                return;
+            }
+            if !entry.iter().any(|x| x == scope_tag) {
+                entry.push(scope_tag.to_string());
+            }
+        };
+
+        for fb in &file_bound_skills {
+            add_scope(&mut applies_map, &fb.skill_id, "*");
+        }
+        for fs in &file_suggested_skills {
+            if fs.matched_reasons.iter().any(|r| r == "repo_instruction") || fs.scope == "file" {
+                add_scope(&mut applies_map, &fs.skill_id, "*");
+            } else {
+                add_scope(&mut applies_map, &fs.skill_id, "module");
+            }
+        }
+        for fn_map in &functions_out {
+            for b in &fn_map.bound_skills {
+                add_scope(&mut applies_map, &b.skill_id, &fn_map.symbol);
+            }
+            for s in &fn_map.suggested_skills {
+                add_scope(&mut applies_map, &s.skill_id, &fn_map.symbol);
+            }
+        }
+
+        let mut summary_seen = HashSet::new();
+        let mut all_skills_summary = Vec::new();
+        let mut push_summary = |sid: &str| {
+            if summary_seen.insert(sid.to_string())
+                && let Some(info) = skill_info_by_id.get(sid)
+            {
+                let mut cloned = (*info).clone();
+                cloned.applies_to = applies_map.get(sid).cloned().unwrap_or_default();
+                all_skills_summary.push(cloned);
+            }
+        };
+
+        if target_sym_clean.is_some() && !functions_out.is_empty() {
+            for fn_map in &functions_out {
+                for b in &fn_map.bound_skills {
+                    push_summary(&b.skill_id);
+                }
+                for s in &fn_map.suggested_skills {
+                    push_summary(&s.skill_id);
+                }
+            }
+        } else {
+            for b in &file_bound_skills {
+                push_summary(&b.skill_id);
+            }
+            for s in &file_suggested_skills {
+                push_summary(&s.skill_id);
+            }
+            for fn_map in &functions_out {
+                for b in &fn_map.bound_skills {
+                    push_summary(&b.skill_id);
+                }
+                for s in &fn_map.suggested_skills {
+                    push_summary(&s.skill_id);
+                }
+            }
+        }
+
+        FileSkillInspection {
+            status: "success".to_string(),
+            target_file: norm_file,
+            target_symbol: target_sym_clean.map(|s| format!("FUNC:{}", s)),
+            file_bound_skills,
+            file_suggested_skills,
+            functions: functions_out,
+            all_skills_summary,
+        }
+    }
+}
+
 /// Pure read-only skill inspector returning complete function-level & file-level menus + descriptions.
 /// Zero slicing, zero Top-K truncation, and zero SessionState disk writes.
 pub fn inspect_skills_for_target(
@@ -1890,404 +2440,8 @@ pub fn inspect_skills_for_target(
     target_file: &str,
     target_symbol: Option<&str>,
 ) -> FileSkillInspection {
-    let norm_file = sanitize_repo_relative_path(repo_path, target_file)
-        .unwrap_or_else(|| normalize_rel_path(target_file));
-    let target_sym_clean = target_symbol
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.strip_prefix("FUNC:").unwrap_or(s).to_string());
-
-    let skills = discover_skills(repo_path);
-    if skills.is_empty() || norm_file.is_empty() {
-        return FileSkillInspection {
-            status: "success".to_string(),
-            target_file: norm_file,
-            target_symbol: target_sym_clean.map(|s| format!("FUNC:{}", s)),
-            file_bound_skills: Vec::new(),
-            file_suggested_skills: Vec::new(),
-            functions: Vec::new(),
-            all_skills_summary: Vec::new(),
-        };
-    }
-
-    let cfg = RebutConfig::load(repo_path);
-    let store = load_skill_graph_store(repo_path);
-    let skill_info_by_id: HashMap<String, &SkillNodeInfo> = skills
-        .iter()
-        .map(|s| (s.info.skill_id.clone(), &s.info))
-        .collect();
-
-    let file_bound_skills = collect_file_level_bound_skills(&skills, &norm_file, &cfg, &store);
-    let file_bound_ids: HashSet<String> = file_bound_skills
-        .iter()
-        .map(|s| s.skill_id.clone())
-        .collect();
-
-    let mut file_suggested_skills = Vec::new();
-    for sk in &skills {
-        if sk.info.kind == "repo_instruction" && !file_bound_ids.contains(&sk.info.skill_id) {
-            push_dedup_match(
-                &mut file_suggested_skills,
-                make_match_entry(sk, "suggested", "file", vec!["repo_instruction".to_string()]),
-            );
-        }
-    }
-
-    let abs_file = repo_path.join(&norm_file);
-    let file_ext = abs_file.extension().and_then(|s| s.to_str()).unwrap_or("py");
-    let file_lang = detect_language_for_ext(file_ext).unwrap_or("python");
-    let target_content = read_bounded_source_file(&abs_file);
-    let target_parsed = target_content
-        .as_deref()
-        .map(|c| parse_source_content(c, &norm_file, file_lang));
-
-    if let Some(ref c) = target_content {
-        let f_imps = target_parsed
-            .as_ref()
-            .map(|p| p.imports.as_slice())
-            .unwrap_or(&[]);
-        let f_fns = target_parsed
-            .as_ref()
-            .map(|p| p.functions.as_slice())
-            .unwrap_or(&[]);
-        let mod_suggested = collect_module_outside_fn_suggested_skills(
-            &skills,
-            &norm_file,
-            c,
-            file_lang,
-            f_imps,
-            f_fns,
-            &file_bound_ids,
-        );
-        for ms in mod_suggested {
-            push_dedup_match(&mut file_suggested_skills, ms);
-        }
-    }
-
-    struct CachedParsedFile {
-        lang: String,
-        imports: Vec<String>,
-        functions: Vec<FunctionSpan>,
-    }
-    let mut parsed_cache: HashMap<String, CachedParsedFile> = HashMap::new();
-    if let Some(ref tp) = target_parsed {
-        parsed_cache.insert(
-            norm_file.clone(),
-            CachedParsedFile {
-                lang: file_lang.to_string(),
-                imports: tp.imports.clone(),
-                functions: tp.functions.clone(),
-            },
-        );
-    }
-
-    let graph = build_repo_graph_parallel(repo_path);
-
-    let local_spans: Vec<FunctionSpan> = target_parsed
-        .as_ref()
-        .map(|p| p.functions.clone())
-        .unwrap_or_default();
-    let local_imports: Vec<String> = target_parsed
-        .as_ref()
-        .map(|p| p.imports.clone())
-        .unwrap_or_default();
-
-    let selected_spans: Vec<FunctionSpan> = if let Some(ref clean_sym) = target_sym_clean {
-        local_spans
-            .into_iter()
-            .filter(|f| symbols_match(clean_sym, &f.name))
-            .collect()
-    } else {
-        local_spans
-    };
-
-    let mut functions_out: Vec<FunctionSkillMap> = Vec::new();
-    for fn_span in &selected_spans {
-        let (mut bound_skills, mut suggested_skills) = collect_fn_direct_skills(
-            &skills,
-            &norm_file,
-            &fn_span.name,
-            &fn_span.source,
-            &local_imports,
-            file_lang,
-            &store,
-        );
-
-        // Inherit file-level bound skills into the function map
-        for fb in &file_bound_skills {
-            push_dedup_match(&mut bound_skills, fb.clone());
-        }
-
-        // BFS 1-2 hops strictly along outgoing Function -> Function edges
-        let seed_id = if graph.nodes.contains_key(&fn_span.function_id) {
-            Some(fn_span.function_id.clone())
-        } else {
-            graph
-                .nodes
-                .values()
-                .find(|n| {
-                    n.node_type == "Function"
-                        && n.defined_in.as_deref() == Some(norm_file.as_str())
-                        && symbols_match(&fn_span.name, &n.name)
-                })
-                .map(|n| n.id.clone())
-        };
-
-        if let Some(start_node_id) = seed_id {
-            let mut visited: HashSet<String> = HashSet::from([start_node_id.clone()]);
-            let mut queue: VecDeque<(String, usize)> = VecDeque::from([(start_node_id, 0)]);
-            let mut callee_nodes: Vec<(String, String, String, usize)> = Vec::new();
-
-            while let Some((curr_id, hop)) = queue.pop_front() {
-                if hop >= 2 {
-                    continue;
-                }
-                for edge in &graph.edges {
-                    if edge.src == curr_id
-                        && matches!(edge.relation.as_str(), "calls" | "uses" | "instantiates")
-                        && let Some(dst_node) = graph.nodes.get(&edge.dst)
-                    {
-                        let next_hop = hop + 1;
-                        if visited.insert(edge.dst.clone()) {
-                            if dst_node.node_type == "Function"
-                                && let Some(ref callee_file) = dst_node.defined_in
-                            {
-                                callee_nodes.push((
-                                    dst_node.id.clone(),
-                                    dst_node.name.clone(),
-                                    callee_file.clone(),
-                                    next_hop,
-                                ));
-                            }
-                            queue.push_back((edge.dst.clone(), next_hop));
-                        }
-                    }
-                }
-            }
-
-            for (callee_id, callee_name, callee_file, hop) in callee_nodes {
-                let scope_label = if hop == 1 {
-                    "callee_hop1"
-                } else {
-                    "callee_hop2"
-                };
-
-                // File-bound skills on callee's file propagate cleanly
-                for mut entry in collect_file_level_bound_skills(&skills, &callee_file, &cfg, &store) {
-                    let mut reasons = vec![format!(
-                        "callee_hop{}:{}::{}",
-                        hop, callee_file, callee_name
-                    )];
-                    reasons.extend(entry.matched_reasons);
-                    entry.scope = scope_label.to_string();
-                    entry.matched_reasons = reasons;
-                    push_dedup_match(&mut bound_skills, entry);
-                }
-
-                // Load & cache callee file AST to isolate strictly `callee_id` / `callee_name`
-                if !parsed_cache.contains_key(&callee_file)
-                    && let Some(c_src) = read_bounded_source_file(&repo_path.join(&callee_file))
-                {
-                    let c_ext = Path::new(&callee_file)
-                        .extension()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("py");
-                    let c_lang = detect_language_for_ext(c_ext).unwrap_or("python");
-                    let c_parsed = parse_source_content(&c_src, &callee_file, c_lang);
-                    parsed_cache.insert(
-                        callee_file.clone(),
-                        CachedParsedFile {
-                            lang: c_lang.to_string(),
-                            imports: c_parsed.imports,
-                            functions: c_parsed.functions,
-                        },
-                    );
-                }
-
-                if let Some(c_cached) = parsed_cache.get(&callee_file) {
-                    let c_span_src = c_cached
-                        .functions
-                        .iter()
-                        .find(|s| s.function_id == callee_id || symbols_match(&callee_name, &s.name))
-                        .map(|s| s.source.as_str())
-                        .unwrap_or("");
-                    let (c_bound, c_suggested) = collect_fn_direct_skills(
-                        &skills,
-                        &callee_file,
-                        &callee_name,
-                        c_span_src,
-                        &c_cached.imports,
-                        &c_cached.lang,
-                        &store,
-                    );
-                    for mut b in c_bound {
-                        let mut reasons = vec![format!(
-                            "callee_hop{}:{}::{}",
-                            hop, callee_file, callee_name
-                        )];
-                        reasons.extend(b.matched_reasons);
-                        b.scope = scope_label.to_string();
-                        b.matched_reasons = reasons;
-                        push_dedup_match(&mut bound_skills, b);
-                    }
-                    for mut s in c_suggested {
-                        let mut reasons = vec![format!(
-                            "callee_hop{}:{}::{}",
-                            hop, callee_file, callee_name
-                        )];
-                        reasons.extend(s.matched_reasons);
-                        s.scope = scope_label.to_string();
-                        s.matched_reasons = reasons;
-                        push_dedup_match(&mut suggested_skills, s);
-                    }
-                }
-            }
-        }
-
-        // Surface repo_instruction (`CLAUDE.md`/`AGENTS.md`) as `scope: "file"` suggestion when not bound
-        for fsug in &file_suggested_skills {
-            if fsug.matched_reasons.iter().any(|r| r == "repo_instruction") {
-                push_dedup_match(&mut suggested_skills, fsug.clone());
-            }
-        }
-
-        // Ensure suggested_skills excludes any skill already present in bound_skills
-        let fn_bound_ids: HashSet<String> =
-            bound_skills.iter().map(|b| b.skill_id.clone()).collect();
-        suggested_skills.retain(|s| !fn_bound_ids.contains(&s.skill_id));
-
-        functions_out.push(FunctionSkillMap {
-            symbol: format!("FUNC:{}", fn_span.name),
-            signature: fn_span.signature.clone(),
-            start_line: fn_span.start,
-            end_line: fn_span.end,
-            bound_skills,
-            suggested_skills,
-        });
-    }
-
-    // If `--symbol FUNC:<name>` was requested before that function exists in source code yet,
-    // still surface any explicit pre-written function binding + inherited file_bound_skills.
-    if let Some(ref clean_sym) = target_sym_clean
-        && functions_out.is_empty()
-    {
-        let mut synthetic_bound = Vec::new();
-        for sk in &skills {
-            for b in &store.bindings {
-                if b.skill_id == sk.info.skill_id && is_fn_binding_match(b, &norm_file, clean_sym) {
-                    push_dedup_match(
-                        &mut synthetic_bound,
-                        make_match_entry(
-                            sk,
-                            "bound",
-                            "function",
-                            vec![format!("bound:{}({})", clean_sym, b.reason)],
-                        ),
-                    );
-                }
-            }
-        }
-        for fb in &file_bound_skills {
-            push_dedup_match(&mut synthetic_bound, fb.clone());
-        }
-        if !synthetic_bound.is_empty() {
-            functions_out.push(FunctionSkillMap {
-                symbol: format!("FUNC:{}", clean_sym),
-                signature: String::new(),
-                start_line: 0,
-                end_line: 0,
-                bound_skills: synthetic_bound,
-                suggested_skills: file_suggested_skills
-                    .iter()
-                    .filter(|s| s.matched_reasons.iter().any(|r| r == "repo_instruction"))
-                    .cloned()
-                    .collect(),
-            });
-        }
-    }
-
-    // Build `applies_to` union scopes and populate deduplicated all_skills_summary
-    let mut applies_map: HashMap<String, Vec<String>> = HashMap::new();
-    let add_scope = |map: &mut HashMap<String, Vec<String>>, sid: &str, scope_tag: &str| {
-        let entry = map.entry(sid.to_string()).or_default();
-        if scope_tag == "*" {
-            *entry = vec!["*".to_string()];
-            return;
-        }
-        if entry.iter().any(|x| x == "*") {
-            return;
-        }
-        if !entry.iter().any(|x| x == scope_tag) {
-            entry.push(scope_tag.to_string());
-        }
-    };
-
-    for fb in &file_bound_skills {
-        add_scope(&mut applies_map, &fb.skill_id, "*");
-    }
-    for fs in &file_suggested_skills {
-        if fs.matched_reasons.iter().any(|r| r == "repo_instruction") || fs.scope == "file" {
-            add_scope(&mut applies_map, &fs.skill_id, "*");
-        } else {
-            add_scope(&mut applies_map, &fs.skill_id, "module");
-        }
-    }
-    for fn_map in &functions_out {
-        for b in &fn_map.bound_skills {
-            add_scope(&mut applies_map, &b.skill_id, &fn_map.symbol);
-        }
-        for s in &fn_map.suggested_skills {
-            add_scope(&mut applies_map, &s.skill_id, &fn_map.symbol);
-        }
-    }
-
-    let mut summary_seen = HashSet::new();
-    let mut all_skills_summary = Vec::new();
-    let mut push_summary = |sid: &str| {
-        if summary_seen.insert(sid.to_string())
-            && let Some(info) = skill_info_by_id.get(sid)
-        {
-            let mut cloned = (*info).clone();
-            cloned.applies_to = applies_map.get(sid).cloned().unwrap_or_default();
-            all_skills_summary.push(cloned);
-        }
-    };
-
-    if target_sym_clean.is_some() && !functions_out.is_empty() {
-        for fn_map in &functions_out {
-            for b in &fn_map.bound_skills {
-                push_summary(&b.skill_id);
-            }
-            for s in &fn_map.suggested_skills {
-                push_summary(&s.skill_id);
-            }
-        }
-    } else {
-        for b in &file_bound_skills {
-            push_summary(&b.skill_id);
-        }
-        for s in &file_suggested_skills {
-            push_summary(&s.skill_id);
-        }
-        for fn_map in &functions_out {
-            for b in &fn_map.bound_skills {
-                push_summary(&b.skill_id);
-            }
-            for s in &fn_map.suggested_skills {
-                push_summary(&s.skill_id);
-            }
-        }
-    }
-
-    FileSkillInspection {
-        status: "success".to_string(),
-        target_file: norm_file,
-        target_symbol: target_sym_clean.map(|s| format!("FUNC:{}", s)),
-        file_bound_skills,
-        file_suggested_skills,
-        functions: functions_out,
-        all_skills_summary,
-    }
+    let ctx = SkillInspectionContext::new(repo_path);
+    ctx.inspect_target(target_file, target_symbol)
 }
 
 /// Returns 100% untruncated `SKILL.md` markdown + companion files and records `skill_id` in SessionState.

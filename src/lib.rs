@@ -6,6 +6,7 @@ pub mod code_guard;
 pub mod config;
 pub mod diag;
 pub mod doctor;
+pub mod graph_cache;
 pub mod graph_rag;
 pub mod hooks;
 pub mod mcp;

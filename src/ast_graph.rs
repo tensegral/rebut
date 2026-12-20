@@ -1,3 +1,4 @@
+use crate::graph_cache::{CachedFileSummary, CachedGitCommit, load_or_update_graph_inputs};
 use crate::graph_rag::CodeGraphRAG;
 use crate::memory_cls::GraphMemoryManager;
 use crate::models::{FunctionSpan, GraphEdge, GraphNode, RepoGraph, TargetContext};
@@ -851,7 +852,7 @@ fn resolve_relative_module_path(src_rel: &str, rel_spec: &str) -> String {
     stack.join("/")
 }
 
-fn import_line_targets_file(
+pub fn import_line_targets_file(
     imp: &str,
     src_rel: &str,
     cand_rel: &str,
@@ -1330,6 +1331,398 @@ impl ScopedSymbolIndex {
     }
 }
 
+/// Precomputed incoming and outgoing edge lists for O(V + E) graph traversals.
+#[derive(Debug, Default)]
+pub struct GraphAdjacency<'a> {
+    pub outgoing: HashMap<&'a str, Vec<&'a GraphEdge>>,
+    pub incoming: HashMap<&'a str, Vec<&'a GraphEdge>>,
+}
+
+impl<'a> GraphAdjacency<'a> {
+    pub fn outgoing_edges(&self, node_id: &str) -> &[&'a GraphEdge] {
+        self.outgoing
+            .get(node_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn incoming_edges(&self, node_id: &str) -> &[&'a GraphEdge] {
+        self.incoming
+            .get(node_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+}
+
+impl RepoGraph {
+    /// Builds incoming and outgoing adjacency indexes in O(E) time so BFS traversals run in O(V + E).
+    pub fn build_adjacency(&self) -> GraphAdjacency<'_> {
+        let mut outgoing: HashMap<&str, Vec<&GraphEdge>> = HashMap::with_capacity(self.nodes.len());
+        let mut incoming: HashMap<&str, Vec<&GraphEdge>> = HashMap::with_capacity(self.nodes.len());
+        for edge in &self.edges {
+            outgoing.entry(edge.src.as_str()).or_default().push(edge);
+            incoming.entry(edge.dst.as_str()).or_default().push(edge);
+        }
+        GraphAdjacency { outgoing, incoming }
+    }
+}
+
+struct FileImportMeta {
+    file_id: String,
+    rel_path: String,
+    module_name: String,
+    stem: String,
+}
+
+struct ImportCandidateIndex {
+    by_rel_no_ext: HashMap<String, Vec<usize>>,
+    by_dir: HashMap<String, Vec<usize>>,
+    by_dir_tail: HashMap<String, Vec<usize>>,
+    by_stem: HashMap<String, Vec<usize>>,
+    by_mod_suffix: HashMap<String, Vec<usize>>,
+}
+
+fn strip_ext_rel(path: &str) -> String {
+    path.rsplit_once('.')
+        .map(|(lhs, _)| lhs)
+        .unwrap_or(path)
+        .replace('\\', "/")
+}
+
+fn insert_dotted_suffixes(map: &mut HashMap<String, Vec<usize>>, dotted: &str, idx: usize) {
+    if dotted.is_empty() {
+        return;
+    }
+    map.entry(dotted.to_string()).or_default().push(idx);
+    let mut rest = dotted;
+    while let Some((_, tail)) = rest.split_once('.') {
+        if tail.is_empty() {
+            break;
+        }
+        map.entry(tail.to_string()).or_default().push(idx);
+        rest = tail;
+    }
+}
+
+impl ImportCandidateIndex {
+    fn build(files: &[FileImportMeta]) -> Self {
+        let mut by_rel_no_ext: HashMap<String, Vec<usize>> = HashMap::with_capacity(files.len());
+        let mut by_dir: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_dir_tail: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut by_stem: HashMap<String, Vec<usize>> = HashMap::with_capacity(files.len());
+        let mut by_mod_suffix: HashMap<String, Vec<usize>> = HashMap::with_capacity(files.len() * 2);
+
+        for (idx, meta) in files.iter().enumerate() {
+            let clean_rel_no_ext = strip_ext_rel(&meta.rel_path);
+            let full_dotted = clean_rel_no_ext
+                .trim_end_matches("/__init__")
+                .replace('/', ".");
+            let cand_dir = dir_from_rel(&meta.rel_path);
+            let cand_dir_tail = cand_dir.rsplit('/').next().unwrap_or("");
+
+            by_rel_no_ext
+                .entry(clean_rel_no_ext)
+                .or_default()
+                .push(idx);
+            by_dir.entry(cand_dir.clone()).or_default().push(idx);
+            if !cand_dir_tail.is_empty() {
+                by_dir_tail
+                    .entry(cand_dir_tail.to_string())
+                    .or_default()
+                    .push(idx);
+            }
+            if !meta.stem.is_empty() {
+                by_stem.entry(meta.stem.clone()).or_default().push(idx);
+            }
+
+            if !meta.module_name.is_empty() {
+                insert_dotted_suffixes(&mut by_mod_suffix, &meta.module_name, idx);
+                by_mod_suffix
+                    .entry(format!("src.{}", meta.module_name))
+                    .or_default()
+                    .push(idx);
+                by_mod_suffix
+                    .entry(format!("lib.{}", meta.module_name))
+                    .or_default()
+                    .push(idx);
+            }
+            if !full_dotted.is_empty() {
+                insert_dotted_suffixes(&mut by_mod_suffix, &full_dotted, idx);
+            }
+        }
+
+        Self {
+            by_rel_no_ext,
+            by_dir,
+            by_dir_tail,
+            by_stem,
+            by_mod_suffix,
+        }
+    }
+
+    fn push_bucket(
+        bucket: Option<&Vec<usize>>,
+        stamps: &mut [u32],
+        cur_stamp: u32,
+        out: &mut Vec<usize>,
+    ) {
+        if let Some(indices) = bucket {
+            for &idx in indices {
+                if stamps[idx] != cur_stamp {
+                    stamps[idx] = cur_stamp;
+                    out.push(idx);
+                }
+            }
+        }
+    }
+
+    fn collect_candidates(
+        &self,
+        imp: &str,
+        src_rel: &str,
+        stamps: &mut [u32],
+        cur_stamp: u32,
+        out: &mut Vec<usize>,
+    ) {
+        out.clear();
+        let norm_imp = imp.trim();
+        if norm_imp.is_empty() {
+            return;
+        }
+
+        if let Some(after_from) = norm_imp.strip_prefix("from ") {
+            let mod_raw = after_from.split(" import ").next().unwrap_or("").trim();
+            let sym_spec = after_from.split(" import ").nth(1).unwrap_or("").trim();
+            let leading_dots = mod_raw.chars().take_while(|&c| c == '.').count();
+            if leading_dots > 0 {
+                let src_dir_owned = dir_from_rel(src_rel);
+                let mut base_parts: Vec<&str> = src_dir_owned
+                    .split('/')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                for _ in 1..leading_dots {
+                    base_parts.pop();
+                }
+                let mod_after_dots = mod_raw.trim_start_matches('.');
+                if mod_after_dots.is_empty() {
+                    let base_dir = base_parts.join("/");
+                    Self::push_bucket(self.by_dir.get(&base_dir), stamps, cur_stamp, out);
+                    return;
+                }
+                let rel_mod_path = mod_after_dots.replace('.', "/");
+                if !base_parts.is_empty() {
+                    base_parts.push(&rel_mod_path);
+                } else {
+                    base_parts = rel_mod_path.split('/').collect();
+                }
+                let target_prefix = base_parts.join("/");
+                Self::push_bucket(
+                    self.by_rel_no_ext.get(&target_prefix),
+                    stamps,
+                    cur_stamp,
+                    out,
+                );
+                Self::push_bucket(
+                    self.by_rel_no_ext.get(&format!("{}/__init__", target_prefix)),
+                    stamps,
+                    cur_stamp,
+                    out,
+                );
+                Self::push_bucket(self.by_dir.get(&target_prefix), stamps, cur_stamp, out);
+                return;
+            }
+
+            if !mod_raw.is_empty() {
+                Self::push_bucket(self.by_mod_suffix.get(mod_raw), stamps, cur_stamp, out);
+                if !sym_spec.is_empty() {
+                    for w in split_ident_words(sym_spec) {
+                        Self::push_bucket(self.by_stem.get(w), stamps, cur_stamp, out);
+                    }
+                }
+            }
+            return;
+        }
+
+        if norm_imp.starts_with("#include") {
+            if let Some(q_start) = norm_imp.find('"')
+                && let Some(q_end) = norm_imp[q_start + 1..].find('"')
+            {
+                let inc = norm_imp[q_start + 1..q_start + 1 + q_end].replace('\\', "/");
+                let resolved = resolve_relative_module_path(src_rel, &inc);
+                let resolved_no_ext = strip_ext_rel(&resolved);
+                let inc_no_ext = strip_ext_rel(&inc);
+                let inc_stem = stem_from_rel(&inc);
+                Self::push_bucket(
+                    self.by_rel_no_ext.get(&resolved_no_ext),
+                    stamps,
+                    cur_stamp,
+                    out,
+                );
+                Self::push_bucket(self.by_rel_no_ext.get(&inc_no_ext), stamps, cur_stamp, out);
+                if !inc_stem.is_empty() {
+                    Self::push_bucket(self.by_stem.get(&inc_stem), stamps, cur_stamp, out);
+                }
+                return;
+            }
+            if let Some(a_start) = norm_imp.find('<')
+                && let Some(a_end) = norm_imp[a_start + 1..].find('>')
+            {
+                let inc = norm_imp[a_start + 1..a_start + 1 + a_end].replace('\\', "/");
+                let inc_no_ext = strip_ext_rel(&inc);
+                let inc_stem = stem_from_rel(&inc);
+                Self::push_bucket(self.by_rel_no_ext.get(&inc_no_ext), stamps, cur_stamp, out);
+                if !inc_stem.is_empty() {
+                    Self::push_bucket(self.by_stem.get(&inc_stem), stamps, cur_stamp, out);
+                }
+            }
+            for w in split_ident_words(norm_imp) {
+                Self::push_bucket(self.by_stem.get(w), stamps, cur_stamp, out);
+            }
+            return;
+        }
+
+        if let Some(after_use) = norm_imp.strip_prefix("use ") {
+            let use_clean = after_use.trim_end_matches(';').trim();
+            if use_clean.starts_with("std::") || use_clean.starts_with("core::") {
+                return;
+            }
+            let path_part = use_clean.split('{').next().unwrap_or(use_clean);
+            for seg in path_part
+                .split("::")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Self::push_bucket(self.by_stem.get(seg), stamps, cur_stamp, out);
+                Self::push_bucket(self.by_dir_tail.get(seg), stamps, cur_stamp, out);
+            }
+            if let Some(brace_start) = use_clean.find('{') {
+                for w in split_ident_words(&use_clean[brace_start..]) {
+                    Self::push_bucket(self.by_stem.get(w), stamps, cur_stamp, out);
+                    Self::push_bucket(self.by_dir_tail.get(w), stamps, cur_stamp, out);
+                }
+            }
+            return;
+        }
+
+        if let Some(after_import) = norm_imp.strip_prefix("import ") {
+            let imp_body = after_import.trim_end_matches(';').trim();
+            if let Some((_, from_part)) = imp_body.split_once(" from ") {
+                let from_clean = from_part
+                    .trim()
+                    .trim_matches(|c| matches!(c, '\'' | '"'));
+                if from_clean.starts_with('.') {
+                    let resolved = resolve_relative_module_path(src_rel, from_clean);
+                    Self::push_bucket(self.by_rel_no_ext.get(&resolved), stamps, cur_stamp, out);
+                    Self::push_bucket(
+                        self.by_rel_no_ext.get(&format!("{}/index", resolved)),
+                        stamps,
+                        cur_stamp,
+                        out,
+                    );
+                    return;
+                }
+                let from_norm = from_clean.trim_start_matches('/');
+                if !from_norm.is_empty() {
+                    Self::push_bucket(self.by_rel_no_ext.get(from_norm), stamps, cur_stamp, out);
+                    Self::push_bucket(
+                        self.by_rel_no_ext.get(&format!("{}/index", from_norm)),
+                        stamps,
+                        cur_stamp,
+                        out,
+                    );
+                    if let Some((_, tail)) = from_norm.rsplit_once('/') {
+                        Self::push_bucket(self.by_stem.get(tail), stamps, cur_stamp, out);
+                    }
+                }
+                return;
+            }
+            if imp_body.starts_with('"') || imp_body.starts_with('`') {
+                let q = imp_body.trim_matches(|c| matches!(c, '"' | '`')).trim();
+                if !q.is_empty() {
+                    Self::push_bucket(self.by_dir.get(q), stamps, cur_stamp, out);
+                    let tail = q.rsplit('/').next().unwrap_or(q);
+                    Self::push_bucket(self.by_dir_tail.get(tail), stamps, cur_stamp, out);
+                }
+                return;
+            }
+            if norm_imp.ends_with(';') {
+                let java_body = imp_body.strip_prefix("static ").unwrap_or(imp_body).trim();
+                let mut prefix = String::new();
+                for (i, seg) in java_body.split('.').enumerate() {
+                    if i > 0 {
+                        prefix.push('.');
+                    }
+                    prefix.push_str(seg);
+                    Self::push_bucket(self.by_mod_suffix.get(&prefix), stamps, cur_stamp, out);
+                }
+                if let Some(tail) = java_body.rsplit('.').next() {
+                    Self::push_bucket(self.by_stem.get(tail), stamps, cur_stamp, out);
+                }
+                return;
+            }
+            for part in imp_body.split(',') {
+                let mod_tok = part
+                    .split(" as ")
+                    .next()
+                    .unwrap_or(part)
+                    .trim();
+                if !mod_tok.is_empty() {
+                    Self::push_bucket(self.by_mod_suffix.get(mod_tok), stamps, cur_stamp, out);
+                }
+            }
+        }
+    }
+}
+
+/// Computes `(src_file_id, dst_file_id)` import edges in O(N) using the 5-key candidate index
+/// verified by [`import_line_targets_file`].
+pub fn match_import_edges_indexed(summaries: &[CachedFileSummary]) -> Vec<(String, String)> {
+    let file_meta_list: Vec<FileImportMeta> = summaries
+        .iter()
+        .map(|s| FileImportMeta {
+            file_id: format!("FILE:{}", s.rel_path),
+            rel_path: s.rel_path.clone(),
+            module_name: module_path_from_rel(&s.rel_path),
+            stem: stem_from_rel(&s.rel_path),
+        })
+        .collect();
+
+    let index = ImportCandidateIndex::build(&file_meta_list);
+    let mut stamps: Vec<u32> = vec![0; file_meta_list.len()];
+    let mut cur_stamp: u32 = 0;
+    let mut candidates: Vec<usize> = Vec::new();
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut edges: Vec<(String, String)> = Vec::new();
+
+    for summary in summaries {
+        let src_file_id = format!("FILE:{}", summary.rel_path);
+        for imp in &summary.imports {
+            cur_stamp = cur_stamp.wrapping_add(1);
+            if cur_stamp == 0 {
+                stamps.fill(0);
+                cur_stamp = 1;
+            }
+            index.collect_candidates(imp, &summary.rel_path, &mut stamps, cur_stamp, &mut candidates);
+            for &cand_idx in &candidates {
+                let meta = &file_meta_list[cand_idx];
+                if meta.rel_path != summary.rel_path
+                    && import_line_targets_file(
+                        imp,
+                        &summary.rel_path,
+                        &meta.rel_path,
+                        &meta.module_name,
+                        &meta.stem,
+                    )
+                    && seen.insert((src_file_id.clone(), meta.file_id.clone()))
+                {
+                    edges.push((src_file_id.clone(), meta.file_id.clone()));
+                }
+            }
+        }
+    }
+    edges
+}
+
 pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
     let mut source_files: Vec<(PathBuf, String, String)> = Vec::new();
 
@@ -1371,21 +1764,21 @@ pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
 
     source_files.sort_by(|a, b| a.1.cmp(&b.1));
 
-    let summaries: Vec<ParsedFileSummary> = source_files
-        .par_iter()
-        .filter_map(|(abs_p, rel_p, lang)| {
-            let content = read_bounded_source_file(abs_p)?;
-            Some(parse_source_content(&content, rel_p, lang))
-        })
-        .collect();
+    let loaded = load_or_update_graph_inputs(repo_path, &source_files);
+    build_repo_graph_from_cached(&loaded.summaries, &loaded.git_commits)
+}
 
+pub fn build_repo_graph_from_cached(
+    summaries: &[CachedFileSummary],
+    git_commits: &[CachedGitCommit],
+) -> RepoGraph {
     let mut graph = RepoGraph::default();
     let mut symbol_index = ScopedSymbolIndex::new();
     let mut seen_edges: HashSet<(String, String, String)> = HashSet::new();
 
     let mut fn_name_counts: HashMap<String, usize> = HashMap::new();
     let mut cls_name_counts: HashMap<String, usize> = HashMap::new();
-    for summary in &summaries {
+    for summary in summaries {
         for cls in &summary.classes {
             *cls_name_counts.entry(cls.clone()).or_insert(0) += 1;
         }
@@ -1394,7 +1787,7 @@ pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
         }
     }
 
-    for summary in &summaries {
+    for summary in summaries {
         let file_id = format!("FILE:{}", summary.rel_path);
         let mod_name = module_path_from_rel(&summary.rel_path);
         let dir_path = dir_from_rel(&summary.rel_path);
@@ -1511,45 +1904,21 @@ pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
         }
     }
 
-    let file_meta_list: Vec<(String, String, String, String)> = summaries
-        .iter()
-        .map(|s| {
-            (
-                format!("FILE:{}", s.rel_path),
-                s.rel_path.clone(),
-                module_path_from_rel(&s.rel_path),
-                stem_from_rel(&s.rel_path),
-            )
-        })
-        .collect();
-
-    for summary in &summaries {
-        let src_file_id = format!("FILE:{}", summary.rel_path);
-        for imp in &summary.imports {
-            for (dst_file_id, cand_rel, cand_mod, cand_stem) in &file_meta_list {
-                if cand_rel != &summary.rel_path
-                    && import_line_targets_file(
-                        imp,
-                        &summary.rel_path,
-                        cand_rel,
-                        cand_mod,
-                        cand_stem,
-                    )
-                    && seen_edges.insert((
-                        src_file_id.clone(),
-                        dst_file_id.clone(),
-                        "imports".to_string(),
-                    ))
-                {
-                    graph.edges.push(GraphEdge {
-                        src: src_file_id.clone(),
-                        dst: dst_file_id.clone(),
-                        relation: "imports".to_string(),
-                    });
-                }
-            }
+    for (src_file_id, dst_file_id) in match_import_edges_indexed(summaries) {
+        if seen_edges.insert((
+            src_file_id.clone(),
+            dst_file_id.clone(),
+            "imports".to_string(),
+        )) {
+            graph.edges.push(GraphEdge {
+                src: src_file_id,
+                dst: dst_file_id,
+                relation: "imports".to_string(),
+            });
         }
+    }
 
+    for summary in summaries {
         let caller_dir = dir_from_rel(&summary.rel_path);
         for cls in &summary.classes {
             if let Some(cls_uses) = summary.class_uses.get(cls) {
@@ -1643,52 +2012,37 @@ pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
         }
     }
 
-    enrich_graph_with_git_history(repo_path, &mut graph, &mut seen_edges);
+    enrich_graph_with_cached_git_commits(git_commits, &mut graph, &mut seen_edges);
     graph
 }
 
-fn enrich_graph_with_git_history(
-    repo_path: &Path,
+fn enrich_graph_with_cached_git_commits(
+    commits: &[CachedGitCommit],
     graph: &mut RepoGraph,
     seen_edges: &mut HashSet<(String, String, String)>,
 ) {
-    let output = Command::new("git")
-        .args([
-            "log",
-            "-n",
-            "50",
-            "--pretty=format:COMMIT:%h|%an",
-            "--name-only",
-        ])
-        .current_dir(repo_path)
-        .output();
+    for commit in commits {
+        let commit_id = format!("COMMIT:{}", commit.hash);
+        let dev_id = format!("DEV:{}", commit.author);
 
-    let Ok(out) = output else {
-        return;
-    };
-    if !out.status.success() {
-        return;
-    }
-
-    let text = String::from_utf8_lossy(&out.stdout);
-    let mut current_commit: Option<String> = None;
-
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(rest) = line.strip_prefix("COMMIT:") {
-            let mut parts = rest.splitn(2, '|');
-            let hash = parts.next().unwrap_or("unknown").trim();
-            let author = parts.next().unwrap_or("unknown").trim();
-            let commit_id = format!("COMMIT:{}", hash);
-            let dev_id = format!("DEV:{}", author);
-
-            graph.nodes.entry(dev_id.clone()).or_insert(GraphNode {
-                id: dev_id.clone(),
-                node_type: "Developer".to_string(),
-                name: author.to_string(),
+        graph.nodes.entry(dev_id.clone()).or_insert(GraphNode {
+            id: dev_id.clone(),
+            node_type: "Developer".to_string(),
+            name: commit.author.clone(),
+            kind: "git".to_string(),
+            is_project_defined: true,
+            defined_in: None,
+            module: None,
+            start_line: None,
+            end_line: None,
+            signature: None,
+        });
+        graph.nodes.insert(
+            commit_id.clone(),
+            GraphNode {
+                id: commit_id.clone(),
+                node_type: "Commit".to_string(),
+                name: commit.hash.clone(),
                 kind: "git".to_string(),
                 is_project_defined: true,
                 defined_in: None,
@@ -1696,32 +2050,16 @@ fn enrich_graph_with_git_history(
                 start_line: None,
                 end_line: None,
                 signature: None,
+            },
+        );
+        if seen_edges.insert((dev_id.clone(), commit_id.clone(), "authored_by".to_string())) {
+            graph.edges.push(GraphEdge {
+                src: dev_id,
+                dst: commit_id.clone(),
+                relation: "authored_by".to_string(),
             });
-            graph.nodes.insert(
-                commit_id.clone(),
-                GraphNode {
-                    id: commit_id.clone(),
-                    node_type: "Commit".to_string(),
-                    name: hash.to_string(),
-                    kind: "git".to_string(),
-                    is_project_defined: true,
-                    defined_in: None,
-                    module: None,
-                    start_line: None,
-                    end_line: None,
-                    signature: None,
-                },
-            );
-            if seen_edges.insert((dev_id.clone(), commit_id.clone(), "authored_by".to_string())) {
-                graph.edges.push(GraphEdge {
-                    src: dev_id,
-                    dst: commit_id.clone(),
-                    relation: "authored_by".to_string(),
-                });
-            }
-            current_commit = Some(commit_id);
-        } else if let Some(commit_id) = &current_commit {
-            let norm_file = line.replace('\\', "/");
+        }
+        for norm_file in &commit.files {
             let file_id = format!("FILE:{}", norm_file);
             if graph.nodes.contains_key(&file_id)
                 && seen_edges.insert((commit_id.clone(), file_id.clone(), "modifies".to_string()))
@@ -2711,14 +3049,16 @@ pub fn extract_scoped_context_with_options(
         None
     };
     let relevant_skills = if !resolved_rel.is_empty() {
-        let insp = crate::skill_graph::inspect_skills_for_target(
-            repo_path,
+        let skill_ctx = crate::skill_graph::SkillInspectionContext::new(repo_path);
+        let insp = skill_ctx.inspect_target_with_parsed(
             &resolved_rel,
             if matched_fn.is_some() {
                 Some(short_sym)
             } else {
                 None
             },
+            &content,
+            &parsed,
         );
         let mut combined = Vec::new();
         let mut seen_sk = HashSet::new();

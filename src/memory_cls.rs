@@ -6,7 +6,9 @@ use crate::config::{
     FileLockGuard, atomic_write_locked, normalize_rel_path, normalized_ast_sha256, rebut_dot_dir,
 };
 use crate::models::{AxiomEntry, LessonEntry, SleepConsolidationResult};
-use crate::skill_graph::{bind_skill_with_symbol, discover_skills, inspect_skills_for_target};
+use crate::skill_graph::{
+    SkillInspectionContext, bind_skill_with_symbol, discover_skills, load_skill_graph_store,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -233,15 +235,20 @@ impl GraphMemoryManager {
         }
     }
 
-    pub fn get_pinned_lessons(repo_path: &Path, target_id: Option<&str>) -> Vec<LessonEntry> {
+    pub fn load_memory_map(repo_path: &Path) -> BTreeMap<String, Vec<LessonEntry>> {
         let mem_path = Self::memory_file(repo_path);
-        let raw_map: BTreeMap<String, Vec<LessonEntry>> = if mem_path.symlink_metadata().is_ok() {
+        if mem_path.symlink_metadata().is_ok() {
             let _lock = FileLockGuard::acquire(repo_path, ".memory.lock");
             Self::read_memory_map(&mem_path).unwrap_or_default()
         } else {
             BTreeMap::new()
-        };
+        }
+    }
 
+    pub fn pinned_lessons_from_map(
+        raw_map: &BTreeMap<String, Vec<LessonEntry>>,
+        target_id: Option<&str>,
+    ) -> Vec<LessonEntry> {
         if let Some(tid) = target_id {
             let list = if let Some(exact) = raw_map.get(tid) {
                 exact.clone()
@@ -258,13 +265,19 @@ impl GraphMemoryManager {
                 .collect()
         } else {
             let mut all: Vec<LessonEntry> = raw_map
-                .into_values()
+                .values()
                 .flatten()
                 .filter(|l| l.status != "archived")
+                .cloned()
                 .collect();
             all.sort_by(|a, b| a.id.cmp(&b.id));
             all
         }
+    }
+
+    pub fn get_pinned_lessons(repo_path: &Path, target_id: Option<&str>) -> Vec<LessonEntry> {
+        let raw_map = Self::load_memory_map(repo_path);
+        Self::pinned_lessons_from_map(&raw_map, target_id)
     }
 
     pub fn consolidate_axioms(
@@ -426,8 +439,12 @@ impl GraphMemoryManager {
         let mut evolved_seen = HashSet::new();
         if evolve_skills {
             let discovered = discover_skills(repo_path);
+            let cfg = crate::config::RebutConfig::load(repo_path);
+            let skill_store = load_skill_graph_store(repo_path);
+            let skill_ctx =
+                SkillInspectionContext::from_parts(repo_path, &discovered, cfg, &skill_store);
             let by_id: HashMap<String, _> = discovered
-                .into_iter()
+                .iter()
                 .map(|s| (s.info.skill_id.clone(), s))
                 .collect();
 
@@ -458,7 +475,7 @@ impl GraphMemoryManager {
                         continue;
                     }
 
-                    let insp = inspect_skills_for_target(repo_path, &src_file, Some(&short_sym));
+                    let insp = skill_ctx.inspect_target(&src_file, Some(&short_sym));
                     let mut candidate_bound_ids: Vec<String> = Vec::new();
                     for f_map in &insp.functions {
                         for b in &f_map.bound_skills {
