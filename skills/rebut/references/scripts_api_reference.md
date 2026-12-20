@@ -66,19 +66,17 @@ python skills/rebut/scripts/triage_expert.py --query "Null pointer in payment we
 - **Key Output Fields** (`TriageResult`): `status`, `project`, `query`, `top_engineers`, `related_files`.
 
 ### `consolidate_memory.py` -> `rebut sleep`
-Runs Neocortex Sleep Consolidation to compress `.rebut/memory.json` into deduplicated axioms (`<= 45` words) and optionally promote universal Meta-Axioms (`--meta`).
+Runs CLS Sleep Consolidation to compress `.rebut/memory.json` into deduplicated repo axioms (`<= 45` words) and optionally evolve bound skills (`--evolve-skills`).
 ```bash
-python skills/rebut/scripts/consolidate_memory.py --path . --force --meta --json
+python skills/rebut/scripts/consolidate_memory.py --path . --force --evolve-skills --json
 ```
-- **Key Output Fields** (`SleepConsolidationResult`): `status`, `consolidated_lessons`, `axioms_count`, `promoted_meta_axioms`, `axioms_file`, `message`.
+- **Key Output Fields** (`SleepConsolidationResult`): `status`, `consolidated_lessons`, `axioms_count`, `axioms_file`, `message`.
 
 ### `commit_axiom.py` -> `rebut memory`
-Lists or pins lessons into `.rebut/memory.json`, or manages `.rebut/meta_axioms.json`.
+Lists or pins lessons into `.rebut/memory.json`.
 ```bash
 python skills/rebut/scripts/commit_axiom.py --target "FUNC:my_func" --lesson "Assert exact boundary equality" --failure-mode "DIV_ZERO_OR_BOUNDARY" --json
 python skills/rebut/scripts/commit_axiom.py --list --json
-python skills/rebut/scripts/commit_axiom.py --meta-promote --json
-python skills/rebut/scripts/commit_axiom.py --meta-list --json
 ```
 
 ### `refresh_runtime_map.py` -> `rebut refresh`

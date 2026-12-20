@@ -13,8 +13,6 @@ def main() -> int:
     parser.add_argument("--failure-mode", default="BOUNDARY_OFF_BY_ONE")
     parser.add_argument("--mutant-desc", default="MANUAL_PIN")
     parser.add_argument("--list", action="store_true")
-    parser.add_argument("--meta-promote", action="store_true")
-    parser.add_argument("--meta-list", action="store_true")
     parser.add_argument("--path", "--repo", dest="path", default=".")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--schema", action="store_true")
@@ -32,8 +30,6 @@ def main() -> int:
                         "--failure-mode",
                         "--mutant-desc",
                         "--list",
-                        "--meta-promote",
-                        "--meta-list",
                         "--path",
                         "--json",
                     ],
@@ -43,11 +39,7 @@ def main() -> int:
         )
         return 0
 
-    if args.meta_promote:
-        cmd = ["memory", "meta-promote", "--path", args.path]
-    elif args.meta_list:
-        cmd = ["memory", "meta-list", "--path", args.path]
-    elif args.list or not args.lesson:
+    if args.list or not args.lesson:
         cmd = ["memory", "list", "--path", args.path]
         if args.target:
             cmd.extend(["--target", args.target])

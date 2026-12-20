@@ -123,7 +123,7 @@ python <skill_dir>/scripts/route_skills.py bind --skill "<skill_id>" --target "<
 python <skill_dir>/scripts/doctor.py audit [--container] [--fix] --path . --json
 python <skill_dir>/scripts/audit.py list [--event-type "<TYPE>"] [--role "<ROLE>"] [--limit 50] --path . --json
 python <skill_dir>/scripts/audit.py report --markdown [--out "GOVERNANCE_REPORT.md"] --path .
-python <skill_dir>/scripts/consolidate_memory.py --force --meta --evolve-skills --path . --json
+python <skill_dir>/scripts/consolidate_memory.py --force --evolve-skills --path . --json
 ```
 
 ---

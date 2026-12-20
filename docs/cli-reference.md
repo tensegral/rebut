@@ -119,9 +119,7 @@ rebut triage --query "discount off by one" [--max-devs 3] [--max-files 5] --path
 ## 9. Failure Memory & Skill Evolution (`rebut sleep`, `rebut memory`)
 
 ```bash
-rebut sleep --path . [--threshold 10] [--force] [--meta] [--evolve-skills] [--json]
+rebut sleep --path . [--threshold 10] [--force] [--evolve-skills] [--json]
 rebut memory list [--target "FUNC:calculate_order_total"] --path . [--json]
 rebut memory pin --target "FUNC:calculate_order_total" --lesson "..." --failure-mode "DIV_ZERO_OR_BOUNDARY" --path .
-rebut memory meta-promote --path . [--json]
-rebut memory meta-list --path . [--json]
 ```

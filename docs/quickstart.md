@@ -69,5 +69,5 @@ If `proof_grade` is `"SILVER"`, inspect `mutation_proof.details` for surviving m
 ### 4. Audit Drift & Evolve Learned Pitfalls
 ```bash
 rebut doctor audit [--fix] --path . --json
-rebut sleep --force --meta --evolve-skills --path . --json
+rebut sleep --force --evolve-skills --path . --json
 ```

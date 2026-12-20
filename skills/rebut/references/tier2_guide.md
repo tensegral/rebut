@@ -32,10 +32,7 @@ rebut triage --query "discount calculation off by one on VIP orders" --path . --
 
 ---
 
-## 4. Complementary Learning Systems (CLS) Memory & Cross-Repo Meta-Axioms (`sleep` & `memory`)
-Rebut implements a 3-tier biological memory hierarchy in `src/memory_cls.rs`:
-1. **Tier 1 — Hippocampus (`.rebut/memory.json` -> `lessons`)**: Automatically records survived Red Team mutants whenever a test fails the mutation gate.
-2. **Tier 2 — Neocortex (`.rebut/memory.json` -> `axioms`)**: Consolidates recurring failure modes into compact repo-specific rules (`<= 45` words) via `rebut sleep --force`.
-3. **Tier 3 — Cross-Repo Meta-Axioms (`.rebut/meta_axioms.json`)**: Abstracts repo-specific axioms into domain-independent AST structural archetypes (`NULL_GUARD`, `DIV_ZERO_OR_BOUNDARY`, `STATE_SIDE_EFFECT`, `EXCEPTION_CONTRACT`) via `rebut sleep --force --meta` or `rebut memory meta-promote`.
-
-When `rebut context` runs on a brand-new repository, `detect_ast_archetypes` inspects the target function's masked AST features (`NULL_GUARD`, `DIV_ZERO_OR_BOUNDARY`, `STATE_SIDE_EFFECT`, `EXCEPTION_CONTRACT`) and automatically binds matching Meta-Axioms into the prompt while strictly enforcing a **<80 token memory shield**.
+## 4. Complementary Learning Systems (CLS) Memory (`sleep` & `memory`)
+Rebut implements a 2-tier repository memory hierarchy in `src/memory_cls.rs`:
+1. **Tier 1 — Episodic Lessons (`.rebut/memory.json` -> `lessons`)**: Automatically records survived Red Team mutants whenever a test fails the mutation gate, or pins manual lessons via `rebut memory pin`.
+2. **Tier 2 — Repo Axioms (`.rebut/memory.json` -> `axioms`)**: Consolidates recurring failure lessons into compact repo-specific rules (`<= 45` words) via `rebut sleep --force [--evolve-skills]`, injected into `rebut context` while enforcing a **<80 token memory shield**.
