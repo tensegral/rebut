@@ -1096,7 +1096,33 @@ fn execute_command(cmd: Commands) {
             strict,
             json: _,
         } => {
-            let report = check_code_files(Path::new(&path), &files);
+            let repo_path = Path::new(&path);
+            let mut missing_files = Vec::new();
+            for raw_f in &files {
+                let Some(safe) = rebut::ast_graph::sanitize_repo_relative_path(repo_path, raw_f)
+                else {
+                    missing_files.push(raw_f.clone());
+                    continue;
+                };
+                if !repo_path.join(&safe).is_file() {
+                    missing_files.push(raw_f.clone());
+                }
+            }
+            if !missing_files.is_empty() {
+                let err_json = serde_json::json!({
+                    "status": "error",
+                    "code": "CHECK_CODE_FILE_NOT_FOUND",
+                    "message": format!("Requested file(s) do not exist or escape repository: {:?}", missing_files),
+                    "missing_files": missing_files,
+                });
+                print_json(&err_json);
+                eprintln!(
+                    "rebut check-code error: requested file(s) not found: {:?}",
+                    missing_files
+                );
+                std::process::exit(2);
+            }
+            let report = check_code_files(repo_path, &files);
             print_json(&report);
             if strict && !report.passed {
                 std::process::exit(1);

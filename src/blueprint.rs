@@ -155,12 +155,6 @@ fn sibling_guard_helper_regex() -> Option<&'static Regex> {
     .as_ref()
 }
 
-fn lock_number_regex() -> Option<&'static Regex> {
-    static RE: OnceLock<Option<Regex>> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\b(\d+(?:_\d+)*(?:\.\d+)?%?)\b").ok())
-        .as_ref()
-}
-
 fn extract_sibling_archetype(
     repo_path: &Path,
     norm_file: &str,
@@ -292,23 +286,6 @@ fn extract_sibling_archetype(
     }
 }
 
-fn extract_numbers_for_lock(text: &str) -> Vec<String> {
-    let Some(re) = lock_number_regex() else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    for cap in re.captures_iter(text) {
-        if let Some(m) = cap.get(1) {
-            let v = m.as_str().to_string();
-            if seen.insert(v.clone()) {
-                out.push(v);
-            }
-        }
-    }
-    out
-}
-
 pub fn generate_blueprint(
     repo_path: &Path,
     target_file: &str,
@@ -411,28 +388,8 @@ pub fn generate_blueprint(
         }
     }
 
-    if !spec_lock_recorded && !discovered_specs.is_empty() {
-        let joined: String = discovered_specs
-            .iter()
-            .map(|s| s.excerpt.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let consts = extract_numbers_for_lock(&joined);
-        let lock_key = format!("{}::__module__", norm_file);
-        state.spec_locks.insert(
-            lock_key,
-            SpecLockEntry {
-                source_file: norm_file.clone(),
-                symbol: target_symbol.map(|s| s.to_string()),
-                locked_signature: None,
-                locked_constants: consts,
-                locked_guards: sibling_archetype.common_guards.clone(),
-                spec_sha256: None,
-                locked_at_utc: now_utc_iso8601(),
-            },
-        );
-        spec_lock_recorded = true;
-    }
+    // Do NOT fabricate a `__module__` SpecLock from heuristic `discovered_specs` (e.g. git log)
+    // or `sibling_archetype.common_guards` — only verified 8-field specs with `spec_sha256` hold authority.
 
     if spec_lock_recorded {
         state_dirty = true;

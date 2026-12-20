@@ -1991,6 +1991,30 @@ fn qualify_brace_name(enclosing_class: Option<&str>, raw_name: &str) -> String {
     }
 }
 
+fn has_rust_cfg_test_attribute(node: Node<'_>, content: &str) -> bool {
+    let mut prev = node.prev_sibling();
+    while let Some(sib) = prev {
+        let k = sib.kind();
+        if k == "attribute_item" {
+            let compact: String = node_text(sib, content)
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect();
+            if compact == "#[cfg(test)]"
+                || compact.starts_with("#[cfg(all(test,")
+                || (compact.starts_with("#[cfg(all(")
+                    && (compact.contains(",test)") || compact.contains(",test,")))
+            {
+                return true;
+            }
+        } else if !matches!(k, "line_comment" | "block_comment") {
+            break;
+        }
+        prev = sib.prev_sibling();
+    }
+    false
+}
+
 fn walk_brace_ast(
     node: Node<'_>,
     enclosing_class: Option<&str>,
@@ -1998,6 +2022,11 @@ fn walk_brace_ast(
     ctx: &mut WalkCtx<'_>,
 ) {
     let kind = node.kind();
+
+    // Skip Rust `#[cfg(test)]` / `#[cfg(all(test, ...))]` modules, functions, imports, and impls
+    if ctx.grammar_tag == "rust" && has_rust_cfg_test_attribute(node, ctx.content) {
+        return;
+    }
 
     // 1. Imports / includes / using directives
     if matches!(
