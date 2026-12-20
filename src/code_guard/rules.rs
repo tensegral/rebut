@@ -75,26 +75,39 @@ fn node_text<'a>(node: Node<'_>, src: &'a [u8]) -> &'a str {
     node.utf8_text(src).unwrap_or("")
 }
 
+fn is_rust_cfg_test_attr_text(attr_text: &str) -> bool {
+    let compact: String = attr_text.chars().filter(|c| !c.is_whitespace()).collect();
+    let norm = compact
+        .strip_prefix("#![")
+        .or_else(|| compact.strip_prefix("#["))
+        .unwrap_or(&compact);
+    norm == "cfg(test)]"
+        || norm.starts_with("cfg(all(test,")
+        || (norm.starts_with("cfg(all(") && (norm.contains(",test)") || norm.contains(",test,")))
+}
+
 fn has_rust_cfg_test_attr(node: Node<'_>, src: &[u8]) -> bool {
     let mut prev = node.prev_sibling();
     while let Some(sib) = prev {
         let k = sib.kind();
         if k == "attribute_item" {
-            let compact: String = node_text(sib, src)
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .collect();
-            if compact == "#[cfg(test)]"
-                || compact.starts_with("#[cfg(all(test,")
-                || (compact.starts_with("#[cfg(all(")
-                    && (compact.contains(",test)") || compact.contains(",test,")))
-            {
+            if is_rust_cfg_test_attr_text(node_text(sib, src)) {
                 return true;
             }
         } else if !matches!(k, "line_comment" | "block_comment") {
             break;
         }
         prev = sib.prev_sibling();
+    }
+    false
+}
+
+fn rust_block_has_inner_cfg_test(node: Node<'_>, src: &[u8]) -> bool {
+    let mut c = node.walk();
+    for ch in node.named_children(&mut c) {
+        if ch.kind() == "inner_attribute_item" && is_rust_cfg_test_attr_text(node_text(ch, src)) {
+            return true;
+        }
     }
     false
 }
@@ -108,8 +121,11 @@ fn rust_allow_flags_from_attr_text(attr_text: &str) -> (bool, bool) {
     if !(compact.starts_with("#[allow(") || compact.starts_with("#![allow(")) {
         return (false, false);
     }
-    let allow_unwrap = compact.contains("clippy::unwrap_used") || compact.contains("unwrap_used");
-    let allow_expect = compact.contains("clippy::expect_used") || compact.contains("expect_used");
+    let allow_all = compact.contains("clippy::all");
+    let allow_unwrap =
+        allow_all || compact.contains("clippy::unwrap_used") || compact.contains("unwrap_used");
+    let allow_expect =
+        allow_all || compact.contains("clippy::expect_used") || compact.contains("expect_used");
     (allow_unwrap, allow_expect)
 }
 
@@ -167,10 +183,23 @@ fn walk_rust_ast_rules(
     if has_rust_cfg_test_attr(node, src) {
         return;
     }
+    if k == "mod_item"
+        && let Some(body) = node.child_by_field_name("body")
+        && rust_block_has_inner_cfg_test(body, src)
+    {
+        return;
+    }
 
     let (node_u, node_e) = rust_node_allow_flags(node, src);
-    let eff_u = allow_unwrap || node_u;
-    let eff_e = allow_expect || node_e;
+    let (inner_u, inner_e) = if k == "mod_item" {
+        node.child_by_field_name("body")
+            .map(|b| rust_file_inner_allow_flags(b, src))
+            .unwrap_or((false, false))
+    } else {
+        (false, false)
+    };
+    let eff_u = allow_unwrap || node_u || inner_u;
+    let eff_e = allow_expect || node_e || inner_e;
 
     // 1. Placeholder comments (Tree-sitter comment nodes ONLY -> 100% immune to `r#"..."#` & URLs!)
     if matches!(k, "line_comment" | "block_comment") {
@@ -356,19 +385,29 @@ fn walk_python_ast_rules(
         return;
     }
 
-    // 1. Python bare or commentless `except: pass/...` & `except Exception: pass/...` -> error
+    // 1. Python bare or commentless `except: pass/...` & `except Exception: pass/...` (including tuple `(ValueError, Exception)`) -> error
     if k == "except_clause" {
         let clause_txt = node_text(node, src);
         let header = clause_txt.lines().next().unwrap_or("").trim();
-        let is_bare = header == "except:";
-        let is_broad = header.starts_with("except Exception")
-            || header.starts_with("except BaseException");
+        // Inspect AST children directly so `except: # comment` is STILL detected as bare except,
+        // and `except (ValueError, Exception):` is detected as broad!
+        let mut exc_type_nodes: Vec<Node<'_>> = Vec::new();
+        let mut clause_has_comment = header.contains('#');
+        let mut c_check = node.walk();
+        for n in node.named_children(&mut c_check) {
+            match n.kind() {
+                "block" => {}
+                "comment" => clause_has_comment = true,
+                _ => exc_type_nodes.push(n),
+            }
+        }
+        let is_bare = exc_type_nodes.is_empty();
+        let is_broad = exc_type_nodes.iter().any(|en| {
+            let et = node_text(*en, src);
+            crate::skill_graph::contains_word_ci(et, "Exception")
+                || crate::skill_graph::contains_word_ci(et, "BaseException")
+        });
         if is_bare || is_broad {
-            let mut c_check = node.walk();
-            let clause_has_comment = header.contains('#')
-                || node
-                    .named_children(&mut c_check)
-                    .any(|n| n.kind() == "comment");
             let mut c = node.walk();
             for ch in node.named_children(&mut c) {
                 if ch.kind() == "block" {
@@ -573,7 +612,7 @@ fn walk_go_ast_rules(node: Node<'_>, src: &[u8], file: &str, violations: &mut Ve
                 && let Some(fn_node) = ch.child_by_field_name("function")
             {
                 let ftxt = node_text(fn_node, src).trim();
-                ftxt.ends_with(".Unlock") || ftxt.ends_with(".Close")
+                ftxt.ends_with(".Unlock") || ftxt.ends_with(".RUnlock") || ftxt.ends_with(".Close")
             } else {
                 false
             }
@@ -626,7 +665,18 @@ fn walk_ts_js_ast_rules(
                     .to_string(),
             });
         }
-        if lang == "typescript" && txt.contains("@ts-nocheck") {
+        let directive_head = txt
+            .trim()
+            .trim_start_matches("//")
+            .trim_start_matches("/*")
+            .trim_start_matches('*')
+            .trim();
+        if lang == "typescript"
+            && (directive_head == "@ts-nocheck"
+                || directive_head.starts_with("@ts-nocheck ")
+                || directive_head.starts_with("@ts-nocheck\t")
+                || directive_head.starts_with("@ts-nocheck*"))
+        {
             violations.push(CodeViolation {
                 rule_id: "TS_NOCHECK_DIRECTIVE".to_string(),
                 severity: "error".to_string(),
@@ -640,7 +690,12 @@ fn walk_ts_js_ast_rules(
                 remediation: "Remove `@ts-nocheck` and fix the underlying TypeScript types."
                     .to_string(),
             });
-        } else if txt.contains("@ts-ignore") {
+        } else if directive_head == "@ts-ignore"
+            || directive_head.starts_with("@ts-ignore ")
+            || directive_head.starts_with("@ts-ignore\t")
+            || directive_head.starts_with("@ts-ignore:")
+            || directive_head.starts_with("@ts-ignore*")
+        {
             violations.push(CodeViolation {
                 rule_id: "TS_IGNORE_DIRECTIVE".to_string(),
                 severity: "warning".to_string(),
@@ -773,13 +828,23 @@ pub(super) fn check_ast_rules(
 
     match lang {
         "rust" => {
+            if rust_block_has_inner_cfg_test(root, src) {
+                return Vec::new();
+            }
             let (file_u, file_e) = rust_file_inner_allow_flags(root, src);
             walk_rust_ast_rules(root, src, file, file_u, file_e, &mut violations);
         }
         "python" => {
-            let has_requests = imports
-                .iter()
-                .any(|imp| imp.contains("import requests") || imp.contains("from requests"));
+            // Exact word-boundary match so `import requests_cache` / `from requests_mock` do NOT match `requests`!
+            let has_requests = imports.iter().any(|imp| {
+                let words: Vec<&str> = imp
+                    .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .filter(|w| !w.is_empty())
+                    .collect();
+                words
+                    .windows(2)
+                    .any(|w| (w[0] == "import" || w[0] == "from") && w[1] == "requests")
+            });
             walk_python_ast_rules(root, src, file, has_requests, &mut violations);
         }
         "go" => {

@@ -1991,26 +1991,45 @@ fn qualify_brace_name(enclosing_class: Option<&str>, raw_name: &str) -> String {
     }
 }
 
+fn is_rust_cfg_test_attr_str(attr_txt: &str) -> bool {
+    let compact: String = attr_txt.chars().filter(|c| !c.is_whitespace()).collect();
+    let norm = compact
+        .strip_prefix("#![")
+        .or_else(|| compact.strip_prefix("#["))
+        .unwrap_or(&compact);
+    norm == "cfg(test)]"
+        || norm.starts_with("cfg(all(test,")
+        || (norm.starts_with("cfg(all(") && (norm.contains(",test)") || norm.contains(",test,")))
+}
+
 fn has_rust_cfg_test_attribute(node: Node<'_>, content: &str) -> bool {
     let mut prev = node.prev_sibling();
     while let Some(sib) = prev {
         let k = sib.kind();
         if k == "attribute_item" {
-            let compact: String = node_text(sib, content)
-                .chars()
-                .filter(|c| !c.is_whitespace())
-                .collect();
-            if compact == "#[cfg(test)]"
-                || compact.starts_with("#[cfg(all(test,")
-                || (compact.starts_with("#[cfg(all(")
-                    && (compact.contains(",test)") || compact.contains(",test,")))
-            {
+            if is_rust_cfg_test_attr_str(node_text(sib, content)) {
                 return true;
             }
         } else if !matches!(k, "line_comment" | "block_comment") {
             break;
         }
         prev = sib.prev_sibling();
+    }
+    // Also honor `#![cfg(test)]` inner attributes on file root or `mod_item` bodies
+    if matches!(node.kind(), "source_file" | "mod_item") {
+        let check_node = if node.kind() == "mod_item" {
+            node.child_by_field_name("body").unwrap_or(node)
+        } else {
+            node
+        };
+        let mut c = check_node.walk();
+        for ch in check_node.named_children(&mut c) {
+            if ch.kind() == "inner_attribute_item"
+                && is_rust_cfg_test_attr_str(node_text(ch, content))
+            {
+                return true;
+            }
+        }
     }
     false
 }

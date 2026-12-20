@@ -173,14 +173,42 @@ fn check_explicit_spec_guards(
 fn is_platform_builtin_env_key(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();
     upper.starts_with("CARGO_")
-        || upper.starts_with("GO")
         || upper.starts_with("NODE_")
         || upper.starts_with("AWS_")
         || upper.starts_with("GITHUB_")
         || upper.starts_with("XDG_")
+        || upper.starts_with("GO_")
+        || upper.starts_with("CGO_")
+        || matches!(
+            upper.as_str(),
+            "GOOS"
+                | "GOARCH"
+                | "GOPATH"
+                | "GOROOT"
+                | "GOMOD"
+                | "GOMODCACHE"
+                | "GOCACHE"
+                | "GOPROXY"
+                | "GOFLAGS"
+                | "GO111MODULE"
+                | "GOENV"
+                | "GOBIN"
+                | "GOTOOLCHAIN"
+                | "GOWORK"
+                | "GODEBUG"
+                | "GOMAXPROCS"
+                | "GONOSUMDB"
+                | "GOPRIVATE"
+                | "GONOPROXY"
+        )
 }
 
-fn env_read_line_has_fallback_default(content: &str, line_1based: usize, key: &str, lang: &str) -> bool {
+fn env_read_line_has_fallback_default(
+    content: &str,
+    line_1based: usize,
+    key: &str,
+    lang: &str,
+) -> bool {
     let lines: Vec<&str> = content.lines().collect();
     let Some(&line) = lines.get(line_1based.saturating_sub(1)) else {
         return false;
@@ -188,8 +216,12 @@ fn env_read_line_has_fallback_default(content: &str, line_1based: usize, key: &s
     let trimmed = line.trim();
     match lang {
         "python" => {
-            // `os.getenv("KEY", default)` or `os.environ.get("KEY", default)`
-            if let Some(pos) = line.find(key) {
+            // Only treat 2nd argument inside `getenv("KEY", default)` or `.get("KEY", default)` as a fallback!
+            // Never trigger on `call(os.environ["KEY"], timeout=5)`.
+            let is_get_call = trimmed.contains("getenv(") || trimmed.contains(".get(");
+            if is_get_call
+                && let Some(pos) = line.find(key)
+            {
                 let after = &line[pos + key.len()..];
                 if let Some(paren_end) = after.find(')') {
                     if after[..paren_end].contains(',') {
@@ -202,19 +234,42 @@ fn env_read_line_has_fallback_default(content: &str, line_1based: usize, key: &s
             trimmed.contains(" or ")
         }
         "typescript" | "javascript" => {
-            trimmed.contains("??")
-                || trimmed.contains("||")
-                || (trimmed.contains(key) && trimmed.contains('='))
+            if trimmed.contains("??") || trimmed.contains("||") {
+                return true;
+            }
+            // Only match destructuring default `{ KEY = "default" } = process.env` (NEVER `const x = process.env.KEY;`)
+            if let Some(open_b) = trimmed.find('{')
+                && let Some(close_b) = trimmed.find('}')
+                && open_b < close_b
+                && let Some(kpos) = trimmed[open_b..close_b].find(key)
+            {
+                let after_key = trimmed[open_b + kpos + key.len()..close_b].trim_start();
+                if after_key.starts_with('=') {
+                    return true;
+                }
+            }
+            false
         }
-        "rust" => {
-            trimmed.contains(".unwrap_or") || trimmed.contains(".ok()")
-        }
+        "rust" => trimmed.contains(".unwrap_or") || trimmed.contains(".ok()"),
         "go" => {
             let next_line = lines.get(line_1based).copied().unwrap_or("").trim();
             next_line.contains("== \"\"") && next_line.starts_with("if ")
         }
         _ => false,
     }
+}
+
+fn find_import_line_1based(content: &str, imp: &str, forbid: &str) -> usize {
+    let imp_trimmed = imp.trim();
+    for (idx, line) in content.lines().enumerate() {
+        let lt = line.trim();
+        if (!imp_trimmed.is_empty() && lt.contains(imp_trimmed))
+            || contains_import_pkg(lt, forbid)
+        {
+            return idx + 1;
+        }
+    }
+    1
 }
 
 fn collect_monorepo_env_example_keys(repo_path: &Path, rel_file: &str) -> (bool, HashSet<String>) {
@@ -364,7 +419,10 @@ pub fn check_code_files_with_options(
 
         checked_files.push(norm.clone());
         let parsed = parse_source_content(&content, &norm, lang);
-        let file_changed = opts.changed_lines.and_then(|m| m.get(&norm));
+        let empty_changed_lines = HashSet::new();
+        let file_changed = opts
+            .changed_lines
+            .map(|m| m.get(&norm).unwrap_or(&empty_changed_lines));
 
         let file_risk = assess_file_risk_tier(repo_path, &norm, Some(&content), 0);
         if risk_rank(&file_risk) > risk_rank(&highest_risk) {
@@ -373,18 +431,19 @@ pub fn check_code_files_with_options(
 
         let mut file_violations: Vec<CodeViolation> = Vec::new();
 
-        // 1. LAYER_VIOLATION
+        // 1. LAYER_VIOLATION (using exact import line number for diff-hunk scoping)
         for layer in &cfg.architecture_layers {
             if layer.globs.iter().any(|g| glob_matches(g, &norm)) {
                 for imp in &parsed.imports {
                     for forbid in &layer.forbid_imports {
                         if contains_import_pkg(imp, forbid) {
+                            let imp_line = find_import_line_1based(&content, imp, forbid);
                             file_violations.push(CodeViolation {
                                 rule_id: "LAYER_VIOLATION".to_string(),
                                 severity: "error".to_string(),
                                 file: norm.clone(),
                                 symbol: None,
-                                line: Some(1),
+                                line: Some(imp_line),
                                 message: format!(
                                     "Layer `{}` forbids importing `{}` (matched `{}`): {}",
                                     layer.name, forbid, imp, layer.reason
@@ -642,14 +701,38 @@ pub fn check_code_files_with_options(
                 }
             }
 
-            // CALLER_SIGNATURE_BREAKAGE strictly for FREE functions with direct import verification
+            // CALLER_SIGNATURE_BREAKAGE strictly for FREE functions with direct import verification,
+            // honoring BOTH `rebut:ignore[CALLER_SIGNATURE_BREAKAGE]` on the caller file AND `changed_lines` diff scoping!
             let repo_callers = caller_repo_files
                 .get_or_insert_with(|| collect_caller_repo_files(repo_path));
+            let target_fn_changed = file_changed.is_none_or(|ch| {
+                (fn_span.start..=fn_span.end).any(|l| ch.contains(&l))
+            });
             let caller_breaks =
                 check_caller_signature_breakages(repo_callers, &norm, fn_span, lang);
-            if !caller_breaks.is_empty() {
+            for cb in caller_breaks {
+                let caller_content = repo_callers
+                    .iter()
+                    .find(|c| c.rel == cb.file)
+                    .map(|c| c.content.as_str());
+                if caller_content
+                    .is_some_and(|cc| is_line_suppressed(cc, cb.line, &cb.rule_id))
+                    || is_line_suppressed(&content, Some(fn_span.start), &cb.rule_id)
+                {
+                    continue;
+                }
+                if let Some(changed_map) = opts.changed_lines {
+                    let caller_line_changed = cb.line.is_some_and(|ln| {
+                        changed_map
+                            .get(&cb.file)
+                            .is_some_and(|s| s.contains(&ln))
+                    });
+                    if !target_fn_changed && !caller_line_changed {
+                        continue;
+                    }
+                }
                 highest_risk = "HIGH".to_string();
-                violations.extend(caller_breaks);
+                violations.push(cb);
             }
 
             // UNLOADED_BOUND_SKILL_ADVISORY

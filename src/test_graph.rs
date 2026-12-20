@@ -669,16 +669,19 @@ pub fn audit_test_file_regression(
                     | "TEST_ONLY_FOCUS_LOCK"
                     | "TEST_ATTRIBUTE_REMOVED"
                     | "TEST_DISABLED_OR_SKIPPED"
+                    | "TEST_ZERO_ASSERTIONS"
+                    | "TEST_ASSERTIONS_REMOVED"
+                    | "TEST_DUPLICATE_DEFINITION"
             ) {
                 // Skip if the target function belongs exclusively to a breaking-approved sibling
-                let fn_tail = di
+                let after_file = di
                     .target
-                    .rsplit("::")
-                    .next()
-                    .unwrap_or("")
-                    .split(':')
-                    .next()
-                    .unwrap_or("");
+                    .strip_prefix(&format!("{}::", norm_test))
+                    .unwrap_or(&di.target);
+                let fn_tail = match after_file.rsplit_once(':') {
+                    Some((lhs, rhs)) if rhs.chars().all(|c| c.is_ascii_digit()) => lhs,
+                    _ => after_file,
+                };
                 let old_body_opt = old_bodies_by_name.get(fn_tail).map(String::as_str);
                 let approved_only = !fn_tail.is_empty()
                     && approved_bindings.iter().any(|ab| {
@@ -828,10 +831,10 @@ pub fn unbind_test_json(
     source_file: Option<&str>,
 ) -> serde_json::Value {
     if let Some(role) = current_agent_role()
-        && matches!(role.as_str(), "coder" | "worker")
+        && !matches!(role.as_str(), "architect" | "planner")
     {
         let msg = format!(
-            "REBUT ROLE FIREWALL (`{}`): Coder/Worker may not unbind regression tests (`{}`).",
+            "REBUT ROLE FIREWALL (`{}`): Only `architect` or `planner` may unbind regression tests (`{}`).",
             role, target
         );
         crate::audit::record_audit_event(

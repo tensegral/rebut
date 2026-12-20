@@ -1036,6 +1036,13 @@ pub fn bind_skill_with_symbol(
         Ok(g) => g,
         Err(e) => return json!({ "status": "error", "message": e }),
     };
+    if persist_to_toml && crate::config::current_agent_role().is_some() {
+        return json!({
+            "status": "error",
+            "code": "PROTECTED_GOVERNANCE_PATH",
+            "message": "REBUT GOVERNANCE GUARD: `rebut.toml` is human-only; agents may bind skills in `docs/specs/skill_graph.json` without `--persist`.",
+        });
+    }
     let toml_cfg_opt = if persist_to_toml && norm_sym.is_none() {
         match RebutConfig::load_strict(repo_path) {
             Ok(c) => Some(c),
@@ -1168,7 +1175,10 @@ pub fn unbind_skill_with_symbol(
         Ok(g) => g,
         Err(e) => return json!({ "status": "error", "message": e }),
     };
-    let toml_cfg_opt = if norm_sym.is_none() && repo_path.join("rebut.toml").exists() {
+    let toml_cfg_opt = if norm_sym.is_none()
+        && crate::config::current_agent_role().is_none()
+        && repo_path.join("rebut.toml").exists()
+    {
         match RebutConfig::load_strict(repo_path) {
             Ok(c) => Some(c),
             Err(e) => {

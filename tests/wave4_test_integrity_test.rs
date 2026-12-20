@@ -464,3 +464,146 @@ fn test_w4_1_pre_tool_use_crlf_replace_all_fail_closed_and_inline_rust() {
         res_strip
     );
 }
+
+#[test]
+fn test_w4_1_audit_round1_c3_m1_m2_m3_m8_hardening() {
+    // C3: Duplicate Python test shadowing certified function
+    let temp = tempfile::tempdir().expect("tempdir");
+    let repo = temp.path();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("tests")).unwrap();
+    let src_code = "def calc(x):\n    return x * 2\n";
+    let test_v1 = "from src.calc import calc\n\ndef test_calc():\n    assert calc(2) == 4\n";
+    fs::write(repo.join("src/calc.py"), src_code).unwrap();
+    fs::write(repo.join("tests/test_calc.py"), test_v1).unwrap();
+    record_verified_test_binding(
+        repo,
+        "src/calc.py::FUNC:calc",
+        "src/calc.py",
+        "calc",
+        "tests/test_calc.py",
+        src_code,
+        test_v1,
+        "TITANIUM",
+        2,
+        2,
+        Some(1.0),
+    )
+    .expect("record");
+    let store = load_test_graph_store(repo);
+    let binding = &store.bindings[0];
+
+    let shadowed = format!("{}\ndef test_calc():\n    assert calc(2) == 4\n", test_v1);
+    let hyg = audit_test_file_hygiene("tests/test_calc.py", &shadowed);
+    assert!(
+        hyg.iter().any(|i| i.code == "TEST_DUPLICATE_DEFINITION" && i.severity == "error"),
+        "Duplicate test def must trigger TEST_DUPLICATE_DEFINITION: {:?}",
+        hyg
+    );
+    assert!(
+        binding_has_test_drift(binding, &shadowed),
+        "Duplicate shadowing certified test must trigger TEST_DRIFT_AFTER_VERIFY"
+    );
+
+    // M1: unconditional `if True: pytest.skip(...)` and `@pytest.mark.skipif(True)`
+    let m1_py = r#"
+import pytest
+
+@pytest.mark.skipif(True, reason="always")
+def test_skipif_true():
+    assert calc(1) == 2
+
+def test_if_true_skip():
+    if True:
+        pytest.skip("always")
+    assert calc(1) == 2
+"#;
+    let m1_issues = audit_test_file_hygiene("tests/test_m1.py", m1_py);
+    assert_eq!(
+        m1_issues
+            .iter()
+            .filter(|i| i.code == "TEST_UNCONDITIONAL_SKIP")
+            .count(),
+        2,
+        "Both skipif(True) and `if True: pytest.skip` must be caught: {:?}",
+        m1_issues
+    );
+
+    // M2: Rust `return; assert_eq!`, `let _res = catch_unwind`, Python `elif False:` & `except AssertionError: return`
+    let m2_rs = r#"
+#[test]
+fn test_dead_and_swallowed_rs() {
+    let _res = std::panic::catch_unwind(|| { panic!("boom"); });
+    return;
+    assert_eq!(compute(1), 2);
+}
+"#;
+    let m2_rs_issues = audit_test_file_hygiene("tests/m2_test.rs", m2_rs);
+    assert!(m2_rs_issues.iter().any(|i| i.code == "TEST_DEAD_ASSERTION"), "{:?}", m2_rs_issues);
+    assert!(m2_rs_issues.iter().any(|i| i.code == "TEST_SWALLOWED_ASSERTION"), "{:?}", m2_rs_issues);
+
+    let m2_py = r#"
+def test_elif_false_and_except_return():
+    if cond():
+        assert compute(1) == 2
+    elif False:
+        assert compute(2) == 4
+    try:
+        assert compute(3) == 6
+    except AssertionError:
+        return
+"#;
+    let m2_py_issues = audit_test_file_hygiene("tests/test_m2.py", m2_py);
+    assert!(m2_py_issues.iter().any(|i| i.code == "TEST_DEAD_ASSERTION"), "{:?}", m2_py_issues);
+    assert!(m2_py_issues.iter().any(|i| i.code == "TEST_SWALLOWED_ASSERTION"), "{:?}", m2_py_issues);
+
+    // M3: Rust `#![cfg(any())]`, `#[cfg_attr(test, ignore)]`, Python `__test__: bool = False`, GoogleTest `DISABLED_`, C++ `#if 0 ... #else`, JS `test.describe.only`
+    let base_rs = "#[test]\nfn test_ok() {\n    assert_eq!(compute(1), 2);\n}\n";
+    let prop_inner_cfg = "#![cfg(any())]\n#[test]\nfn test_ok() {\n    assert_eq!(compute(1), 2);\n}\n";
+    let rs_inner = audit_test_diff_regression("tests/rs_cfg_test.rs", Some(base_rs), Some(prop_inner_cfg), false, None, &[]);
+    assert!(rs_inner.iter().any(|i| i.code == "TEST_DISABLED_OR_SKIPPED"), "{:?}", rs_inner);
+
+    let prop_cfg_attr = "#[test]\n#[cfg_attr(test, ignore)]\nfn test_ok() {\n    assert_eq!(compute(1), 2);\n}\n";
+    let rs_cfg_attr = audit_test_diff_regression("tests/rs_cfg_test.rs", Some(base_rs), Some(prop_cfg_attr), false, None, &[]);
+    assert!(rs_cfg_attr.iter().any(|i| i.code == "TEST_DISABLED_OR_SKIPPED"), "{:?}", rs_cfg_attr);
+
+    let base_cpp = "TEST(MathSuite, AddsNumbers) {\n    EXPECT_EQ(add(1, 2), 3);\n}\n";
+    let prop_cpp_disabled = "TEST(MathSuite, DISABLED_AddsNumbers) {\n    EXPECT_EQ(add(1, 2), 3);\n}\n";
+    let cpp_dis = audit_test_diff_regression("tests/math_test.cpp", Some(base_cpp), Some(prop_cpp_disabled), false, None, &[]);
+    assert!(
+        cpp_dis.iter().any(|i| i.code == "TEST_DISABLED_OR_SKIPPED" && i.severity == "error"),
+        "GoogleTest TEST(Suite, DISABLED_Foo) must trigger TEST_DISABLED_OR_SKIPPED: {:?}",
+        cpp_dis
+    );
+
+    let cpp_else = "#if 0\n// old\n#else\nTEST(MathSuite, ActiveBranch) {\n    EXPECT_EQ(add(1, 2), 3);\n}\n#endif\n";
+    let cpp_else_issues = audit_test_file_hygiene("tests/active_test.cpp", cpp_else);
+    assert!(
+        cpp_else_issues.iter().all(|i| i.code != "TEST_UNCONDITIONAL_SKIP"),
+        "Active #else branch after #if 0 must NOT be marked skipped: {:?}",
+        cpp_else_issues
+    );
+
+    let js_focus = "test.describe.only('suite', () => { test('a', () => { expect(f(1)).toBe(2); }); });\n";
+    let js_focus_issues = audit_test_file_hygiene("tests/focus.test.ts", js_focus);
+    assert!(
+        js_focus_issues.iter().any(|i| i.code == "TEST_ONLY_FOCUS_LOCK"),
+        "{:?}",
+        js_focus_issues
+    );
+
+    // M8: Go TestMain exempted + Java comment does not fake @Test(expected=...)
+    let go_main = "package calc\nimport (\"os\"; \"testing\")\nfunc TestMain(m *testing.M) {\n    os.Exit(m.Run())\n}\n";
+    assert!(
+        audit_test_file_hygiene("calc_test.go", go_main).is_empty(),
+        "Go TestMain must be exempted from TEST_ZERO_ASSERTIONS"
+    );
+
+    let java_fake = "class T {\n    // expected = Exception.class\n    @Test\n    void testEmpty() {\n        int x = 1;\n    }\n}\n";
+    let java_issues = audit_test_file_hygiene("TTest.java", java_fake);
+    assert!(
+        java_issues.iter().any(|i| i.code == "TEST_ZERO_ASSERTIONS"),
+        "Comment mentioning `expected=` must not exempt Java @Test: {:?}",
+        java_issues
+    );
+}

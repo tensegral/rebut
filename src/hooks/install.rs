@@ -55,7 +55,7 @@ pub fn install_hooks(repo_path: &Path, target: &str) -> serde_json::Value {
                     hmap,
                     "PreToolUse",
                     json!({
-                        "matcher": "Read|Write|Edit|MultiEdit|Bash",
+                        "matcher": "Read|Write|Edit|MultiEdit|Bash|NotebookEdit|apply_patch|create_file|delete_file",
                         "hooks": [{ "type": "command", "command": "rebut hook run --event pre-tool --path ." }]
                     }),
                 );
@@ -63,7 +63,7 @@ pub fn install_hooks(repo_path: &Path, target: &str) -> serde_json::Value {
                     hmap,
                     "PostToolUse",
                     json!({
-                        "matcher": "Write|Edit|MultiEdit|Bash",
+                        "matcher": "Write|Edit|MultiEdit|Bash|NotebookEdit|apply_patch|create_file|delete_file",
                         "hooks": [{ "type": "command", "command": "rebut hook run --event post-tool --path ." }]
                     }),
                 );

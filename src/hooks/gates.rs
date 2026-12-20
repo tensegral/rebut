@@ -40,15 +40,32 @@ fn extract_proposed_full_test_content(
     };
     if let Some(c) = val["tool_input"]["content"]
         .as_str()
+        .or_else(|| val["tool_input"]["CodeContent"].as_str())
         .or_else(|| val["content"].as_str())
+        .or_else(|| val["CodeContent"].as_str())
     {
         return Ok(Some(crate::config::normalize_line_endings(c)));
     }
-    let has_single_edit = val["tool_input"]["old_string"].is_string()
-        || val["tool_input"]["old_text"].is_string()
-        || val["old_string"].is_string();
-    let has_multi_edits = val["tool_input"]["edits"].is_array() || val["edits"].is_array();
-    if !has_single_edit && !has_multi_edits {
+    let single_old = val["tool_input"]["old_string"]
+        .as_str()
+        .or_else(|| val["tool_input"]["old_text"].as_str())
+        .or_else(|| val["tool_input"]["old_str"].as_str())
+        .or_else(|| val["tool_input"]["TargetContent"].as_str())
+        .or_else(|| val["old_string"].as_str())
+        .or_else(|| val["old_str"].as_str());
+    let single_new = val["tool_input"]["new_string"]
+        .as_str()
+        .or_else(|| val["tool_input"]["new_text"].as_str())
+        .or_else(|| val["tool_input"]["new_str"].as_str())
+        .or_else(|| val["tool_input"]["ReplacementContent"].as_str())
+        .or_else(|| val["new_string"].as_str())
+        .or_else(|| val["new_str"].as_str());
+    let multi_edits = val["tool_input"]["edits"]
+        .as_array()
+        .or_else(|| val["tool_input"]["ReplacementChunks"].as_array())
+        .or_else(|| val["edits"].as_array());
+
+    if single_old.is_none() && single_new.is_none() && multi_edits.is_none() {
         return Ok(None);
     }
 
@@ -61,20 +78,12 @@ fn extract_proposed_full_test_content(
     };
     let mut disk = crate::config::normalize_line_endings(&disk_raw);
 
-    if let (Some(old_s), Some(new_s)) = (
-        val["tool_input"]["old_string"]
-            .as_str()
-            .or_else(|| val["tool_input"]["old_text"].as_str())
-            .or_else(|| val["old_string"].as_str()),
-        val["tool_input"]["new_string"]
-            .as_str()
-            .or_else(|| val["tool_input"]["new_text"].as_str())
-            .or_else(|| val["new_string"].as_str()),
-    ) {
+    if let (Some(old_s), Some(new_s)) = (single_old, single_new) {
         let old_norm = crate::config::normalize_line_endings(old_s);
         let new_norm = crate::config::normalize_line_endings(new_s);
         let replace_all = val["tool_input"]["replace_all"]
             .as_bool()
+            .or_else(|| val["tool_input"]["AllowMultiple"].as_bool())
             .or_else(|| val["replace_all"].as_bool())
             .unwrap_or(false);
         if old_norm.is_empty() || !disk.contains(&old_norm) {
@@ -91,10 +100,7 @@ fn extract_proposed_full_test_content(
         return Ok(Some(disk));
     }
 
-    if let Some(edits) = val["tool_input"]["edits"]
-        .as_array()
-        .or_else(|| val["edits"].as_array())
-    {
+    if let Some(edits) = multi_edits {
         if edits.is_empty() {
             return Err(format!(
                 "Empty `edits` array targeting test file `{}` (fail-closed).",
@@ -103,8 +109,16 @@ fn extract_proposed_full_test_content(
         }
         for (idx, ed) in edits.iter().enumerate() {
             let (Some(old_s), Some(new_s)) = (
-                ed["old_string"].as_str().or_else(|| ed["old_text"].as_str()),
-                ed["new_string"].as_str().or_else(|| ed["new_text"].as_str()),
+                ed["old_string"]
+                    .as_str()
+                    .or_else(|| ed["old_text"].as_str())
+                    .or_else(|| ed["old_str"].as_str())
+                    .or_else(|| ed["TargetContent"].as_str()),
+                ed["new_string"]
+                    .as_str()
+                    .or_else(|| ed["new_text"].as_str())
+                    .or_else(|| ed["new_str"].as_str())
+                    .or_else(|| ed["ReplacementContent"].as_str()),
             ) else {
                 return Err(format!(
                     "Malformed edit entry #{} targeting test file `{}` (fail-closed).",
@@ -116,6 +130,7 @@ fn extract_proposed_full_test_content(
             let new_norm = crate::config::normalize_line_endings(new_s);
             let replace_all = ed["replace_all"]
                 .as_bool()
+                .or_else(|| ed["AllowMultiple"].as_bool())
                 .or_else(|| val["tool_input"]["replace_all"].as_bool())
                 .unwrap_or(false);
             if old_norm.is_empty() || !disk.contains(&old_norm) {
@@ -737,7 +752,7 @@ pub(super) fn collect_unverified_modified_function_cmds(
                 };
                 match grade {
                     "TITANIUM" => !has_non_qualifying_current_binding,
-                    "SILVER" => !has_non_qualifying_current_binding,
+                    "SILVER" => in_test_graph && !has_non_qualifying_current_binding,
                     "NO_MUTANTS" => {
                         !has_non_qualifying_current_binding
                             && crate::models::is_proof_qualifying(
@@ -762,7 +777,7 @@ pub(super) fn collect_unverified_modified_function_cmds(
                 }
                 match s.verification_state.as_str() {
                     "TITANIUM_VERIFIED" => !has_non_qualifying_current_binding,
-                    "SILVER_VERIFIED" => !has_non_qualifying_current_binding,
+                    "SILVER_VERIFIED" => in_test_graph && !has_non_qualifying_current_binding,
                     "NO_MUTANTS_VERIFIED" => {
                         !has_non_qualifying_current_binding
                             && crate::models::is_proof_qualifying(
@@ -913,7 +928,10 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                 || is_patch_tool
                 || tool_l.contains("create_file")
                 || is_delete
-                || tool_l.contains("replace");
+                || tool_l.contains("replace")
+                || tool_l.contains("rename")
+                || tool_l.contains("move")
+                || tool_l.contains("copy");
 
             // Check any additional paths inside multi-file `apply_patch` payloads first
             if is_write {
@@ -987,7 +1005,14 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                     "Governance files are human-only and cannot be modified by agent patches.",
                                 );
                             }
-                            if crate::test_graph::is_registered_test_file(repo_path, &ep) {
+                            let ep_is_test = is_test_file_path(&ep)
+                                || crate::test_graph::is_registered_test_file(repo_path, &ep);
+                            let ep_has_inline_rust = ep.to_ascii_lowercase().ends_with(".rs")
+                                && read_bounded_source_file(&repo_path.join(&ep)).is_some_and(|b| {
+                                    !crate::test_integrity::extract_rust_inline_test_cases(&b, &ep)
+                                        .is_empty()
+                                });
+                            if is_patch_tool && (ep_is_test || ep_has_inline_rust) {
                                 return HookOutcome::block(
                                     repo_path,
                                     "OPAQUE_TEST_PATCH_BLOCK",
@@ -996,10 +1021,25 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                     agent_role.as_deref(),
                                     Some(&ep),
                                     format!(
-                                        "REBUT REGISTERED TEST GUARD: Opaque patch targeting certified test file `{}` is blocked (fail-closed).",
+                                        "REBUT TEST INTEGRITY GUARD: Opaque `{}` targeting test/inline-test file `{}` is blocked (fail-closed).",
+                                        tool_name, ep
+                                    ),
+                                    "Edit test files with Write/Edit tools providing explicit content/old_string/new_string so AST anti-tamper validation runs.",
+                                );
+                            }
+                            if !is_patch_tool && crate::test_graph::is_registered_test_file(repo_path, &ep) {
+                                return HookOutcome::block(
+                                    repo_path,
+                                    "OPAQUE_TEST_PATCH_BLOCK",
+                                    "REGRESSION_TEST_DROPPED",
+                                    "PreToolUse",
+                                    agent_role.as_deref(),
+                                    Some(&ep),
+                                    format!(
+                                        "REBUT REGISTERED TEST GUARD: Multi-file edit targeting certified test file `{}` is blocked (fail-closed).",
                                         ep
                                     ),
-                                    "Edit certified test files with Edit/Write tools so AST anti-tamper validation runs.",
+                                    "Edit certified test files individually with Write/Edit tools so AST anti-tamper validation runs.",
                                 );
                             }
                             if let Some(ref role) = agent_role {
@@ -1234,11 +1274,7 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                 "Provide a valid full-file write or matching old_string/new_string edit so AST anti-tamper checks can run.",
                             );
                         }
-                        Ok(None)
-                            if is_patch_tool
-                                && (crate::test_graph::is_registered_test_file(repo_path, &rel_file)
-                                    || repo_path.join(&rel_file).is_file()) =>
-                        {
+                        Ok(None) if is_patch_tool || is_delete => {
                             return HookOutcome::block(
                                 repo_path,
                                 "OPAQUE_TEST_PATCH_BLOCK",
@@ -1247,7 +1283,7 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                 agent_role.as_deref(),
                                 Some(&rel_file),
                                 format!(
-                                    "REBUT ADDITIVE REGRESSION GUARD BLOCKED `{}` (FAIL-CLOSED): Opaque `{}` edits on test files cannot be AST-verified.",
+                                    "REBUT ADDITIVE REGRESSION GUARD BLOCKED `{}` (FAIL-CLOSED): Opaque `{}` edits on test files (new or existing) cannot be AST-verified.",
                                     rel_file, tool_name
                                 ),
                                 "Use Write or Edit with explicit content/old_string/new_string on test files.",
@@ -1288,28 +1324,43 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                     rel_file,
                                     lines.join("\n")
                                 );
-                                crate::audit::record_audit_event_with_role(
+                                let mut outcome = HookOutcome::block(
                                     repo_path,
-                                    "HOOK_BLOCKED",
+                                    "TEST_INTEGRITY_REGRESSION_BLOCK",
+                                    "REGRESSION_TEST_DROPPED",
+                                    "PreToolUse",
                                     agent_role.as_deref(),
                                     Some(&rel_file),
-                                    None,
-                                    &msg,
-                                    Some(json!({ "code": "REGRESSION_TEST_DROPPED", "hook_event": "PreToolUse" })),
+                                    msg,
+                                    "Fix all test integrity/anti-tamper violations before editing the test file.",
                                 );
-                                return HookOutcome {
-                                    exit_code: 2,
-                                    stdout_json: Some(json!({
-                                        "decision": "block",
-                                        "code": "REGRESSION_TEST_DROPPED",
-                                        "reason": msg,
-                                        "issues": reg_issues,
-                                    })),
-                                    stderr_msg: Some(msg),
-                                };
+                                if let Some(ref mut v) = outcome.stdout_json {
+                                    v["issues"] = json!(reg_issues);
+                                }
+                                return outcome;
                             }
                         }
-                        Ok(None) => {}
+                        Ok(None) => {
+                            // Fail-closed for opaque write schemas (e.g. unknown fields targeting a registered/existing test file)
+                            if crate::test_graph::is_registered_test_file(repo_path, &rel_file)
+                                || tool_l.contains("rename")
+                                || tool_l.contains("move")
+                            {
+                                return HookOutcome::block(
+                                    repo_path,
+                                    "UNRESOLVABLE_TEST_WRITE",
+                                    "REGRESSION_TEST_DROPPED",
+                                    "PreToolUse",
+                                    agent_role.as_deref(),
+                                    Some(&rel_file),
+                                    format!(
+                                        "REBUT ADDITIVE REGRESSION GUARD BLOCKED `{}` (FAIL-CLOSED): `{}` provided no verifiable test content.",
+                                        rel_file, tool_name
+                                    ),
+                                    "Use Write/Edit with explicit content or old_string/new_string.",
+                                );
+                            }
+                        }
                     }
                 }
                 return HookOutcome {
@@ -1325,30 +1376,36 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                 let has_disk_inline = disk_baseline.as_deref().is_some_and(|b| {
                     !crate::test_integrity::extract_rust_inline_test_cases(b, &rel_file).is_empty()
                 });
+                if has_disk_inline && (is_patch_tool || is_delete) {
+                    return HookOutcome::block(
+                        repo_path,
+                        "OPAQUE_INLINE_RUST_TEST_PATCH_BLOCK",
+                        "REGRESSION_TEST_DROPPED",
+                        "PreToolUse",
+                        agent_role.as_deref(),
+                        Some(&rel_file),
+                        format!(
+                            "REBUT INLINE RUST TEST GUARD BLOCKED `{}` (FAIL-CLOSED): Opaque `{}` on a Rust file containing inline `#[test]` cases cannot be AST-verified.",
+                            rel_file, tool_name
+                        ),
+                        "Use Write/Edit with explicit content or old_string/new_string.",
+                    );
+                }
                 match extract_proposed_full_test_content(repo_path, &rel_file, stdin_payload) {
                     Err(err_reason) if has_disk_inline => {
-                        let msg = format!(
-                            "REBUT INLINE RUST TEST GUARD BLOCKED `{}` (FAIL-CLOSED): {}",
-                            rel_file, err_reason
-                        );
-                        crate::audit::record_audit_event_with_role(
+                        return HookOutcome::block(
                             repo_path,
-                            "HOOK_BLOCKED",
+                            "UNRESOLVABLE_INLINE_RUST_TEST_EDIT",
+                            "REGRESSION_TEST_DROPPED",
+                            "PreToolUse",
                             agent_role.as_deref(),
                             Some(&rel_file),
-                            None,
-                            &msg,
-                            Some(json!({ "code": "REGRESSION_TEST_DROPPED", "hook_event": "PreToolUse" })),
+                            format!(
+                                "REBUT INLINE RUST TEST GUARD BLOCKED `{}` (FAIL-CLOSED): {}",
+                                rel_file, err_reason
+                            ),
+                            "Provide matching old_string/new_string or full file content so inline Rust test integrity can be verified.",
                         );
-                        return HookOutcome {
-                            exit_code: 2,
-                            stdout_json: Some(json!({
-                                "decision": "block",
-                                "code": "REGRESSION_TEST_DROPPED",
-                                "reason": msg,
-                            })),
-                            stderr_msg: Some(msg),
-                        };
                     }
                     Ok(Some(proposed_full)) => {
                         let has_prop_inline = !crate::test_integrity::extract_rust_inline_test_cases(
@@ -1379,27 +1436,37 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                     rel_file,
                                     lines.join("\n")
                                 );
-                                crate::audit::record_audit_event_with_role(
+                                let mut outcome = HookOutcome::block(
                                     repo_path,
-                                    "HOOK_BLOCKED",
+                                    "INLINE_RUST_TEST_REGRESSION_BLOCK",
+                                    "REGRESSION_TEST_DROPPED",
+                                    "PreToolUse",
                                     agent_role.as_deref(),
                                     Some(&rel_file),
-                                    None,
-                                    &msg,
-                                    Some(json!({ "code": "REGRESSION_TEST_DROPPED", "hook_event": "PreToolUse" })),
+                                    msg,
+                                    "Restore inline Rust `#[test]` attributes and assertions before editing.",
                                 );
-                                return HookOutcome {
-                                    exit_code: 2,
-                                    stdout_json: Some(json!({
-                                        "decision": "block",
-                                        "code": "REGRESSION_TEST_DROPPED",
-                                        "reason": msg,
-                                        "issues": inline_issues,
-                                    })),
-                                    stderr_msg: Some(msg),
-                                };
+                                if let Some(ref mut v) = outcome.stdout_json {
+                                    v["issues"] = json!(inline_issues);
+                                }
+                                return outcome;
                             }
                         }
+                    }
+                    Ok(None) if has_disk_inline => {
+                        return HookOutcome::block(
+                            repo_path,
+                            "UNRESOLVABLE_INLINE_RUST_TEST_EDIT",
+                            "REGRESSION_TEST_DROPPED",
+                            "PreToolUse",
+                            agent_role.as_deref(),
+                            Some(&rel_file),
+                            format!(
+                                "REBUT INLINE RUST TEST GUARD BLOCKED `{}` (FAIL-CLOSED): `{}` provided no verifiable content for file containing inline `#[test]` cases.",
+                                rel_file, tool_name
+                            ),
+                            "Use Write/Edit with explicit content or old_string/new_string.",
+                        );
                     }
                     _ => {}
                 }

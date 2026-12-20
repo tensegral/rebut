@@ -481,14 +481,27 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                     args["reason"].as_str(),
                 ),
                 "remove" => remove_skill_from_graph(repo_path, sid),
-                "bind" => bind_skill_with_symbol(
-                    repo_path,
-                    sid,
-                    target,
-                    sym,
-                    args["persist"].as_bool().unwrap_or(false),
-                    args["reason"].as_str(),
-                ),
+                "bind" => {
+                    let persist = args["persist"].as_bool().unwrap_or(false);
+                    if persist && resolved_role.is_some() {
+                        return mcp_role_block(
+                            repo_path,
+                            resolved_role.as_deref().unwrap_or("agent"),
+                            "rebut_manage_skill_graph:bind:persist",
+                            Some("rebut.toml"),
+                            sym,
+                            "REBUT GOVERNANCE GUARD: `rebut.toml` is human-only; omit `persist: true` when binding skills via agent MCP.".to_string(),
+                        );
+                    }
+                    bind_skill_with_symbol(
+                        repo_path,
+                        sid,
+                        target,
+                        sym,
+                        persist,
+                        args["reason"].as_str(),
+                    )
+                }
                 "unbind" => unbind_skill_with_symbol(repo_path, sid, target, sym),
                 "create" => create_micro_skill_with_symbol(
                     repo_path,
@@ -525,6 +538,17 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                     ),
                 );
             }
+            let persist = args["persist"].as_bool().unwrap_or(false);
+            if action != "unbind" && persist && resolved_role.is_some() {
+                return mcp_role_block(
+                    repo_path,
+                    resolved_role.as_deref().unwrap_or("agent"),
+                    "rebut_bind_skill:persist",
+                    Some("rebut.toml"),
+                    sym,
+                    "REBUT GOVERNANCE GUARD: `rebut.toml` is human-only; omit `persist: true` when binding skills via agent MCP.".to_string(),
+                );
+            }
             let res = if action == "unbind" {
                 unbind_skill_with_symbol(repo_path, sid, target, sym)
             } else {
@@ -533,7 +557,7 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                     sid,
                     target,
                     sym,
-                    args["persist"].as_bool().unwrap_or(false),
+                    persist,
                     args["reason"].as_str(),
                 )
             };

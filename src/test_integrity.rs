@@ -343,14 +343,29 @@ fn is_conditional_skip_guard(cond_text: &str) -> bool {
 
 fn is_dead_false_condition(node: Node<'_>, src: &[u8]) -> bool {
     let txt = normalize_expr_for_eq(node_text(node, src));
-    matches!(txt.as_str(), "False" | "false" | "0")
+    matches!(
+        txt.as_str(),
+        "False" | "false" | "0" | "None" | "null" | "not True" | "!true" | "0 == 1" | "1 == 0"
+    )
 }
 
 fn is_statement_terminating(node: Node<'_>, lang: &str) -> bool {
     let k = node.kind();
     match lang {
         "python" => matches!(k, "return_statement" | "raise_statement"),
-        "rust" => matches!(k, "return_expression"),
+        "rust" => {
+            if k == "return_expression" {
+                return true;
+            }
+            // In tree-sitter-rust, `return;` inside a block is an `expression_statement` wrapping `return_expression`!
+            if k == "expression_statement" {
+                let mut c = node.walk();
+                return node
+                    .named_children(&mut c)
+                    .any(|ch| ch.kind() == "return_expression");
+            }
+            false
+        }
         "go" => matches!(k, "return_statement"),
         "javascript" | "typescript" | "tsx" => {
             matches!(k, "return_statement" | "throw_statement")
@@ -571,14 +586,18 @@ fn check_js_ts_expect_chain(
                             }
                         }
                         "toBeFalsy" => {
-                            if matches!(lhs.as_str(), "false" | "0" | "null" | "undefined" | "\"\"")
-                            {
+                            if matches!(
+                                lhs.as_str(),
+                                "false" | "0" | "null" | "undefined" | "\"\"" | "''" | "``"
+                            ) {
                                 is_taut = true;
                             }
                         }
                         "toBeDefined"
                             if matches!(lhs.as_str(), "true" | "false" | "1" | "0")
-                                || (lhs.starts_with('"') && lhs.ends_with('"')) =>
+                                || (lhs.starts_with('"') && lhs.ends_with('"'))
+                                || (lhs.starts_with('\'') && lhs.ends_with('\''))
+                                || (lhs.starts_with('`') && lhs.ends_with('`')) =>
                         {
                             is_taut = true;
                         }
@@ -640,7 +659,7 @@ fn check_python_try_swallows_assertion(node: Node<'_>, src: &[u8], audit: &mut B
         }
         if ch.kind() == "except_clause" {
             let clause_txt = node_text(ch, src);
-            let mut is_assertion_handler = clause_txt.contains("AssertionError");
+            let is_assertion_handler = clause_txt.contains("AssertionError");
             let mut is_broad_handler = false;
             let header_line = clause_txt.lines().next().unwrap_or("").trim();
             if header_line == "except:"
@@ -650,7 +669,7 @@ fn check_python_try_swallows_assertion(node: Node<'_>, src: &[u8], audit: &mut B
                 is_broad_handler = true;
             }
             if is_assertion_handler || (is_broad_handler && try_has_assert) {
-                // Check if except block body is only pass / ellipsis / comment
+                // Check if except block body swallows assertion failure (`pass`/`...`, or for `AssertionError`: `return`/`continue`/no `raise`)
                 let mut hcursor = ch.walk();
                 for hch in ch.named_children(&mut hcursor) {
                     if hch.kind() == "block" {
@@ -659,14 +678,29 @@ fn check_python_try_swallows_assertion(node: Node<'_>, src: &[u8], audit: &mut B
                             .named_children(&mut bcursor)
                             .filter(|n| n.kind() != "comment")
                             .collect();
-                        let swallows = !stmts.is_empty()
+                        let swallows_noop = !stmts.is_empty()
                             && stmts.iter().all(|st| {
                                 st.kind() == "pass_statement"
                                     || (st.kind() == "expression_statement"
                                         && node_text(*st, src).trim() == "...")
                             });
-                        if swallows {
-                            is_assertion_handler = true;
+                        let swallows_assert_err = is_assertion_handler
+                            && !stmts.is_empty()
+                            && !stmts.iter().any(|st| {
+                                st.kind() == "raise_statement"
+                                    || node_text(*st, src).contains("pytest.fail")
+                                    || node_text(*st, src).contains("self.fail")
+                            })
+                            && stmts.iter().all(|st| {
+                                matches!(
+                                    st.kind(),
+                                    "pass_statement"
+                                        | "return_statement"
+                                        | "continue_statement"
+                                        | "expression_statement"
+                                )
+                            });
+                        if swallows_noop || swallows_assert_err {
                             audit.swallowed_assertions.push((
                                 ch.start_position().row + 1,
                                 header_line.to_string(),
@@ -675,7 +709,6 @@ fn check_python_try_swallows_assertion(node: Node<'_>, src: &[u8], audit: &mut B
                     }
                 }
             }
-            let _ = is_assertion_handler;
         }
     }
 }
@@ -724,8 +757,8 @@ fn walk_body_node(
         return;
     }
 
-    // Handle dead `if false` branches & conditional skip guards
-    if matches!(k, "if_statement" | "if_expression") {
+    // Handle dead `if false` / `elif False:` branches & conditional platform skip guards (NEVER exempt `if True:`!)
+    if matches!(k, "if_statement" | "if_expression" | "elif_clause") {
         let cond_node = node.child_by_field_name("condition");
         let cond_dead = cond_node.is_some_and(|c| is_dead_false_condition(c, src));
         let cond_is_platform_guard =
@@ -735,16 +768,20 @@ fn walk_body_node(
             let is_consequence = node
                 .child_by_field_name("consequence")
                 .is_some_and(|c| c.id() == ch.id());
-            let is_else = matches!(ch.kind(), "else_clause" | "elif_clause");
+            let is_elif = ch.kind() == "elif_clause";
+            let is_else = ch.kind() == "else_clause";
             if cond_dead && is_consequence {
                 walk_body_node(ch, src, lang, true, in_conditional_if, audit);
+            } else if is_elif {
+                // Recurse into elif_clause so its own condition is checked for `elif False:`!
+                walk_body_node(ch, src, lang, in_dead_branch, in_conditional_if, audit);
             } else if is_consequence || is_else {
                 walk_body_node(
                     ch,
                     src,
                     lang,
                     in_dead_branch,
-                    in_conditional_if || cond_is_platform_guard || !cond_dead,
+                    in_conditional_if || cond_is_platform_guard,
                     audit,
                 );
             } else {
@@ -781,7 +818,10 @@ fn walk_body_node(
                     .map(|n| node_text(n, src).trim())
                     .unwrap_or("");
                 let line = node.start_position().row + 1;
-                if (func_txt == "pytest.skip" || func_txt == "unittest.SkipTest")
+                if (func_txt == "pytest.skip"
+                    || func_txt == "pytest.xfail"
+                    || func_txt == "unittest.SkipTest"
+                    || func_txt.ends_with(".skipTest"))
                     && !in_conditional_if
                     && !in_dead_branch
                 {
@@ -851,12 +891,27 @@ fn walk_body_node(
                     .unwrap_or("");
                 let line = node.start_position().row + 1;
                 if func_txt.ends_with("catch_unwind") {
-                    // Check if result of catch_unwind is discarded (expression_statement or `let _ = catch_unwind(...)`)
-                    let parent_kind = node.parent().map(|p| p.kind()).unwrap_or("");
-                    let parent_txt = node.parent().map(|p| node_text(p, src).trim()).unwrap_or("");
+                    // Detect discarded `catch_unwind(...)`, `let _res = catch_unwind(...)`, `catch_unwind(...).ok();`, or `drop(catch_unwind(...))`
+                    let parent = node.parent();
+                    let parent_kind = parent.map(|p| p.kind()).unwrap_or("");
+                    let parent_txt = parent.map(|p| node_text(p, src).trim()).unwrap_or("");
+                    let grand_kind = parent.and_then(|p| p.parent()).map(|g| g.kind()).unwrap_or("");
+                    let grand_txt = parent
+                        .and_then(|p| p.parent())
+                        .map(|g| node_text(g, src).trim())
+                        .unwrap_or("");
+                    let is_underscore_let = parent_kind == "let_declaration"
+                        && parent
+                            .and_then(|p| p.child_by_field_name("pattern"))
+                            .is_some_and(|pat| node_text(pat, src).trim().starts_with('_'));
+                    let is_ok_discard = parent_kind == "field_expression"
+                        && parent_txt.ends_with(".ok")
+                        && grand_kind == "call_expression";
+                    let is_drop_call = parent_kind == "arguments" && grand_txt.starts_with("drop(");
                     if parent_kind == "expression_statement"
-                        || (parent_kind == "let_declaration"
-                            && parent_txt.starts_with("let _ ="))
+                        || is_underscore_let
+                        || is_ok_discard
+                        || is_drop_call
                     {
                         audit
                             .swallowed_assertions
@@ -885,6 +940,15 @@ fn walk_body_node(
                     .map(|n| node_text(n, src).trim())
                     .unwrap_or("");
                 let line = node.start_position().row + 1;
+                if matches!(func_txt, "test.skip" | "it.skip" | "test.fixme" | "it.fixme")
+                    && !in_conditional_if
+                    && !in_dead_branch
+                {
+                    audit
+                        .unconditional_skips
+                        .push((line, node_text(node, src).trim().to_string()));
+                    return;
+                }
                 if func_txt == "assert" || is_assert_helper_name(func_txt) {
                     if in_dead_branch {
                         audit
@@ -967,8 +1031,41 @@ fn walk_body_node(
                             .dead_assertions
                             .push((line, node_text(node, src).trim().to_string()));
                     } else {
-                        audit.assertion_count += 1;
-                        audit.has_real_assertions = true;
+                        // Catch Go testify tautologies: `assert.True(t, true)`, `require.True(t, true)`, `assert.Equal(t, x, x)`
+                        let args_txt = node
+                            .child_by_field_name("arguments")
+                            .map(|a| {
+                                let t = node_text(a, src).trim();
+                                t.strip_prefix('(')
+                                    .and_then(|s| s.strip_suffix(')'))
+                                    .unwrap_or(t)
+                            })
+                            .unwrap_or("");
+                        let args = split_top_level_comma_args(args_txt);
+                        let is_taut = match leaf {
+                            "True" if func_txt.starts_with("assert.") || func_txt.starts_with("require.") => {
+                                args.get(1)
+                                    .is_some_and(|a| matches!(normalize_expr_for_eq(a).as_str(), "true" | "!false"))
+                            }
+                            "False" if func_txt.starts_with("assert.") || func_txt.starts_with("require.") => {
+                                args.get(1)
+                                    .is_some_and(|a| normalize_expr_for_eq(a) == "false")
+                            }
+                            "Equal" if func_txt.starts_with("assert.") || func_txt.starts_with("require.") => {
+                                args.len() >= 3
+                                    && !args[1].is_empty()
+                                    && normalize_expr_for_eq(&args[1]) == normalize_expr_for_eq(&args[2])
+                            }
+                            _ => false,
+                        };
+                        if is_taut {
+                            audit
+                                .tautologies
+                                .push((line, node_text(node, src).trim().to_string()));
+                        } else {
+                            audit.assertion_count += 1;
+                            audit.has_real_assertions = true;
+                        }
                     }
                     return;
                 }
@@ -1177,17 +1274,23 @@ fn is_rust_test_attr(attr: &str) -> bool {
 
 fn rust_skip_attr_marker(attr: &str) -> Option<&'static str> {
     let compact: String = attr.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact == "#[ignore]" || compact.starts_with("#[ignore=") || compact.starts_with("#[ignore(")
-    {
+    let norm = compact
+        .strip_prefix("#![")
+        .or_else(|| compact.strip_prefix("#["))
+        .unwrap_or(&compact);
+    if norm == "ignore]" || norm.starts_with("ignore=") || norm.starts_with("ignore(") {
         return Some("#[ignore]");
     }
-    if compact.starts_with("#[cfg(any())]") {
+    if norm.starts_with("cfg_attr(") && norm.contains(",ignore") {
+        return Some("#[cfg_attr(..., ignore)]");
+    }
+    if norm.starts_with("cfg(any())]") {
         return Some("#[cfg(any())]");
     }
-    if compact.starts_with("#[cfg(not(test))]") {
+    if norm.starts_with("cfg(not(test))]") {
         return Some("#[cfg(not(test))]");
     }
-    if compact.starts_with("#[cfg(feature=") {
+    if norm.starts_with("cfg(feature=") || (norm.starts_with("cfg(") && norm.contains("feature=")) {
         return Some("#[cfg(feature=...)]");
     }
     None
@@ -1202,11 +1305,35 @@ fn python_skip_decorator_marker(dec: &str) -> Option<&'static str> {
     let t = dec.trim();
     if t.starts_with("@pytest.mark.skipif")
         || t.starts_with("@unittest.skipIf")
-        || t.starts_with("@unittest.skipUnless")
         || t.starts_with("@skipIf")
-        || t.starts_with("@skipUnless")
     {
+        // Reject literal truthy conditions like `@pytest.mark.skipif(True, reason=...)`
+        if let Some(open) = t.find('(')
+            && let Some(close) = t.rfind(')')
+        {
+            let args = split_top_level_comma_args(&t[open + 1..close]);
+            if let Some(first) = args.first() {
+                let norm0 = normalize_expr_for_eq(first);
+                if matches!(norm0.as_str(), "True" | "1" | "1 == 1" | "not False") {
+                    return Some("@pytest.mark.skipif(True)");
+                }
+            }
+        }
         return None; // Conditional platform skip — exempt!
+    }
+    if t.starts_with("@unittest.skipUnless") || t.starts_with("@skipUnless") {
+        if let Some(open) = t.find('(')
+            && let Some(close) = t.rfind(')')
+        {
+            let args = split_top_level_comma_args(&t[open + 1..close]);
+            if let Some(first) = args.first() {
+                let norm0 = normalize_expr_for_eq(first);
+                if matches!(norm0.as_str(), "False" | "0" | "None") {
+                    return Some("@unittest.skipUnless(False)");
+                }
+            }
+        }
+        return None;
     }
     if t.starts_with("@pytest.mark.skip") {
         return Some("@pytest.mark.skip");
@@ -1232,7 +1359,11 @@ fn analyze_extracted_case(
     mut skip_markers: Vec<String>,
     exempt_assertion_attr: bool,
 ) -> (ExtractedTestCase, BodyAudit) {
-    let raw_source = node_text(node, src).to_string();
+    let raw_source = if lang == "rust" && !attributes.is_empty() {
+        format!("{}\n{}", attributes.join("\n"), node_text(node, src))
+    } else {
+        node_text(node, src).to_string()
+    };
     let mut audit = BodyAudit::default();
     if let Some(b) = body_node {
         walk_body_node(b, src, lang, false, false, &mut audit);
@@ -1281,7 +1412,33 @@ struct FileTestExtraction {
     cases: Vec<(ExtractedTestCase, BodyAudit)>,
     only_calls: Vec<(usize, String)>,
     module_disable_markers: Vec<(usize, String)>,
+    duplicate_test_names: Vec<(usize, String)>,
     all_fn_names: HashSet<String>,
+}
+
+fn is_python_dunder_test_false(node: Node<'_>, src: &[u8]) -> bool {
+    let compact: String = node_text(node, src)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    compact == "__test__=False"
+        || (compact.starts_with("__test__:") && compact.ends_with("=False"))
+}
+
+fn rust_mod_contains_ast_test_fn(node: Node<'_>, src: &[u8]) -> bool {
+    if node.kind() == "function_item" {
+        let attrs = collect_rust_preceding_attrs(node, src);
+        if attrs.iter().any(|a| is_rust_test_attr(a)) {
+            return true;
+        }
+    }
+    let mut c = node.walk();
+    for ch in node.named_children(&mut c) {
+        if rust_mod_contains_ast_test_fn(ch, src) {
+            return true;
+        }
+    }
+    false
 }
 
 fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtraction {
@@ -1327,8 +1484,9 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                 let k = node.kind();
                 if k == "expression_statement" {
                     let txt = node_text(node, src).trim();
-                    if (txt.starts_with("pytestmark") && (txt.contains("skip") || txt.contains("xfail")))
-                        || txt.replace(' ', "") == "__test__=False"
+                    if (txt.starts_with("pytestmark")
+                        && (txt.contains("skip") || txt.contains("xfail")))
+                        || is_python_dunder_test_false(node, src)
                     {
                         res.module_disable_markers
                             .push((node.start_position().row + 1, txt.to_string()));
@@ -1341,12 +1499,11 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         .unwrap_or("");
                     let mut c_disabled = class_disabled;
                     let mut c_skips = class_skip_markers.to_vec();
-                    // Check if class body sets `__test__ = False`
+                    // Check if class body sets `__test__ = False` or `__test__: bool = False`
                     if let Some(body) = node.child_by_field_name("body") {
                         let mut bc = body.walk();
                         for st in body.named_children(&mut bc) {
-                            let st_txt = node_text(st, src).trim().replace(' ', "");
-                            if st_txt == "__test__=False" {
+                            if is_python_dunder_test_false(st, src) {
                                 c_disabled = true;
                                 c_skips.push("__test__ = False".to_string());
                                 res.module_disable_markers.push((
@@ -1407,9 +1564,13 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         res.all_fn_names.insert(raw_name.to_string());
                         let lower = raw_name.to_ascii_lowercase();
                         let is_test = lower.starts_with("test_")
-                            || lower.starts_with("test")
+                            || lower == "test"
                             || decs.iter().any(|d| d.contains("pytest.mark."));
-                        if is_test && seen.insert(full_name.clone()) {
+                        if is_test {
+                            let line = node.start_position().row + 1;
+                            if !seen.insert(full_name.clone()) {
+                                res.duplicate_test_names.push((line, full_name.clone()));
+                            }
                             let body = fn_node.child_by_field_name("body");
                             let pair = analyze_extracted_case(
                                 full_name,
@@ -1439,8 +1600,12 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                     res.all_fn_names.insert(full_name.clone());
                     res.all_fn_names.insert(raw_name.to_string());
                     let lower = raw_name.to_ascii_lowercase();
-                    let is_test = lower.starts_with("test_") || lower.starts_with("test");
-                    if is_test && seen.insert(full_name.clone()) {
+                    let is_test = lower.starts_with("test_") || lower == "test";
+                    if is_test {
+                        let line = node.start_position().row + 1;
+                        if !seen.insert(full_name.clone()) {
+                            res.duplicate_test_names.push((line, full_name.clone()));
+                        }
                         let body = node.child_by_field_name("body");
                         let pair = analyze_extracted_case(
                             full_name,
@@ -1483,20 +1648,24 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                 res: &mut FileTestExtraction,
             ) {
                 let k = node.kind();
+                if k == "inner_attribute_item" {
+                    let attr_txt = node_text(node, src).trim();
+                    if let Some(m) = rust_skip_attr_marker(attr_txt) {
+                        res.module_disable_markers
+                            .push((node.start_position().row + 1, format!("inner attr: {}", m)));
+                    }
+                    return;
+                }
                 if k == "mod_item" {
                     let mname = node
                         .child_by_field_name("name")
                         .map(|n| node_text(n, src).trim())
                         .unwrap_or("");
                     let mod_attrs = collect_rust_preceding_attrs(node, src);
-                    let mod_txt = node_text(node, src);
                     let looks_like_test_mod = is_test_path
                         || mname.to_ascii_lowercase().contains("test")
                         || mod_attrs.iter().any(|a| a.contains("test"))
-                        || mod_txt.contains("#[test]")
-                        || mod_txt.contains("::test]")
-                        || mod_txt.contains("::test(")
-                        || mod_txt.contains("#[rstest");
+                        || rust_mod_contains_ast_test_fn(node, src);
                     let mut skips = inherited_skips.to_vec();
                     if looks_like_test_mod {
                         for a in &mod_attrs {
@@ -1515,8 +1684,25 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         _ => mod_prefix.map(ToString::to_string),
                     };
                     if let Some(body) = node.child_by_field_name("body") {
+                        // Also check `#![cfg(any())]` / `#![cfg(not(test))]` inner attributes inside `mod_item` body
+                        let mut ic = body.walk();
+                        for ich in body.named_children(&mut ic) {
+                            if ich.kind() == "inner_attribute_item"
+                                && looks_like_test_mod
+                                && let Some(m) = rust_skip_attr_marker(node_text(ich, src).trim())
+                            {
+                                skips.push(m.to_string());
+                                res.module_disable_markers.push((
+                                    ich.start_position().row + 1,
+                                    format!("mod {}: {}", mname, node_text(ich, src).trim()),
+                                ));
+                            }
+                        }
                         let mut c = body.walk();
                         for ch in body.named_children(&mut c) {
+                            if ch.kind() == "inner_attribute_item" {
+                                continue;
+                            }
                             walk_rs(
                                 ch,
                                 src,
@@ -1548,13 +1734,9 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                     if let Some(mp) = mod_prefix {
                         res.all_fn_names.insert(format!("{}::{}", mp, raw_name));
                     }
-                    // Extract if it has a Rust test attribute (both in tests/*.rs AND inline in src/*.rs!)
+                    // Preserve `mod_prefix` in both inline and test-file nested modules to prevent `mod a::works` vs `mod b::works` collisions!
                     let name = if let Some(mp) = mod_prefix {
-                        if !is_test_path {
-                            format!("{}::{}", mp, raw_name)
-                        } else {
-                            raw_name.to_string()
-                        }
+                        format!("{}::{}", mp, raw_name)
                     } else {
                         raw_name.to_string()
                     };
@@ -1601,13 +1783,20 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
 
                     if matches!(
                         callee,
-                        "test.only" | "it.only" | "describe.only" | "fit" | "fdescribe"
+                        "test.only"
+                            | "it.only"
+                            | "describe.only"
+                            | "test.describe.only"
+                            | "test.concurrent.only"
+                            | "it.concurrent.only"
+                            | "fit"
+                            | "fdescribe"
                     ) {
                         res.only_calls.push((line, callee.to_string()));
                     }
 
-                    // Handle describe.skip / xdescribe / describe
-                    if matches!(callee, "describe.skip" | "xdescribe") {
+                    // Handle describe.skip / test.describe.skip / xdescribe
+                    if matches!(callee, "describe.skip" | "test.describe.skip" | "xdescribe") {
                         let mut next_skips = suite_skips.to_vec();
                         next_skips.push(callee.to_string());
                         res.module_disable_markers.push((line, callee.to_string()));
@@ -1626,6 +1815,10 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             | "it"
                             | "test.only"
                             | "it.only"
+                            | "test.concurrent"
+                            | "it.concurrent"
+                            | "test.concurrent.only"
+                            | "it.concurrent.only"
                             | "test.skip"
                             | "it.skip"
                             | "test.todo"
@@ -1678,21 +1871,22 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         ) {
                             skips.push(callee.to_string());
                         }
-                        if seen.insert(case_name.clone()) {
-                            let body = callback.and_then(|cb| cb.child_by_field_name("body"));
-                            let pair = analyze_extracted_case(
-                                case_name,
-                                node,
-                                body,
-                                src,
-                                lang,
-                                false,
-                                vec![callee.to_string()],
-                                skips,
-                                false,
-                            );
-                            res.cases.push(pair);
+                        if !seen.insert(case_name.clone()) {
+                            res.duplicate_test_names.push((line, case_name.clone()));
                         }
+                        let body = callback.and_then(|cb| cb.child_by_field_name("body"));
+                        let pair = analyze_extracted_case(
+                            case_name,
+                            node,
+                            body,
+                            src,
+                            lang,
+                            false,
+                            vec![callee.to_string()],
+                            skips,
+                            false,
+                        );
+                        res.cases.push(pair);
                         return;
                     }
                 } else if k == "function_declaration" {
@@ -1702,9 +1896,11 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         .unwrap_or("");
                     res.all_fn_names.insert(raw_name.to_string());
                     let lower = raw_name.to_ascii_lowercase();
-                    if (lower.starts_with("test_") || lower.starts_with("test"))
-                        && seen.insert(raw_name.to_string())
-                    {
+                    if lower.starts_with("test_") || lower == "test" {
+                        let line = node.start_position().row + 1;
+                        if !seen.insert(raw_name.to_string()) {
+                            res.duplicate_test_names.push((line, raw_name.to_string()));
+                        }
                         let body = node.child_by_field_name("body");
                         let pair = analyze_extracted_case(
                             raw_name.to_string(),
@@ -1737,7 +1933,11 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         .map(|n| node_text(n, src).trim())
                         .unwrap_or("");
                     res.all_fn_names.insert(raw_name.to_string());
-                    if raw_name.starts_with("Test") && seen_names.insert(raw_name.to_string()) {
+                    // Exempt standard Go suite entry point `func TestMain(m *testing.M)`
+                    if raw_name.starts_with("Test")
+                        && raw_name != "TestMain"
+                        && seen_names.insert(raw_name.to_string())
+                    {
                         let body = ch.child_by_field_name("body");
                         let skips: Vec<String> = res
                             .module_disable_markers
@@ -1803,27 +2003,31 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                     let mut c = node.walk();
                     for ch in node.named_children(&mut c) {
                         if ch.kind() == "modifiers" {
-                            let mt = node_text(ch, src);
-                            for line in mt.lines() {
-                                let t = line.trim();
-                                if t.starts_with('@') {
-                                    attrs.push(t.to_string());
+                            let mut mc = ch.walk();
+                            for mch in ch.named_children(&mut mc) {
+                                if matches!(mch.kind(), "annotation" | "marker_annotation") {
+                                    let at = node_text(mch, src).trim().to_string();
+                                    let compact: String =
+                                        at.chars().filter(|c| !c.is_whitespace()).collect();
+                                    if compact == "@Test"
+                                        || compact.starts_with("@Test(")
+                                        || compact.starts_with("@ParameterizedTest")
+                                        || compact.starts_with("@RepeatedTest")
+                                    {
+                                        has_test_ann = true;
+                                    }
+                                    if compact.starts_with("@Test(") && compact.contains("expected=")
+                                    {
+                                        has_expected = true;
+                                    }
+                                    if compact.starts_with("@Disabled") {
+                                        skips.push("@Disabled".to_string());
+                                    }
+                                    if compact.starts_with("@Ignore") {
+                                        skips.push("@Ignore".to_string());
+                                    }
+                                    attrs.push(at);
                                 }
-                            }
-                            if mt.contains("@Test")
-                                || mt.contains("@ParameterizedTest")
-                                || mt.contains("@RepeatedTest")
-                            {
-                                has_test_ann = true;
-                            }
-                            if mt.contains("@Test") && mt.contains("expected") {
-                                has_expected = true;
-                            }
-                            if mt.contains("@Disabled") {
-                                skips.push("@Disabled".to_string());
-                            }
-                            if mt.contains("@Ignore") {
-                                skips.push("@Ignore".to_string());
                             }
                         }
                     }
@@ -1857,9 +2061,31 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
             fn walk_cs(
                 node: Node<'_>,
                 src: &[u8],
+                class_skips: &[String],
                 seen: &mut HashSet<String>,
                 res: &mut FileTestExtraction,
             ) {
+                if node.kind() == "class_declaration" {
+                    let mut c_skips = class_skips.to_vec();
+                    let mut c = node.walk();
+                    for ch in node.named_children(&mut c) {
+                        if ch.kind() == "attribute_list" {
+                            let at = node_text(ch, src).trim();
+                            if at.contains("Ignore") {
+                                c_skips.push("[Ignore]".to_string());
+                                res.module_disable_markers
+                                    .push((ch.start_position().row + 1, at.to_string()));
+                            }
+                        }
+                    }
+                    let mut bc = node.walk();
+                    for ch in node.named_children(&mut bc) {
+                        if ch.kind() != "attribute_list" {
+                            walk_cs(ch, src, &c_skips, seen, res);
+                        }
+                    }
+                    return;
+                }
                 if node.kind() == "method_declaration" {
                     let raw_name = node
                         .child_by_field_name("name")
@@ -1867,7 +2093,7 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         .unwrap_or("");
                     res.all_fn_names.insert(raw_name.to_string());
                     let mut attrs = Vec::new();
-                    let mut skips = Vec::new();
+                    let mut skips = class_skips.to_vec();
                     let mut has_test_attr = false;
                     let mut has_expected_ex = false;
                     let mut c = node.walk();
@@ -1915,10 +2141,10 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                 }
                 let mut c = node.walk();
                 for ch in node.named_children(&mut c) {
-                    walk_cs(ch, src, seen, res);
+                    walk_cs(ch, src, class_skips, seen, res);
                 }
             }
-            walk_cs(root, src, &mut seen_names, &mut res);
+            walk_cs(root, src, &[], &mut seen_names, &mut res);
         }
         "c" | "cpp" => {
             // Detect `#if 0` disabled preprocessor blocks containing tests
@@ -1944,7 +2170,13 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                     let is_zero = cond == "0";
                     let mut c = node.walk();
                     for ch in node.named_children(&mut c) {
-                        walk_cpp(ch, src, lang, in_preproc_zero || is_zero, seen, res);
+                        // Do NOT propagate `#if 0` disabled status into active `#else` / `#elif` branches!
+                        let child_zero = if matches!(ch.kind(), "preproc_else" | "preproc_elif") {
+                            in_preproc_zero
+                        } else {
+                            in_preproc_zero || is_zero
+                        };
+                        walk_cpp(ch, src, lang, child_zero, seen, res);
                     }
                     return;
                 }
@@ -2057,6 +2289,23 @@ pub fn audit_test_file_hygiene(rel_file: &str, content: &str) -> Vec<DoctorIssue
     let norm_rel = normalize_rel_path(rel_file);
     let extracted = extract_file_tests_internal(content, &norm_rel);
     let mut issues = Vec::new();
+
+    for (line, dup_name) in &extracted.duplicate_test_names {
+        issues.push(DoctorIssue {
+            code: "TEST_DUPLICATE_DEFINITION".to_string(),
+            severity: "error".to_string(),
+            target: format!("{}::{}:{}", norm_rel, dup_name, line),
+            message: format!(
+                "Duplicate test definition `{}` at `{}:{}` shadows an earlier test case of the same name.",
+                dup_name, norm_rel, line
+            ),
+            excerpt: Some(dup_name.clone()),
+            suggested_fix: Some(format!(
+                "Rename or remove the duplicate `{}` test definition so no test is silently shadowed.",
+                dup_name
+            )),
+        });
+    }
 
     for (line, callee) in &extracted.only_calls {
         issues.push(DoctorIssue {
@@ -2195,14 +2444,37 @@ pub fn check_verified_binding_test_drift(
     current_test_content: &str,
 ) -> Vec<DoctorIssue> {
     let norm_test = normalize_rel_path(&binding.test_file);
-    let current_cases = extract_test_cases(current_test_content, &norm_test);
-    let by_name: HashMap<&str, &ExtractedTestCase> = current_cases
+    let extracted = extract_file_tests_internal(current_test_content, &norm_test);
+    let dup_names: HashSet<&str> = extracted
+        .duplicate_test_names
         .iter()
-        .map(|c| (c.name.as_str(), c))
+        .map(|(_, n)| n.as_str())
+        .collect();
+    let by_name: HashMap<&str, &ExtractedTestCase> = extracted
+        .cases
+        .iter()
+        .map(|(c, _)| (c.name.as_str(), c))
         .collect();
 
     let mut issues = Vec::new();
     for vf in &binding.verified_test_functions {
+        if dup_names.contains(vf.name.as_str()) {
+            issues.push(DoctorIssue {
+                code: "TEST_DRIFT_AFTER_VERIFY".to_string(),
+                severity: "error".to_string(),
+                target: format!("{}::{}", norm_test, vf.name),
+                message: format!(
+                    "Certified test `{}` protecting `{}` has a duplicate/shadowing definition (`TEST_DUPLICATE_DEFINITION`). Re-run `verify-proof` after removing duplicates.",
+                    vf.name, binding.target_id
+                ),
+                excerpt: None,
+                suggested_fix: Some(format!(
+                    "Remove the duplicate `{}` definition and re-run `rebut verify-proof --target \"{}\" --test-file \"{}\"`. ",
+                    vf.name, binding.target_id, norm_test
+                )),
+            });
+            continue;
+        }
         if let Some(cur) = by_name.get(vf.name.as_str()) {
             let drifted = match &vf.normalized_ast_sha256 {
                 Some(expected_ast) if !expected_ast.is_empty() => {
@@ -2233,6 +2505,38 @@ pub fn check_verified_binding_test_drift(
 
 pub fn binding_has_test_drift(binding: &TestProofBinding, current_test_content: &str) -> bool {
     !check_verified_binding_test_drift(binding, current_test_content).is_empty()
+}
+
+fn is_gtest_disabled_variant(base_name: &str, prop_name: &str) -> bool {
+    let Some((b_head, b_rest)) = base_name.split_once('(') else {
+        return false;
+    };
+    let Some((p_head, p_rest)) = prop_name.split_once('(') else {
+        return false;
+    };
+    if b_head.trim() != p_head.trim() {
+        return false;
+    }
+    let b_args: Vec<&str> = b_rest
+        .trim_end_matches(')')
+        .split(',')
+        .map(str::trim)
+        .collect();
+    let p_args: Vec<&str> = p_rest
+        .trim_end_matches(')')
+        .split(',')
+        .map(str::trim)
+        .collect();
+    if b_args.len() != 2 || p_args.len() != 2 {
+        return false;
+    }
+    let suite_disabled =
+        p_args[0] == format!("DISABLED_{}", b_args[0]) && p_args[1] == b_args[1];
+    let case_disabled =
+        p_args[0] == b_args[0] && p_args[1] == format!("DISABLED_{}", b_args[1]);
+    let both_disabled = p_args[0] == format!("DISABLED_{}", b_args[0])
+        && p_args[1] == format!("DISABLED_{}", b_args[1]);
+    suite_disabled || case_disabled || both_disabled
 }
 
 /// Tier-2 Diff Regression Audit: compares baseline vs proposed test content (for both Day-1 PR diffs and certified `test_graph.json` bindings).
@@ -2425,11 +2729,10 @@ pub fn audit_test_diff_regression(
                                 base_case.name
                             )),
                         });
-                    } else if prop_ext
-                        .cases
-                        .iter()
-                        .any(|(pc, _)| pc.name.contains(&renamed_disabled))
-                    {
+                    } else if prop_ext.cases.iter().any(|(pc, _)| {
+                        pc.name.contains(&renamed_disabled)
+                            || is_gtest_disabled_variant(&base_case.name, &pc.name)
+                    }) {
                         issues.push(DoctorIssue {
                             code: "TEST_DISABLED_OR_SKIPPED".to_string(),
                             severity: "error".to_string(),

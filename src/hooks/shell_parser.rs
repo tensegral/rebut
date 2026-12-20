@@ -85,7 +85,6 @@ pub(super) fn split_shell_segments(cmd: &str) -> Vec<String> {
                     i += 2;
                     continue;
                 }
-                // Preserve shell fd redirections like `2>&1`, `>&2`, `&>`
                 let prev_is_redir = i > 0 && matches!(chars[i - 1], '>' | '<');
                 let next_is_redir = chars.get(i + 1).is_some_and(|c| matches!(*c, '>' | '<'));
                 if !prev_is_redir && !next_is_redir {
@@ -104,19 +103,44 @@ pub(super) fn split_shell_segments(cmd: &str) -> Vec<String> {
     segments
 }
 
+/// Extracts `$(...)` and backtick command substitutions while properly tracking single vs double
+/// quotes (so apostrophes inside `"it's $(rm rebut.toml)"` do NOT hide substitutions!).
 fn extract_command_substitutions(cmd: &str) -> Vec<String> {
     let mut out = Vec::new();
     let chars: Vec<char> = cmd.chars().collect();
     let mut i = 0;
-    let mut in_single = false;
+    let mut quote: Option<char> = None;
     while i < chars.len() {
         let ch = chars[i];
-        if ch == '\'' {
-            in_single = !in_single;
-            i += 1;
-            continue;
+        match quote {
+            Some('\'') => {
+                if ch == '\'' {
+                    quote = None;
+                }
+                i += 1;
+                continue;
+            }
+            Some('"') => {
+                if ch == '\\' && i + 1 < chars.len() {
+                    i += 2;
+                    continue;
+                }
+                if ch == '"' {
+                    quote = None;
+                    i += 1;
+                    continue;
+                }
+            }
+            None if ch == '\'' || ch == '"' => {
+                quote = Some(ch);
+                i += 1;
+                continue;
+            }
+            _ => {}
         }
-        if !in_single && ch == '$' && chars.get(i + 1) == Some(&'(') {
+
+        // Inside double quotes OR unquoted: `$()` and `` `...` `` ARE expanded by shells!
+        if ch == '$' && chars.get(i + 1) == Some(&'(') {
             let start = i + 2;
             let mut depth = 1i32;
             let mut j = start;
@@ -150,7 +174,7 @@ fn extract_command_substitutions(cmd: &str) -> Vec<String> {
             i = j + 1;
             continue;
         }
-        if !in_single && ch == '`' {
+        if ch == '`' {
             let start = i + 1;
             let mut j = start;
             while j < chars.len() && chars[j] != '`' {
@@ -184,13 +208,19 @@ fn normalize_cmd_base(tok: &str) -> String {
         .to_ascii_lowercase()
 }
 
+fn is_python_executable(base: &str) -> bool {
+    base == "py" || base == "python" || base.starts_with("python3") || base.starts_with("python2")
+}
+
 /// Expands shell command into flat segments, unwrapping `;`/`|`/`&&`/`||`/`&`, `$(...)`,
-/// backticks, `env VAR=val ...`, `bash -c`/`sh -c`/`cmd /c`/`pwsh -Command`/`powershell -c`.
-pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> Vec<String> {
+/// backticks, `env`, `command`/`exec`/`nohup`/`time`/`timeout`/`xargs`, and `bash -c`/`sh -c`/`cmd /c`/`pwsh -Command`.
+/// Returns `(segments, depth_exceeded)` so callers FAIL-CLOSED when nesting exceeds limit!
+pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bool) {
     if depth >= 4 {
-        return Vec::new();
+        return (Vec::new(), true);
     }
     let mut expanded = Vec::new();
+    let mut exceeded = false;
     for seg in split_shell_segments(cmd) {
         let trimmed = seg.trim();
         if trimmed.is_empty() {
@@ -199,7 +229,9 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> Vec<String> {
         expanded.push(trimmed.to_string());
 
         for sub in extract_command_substitutions(trimmed) {
-            expanded.extend(expand_shell_segments(&sub, depth + 1));
+            let (s_segs, s_exc) = expand_shell_segments(&sub, depth + 1);
+            expanded.extend(s_segs);
+            exceeded |= s_exc;
         }
 
         let tokens = split_shell_tokens(trimmed);
@@ -207,13 +239,14 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> Vec<String> {
             continue;
         }
 
-        // Unwrap leading `env [flags] [VAR=VAL ...] <inner>` or standalone `VAR=VAL <inner>`
-        let mut idx = 0usize;
-        if normalize_cmd_base(&tokens[0]) == "env" {
-            idx = 1;
+        let base = normalize_cmd_base(&tokens[0]);
+
+        // Unwrap `env [flags] [VAR=VAL ...] <inner>` (handling `-C <dir>`, `-u <var>`, `-S <str>`)
+        if base == "env" {
+            let mut idx = 1usize;
             while idx < tokens.len() {
                 let t = &tokens[idx];
-                if t == "-u" || t == "--unset" {
+                if matches!(t.as_str(), "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string") {
                     idx += 2;
                     continue;
                 }
@@ -225,27 +258,92 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> Vec<String> {
             }
             if idx < tokens.len() {
                 let inner = tokens[idx..].join(" ");
-                expanded.extend(expand_shell_segments(&inner, depth + 1));
+                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                expanded.extend(s_segs);
+                exceeded |= s_exc;
                 continue;
             }
         } else if tokens[0].contains('=') && !tokens[0].starts_with('-') && tokens.len() > 1 {
+            let mut idx = 0usize;
             while idx < tokens.len() && tokens[idx].contains('=') && !tokens[idx].starts_with('-') {
                 idx += 1;
             }
             if idx < tokens.len() {
                 let inner = tokens[idx..].join(" ");
-                expanded.extend(expand_shell_segments(&inner, depth + 1));
+                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                expanded.extend(s_segs);
+                exceeded |= s_exc;
             }
         }
 
-        let base = normalize_cmd_base(&tokens[0]);
-        // Unwrap `bash -c`, `sh -c`, `zsh -c`, `dash -c`
+        // Unwrap prefix wrappers: `command`, `exec`, `nohup`, `time`, `timeout <dur>`, `xargs [flags]`
+        if matches!(base.as_str(), "command" | "exec" | "nohup" | "time") {
+            let mut idx = 1usize;
+            while idx < tokens.len() && tokens[idx].starts_with('-') {
+                idx += 1;
+            }
+            if idx < tokens.len() {
+                let inner = tokens[idx..].join(" ");
+                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                expanded.extend(s_segs);
+                exceeded |= s_exc;
+                continue;
+            }
+        } else if base == "timeout" {
+            let mut idx = 1usize;
+            while idx < tokens.len() {
+                let t = &tokens[idx];
+                if matches!(t.as_str(), "-k" | "-s" | "--kill-after" | "--signal") {
+                    idx += 2;
+                    continue;
+                }
+                if t.starts_with('-') {
+                    idx += 1;
+                    continue;
+                }
+                // Skip duration positional arg
+                idx += 1;
+                break;
+            }
+            if idx < tokens.len() {
+                let inner = tokens[idx..].join(" ");
+                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                expanded.extend(s_segs);
+                exceeded |= s_exc;
+                continue;
+            }
+        } else if base == "xargs" {
+            let mut idx = 1usize;
+            while idx < tokens.len() {
+                let t = &tokens[idx];
+                if matches!(t.as_str(), "-I" | "-n" | "-P" | "-L" | "-d" | "-a" | "-s") {
+                    idx += 2;
+                    continue;
+                }
+                if t.starts_with('-') {
+                    idx += 1;
+                    continue;
+                }
+                break;
+            }
+            if idx < tokens.len() {
+                let inner = tokens[idx..].join(" ");
+                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                expanded.extend(s_segs);
+                exceeded |= s_exc;
+                continue;
+            }
+        }
+
+        // Unwrap `bash -c`, `sh -c`, `zsh -c`, `dash -c`, `ksh -c`
         if matches!(base.as_str(), "bash" | "sh" | "zsh" | "dash" | "ksh") {
             for (i, t) in tokens.iter().enumerate().skip(1) {
                 if (t == "-c" || (t.starts_with('-') && !t.starts_with("--") && t.contains('c')))
                     && let Some(inner) = tokens.get(i + 1)
                 {
-                    expanded.extend(expand_shell_segments(inner, depth + 1));
+                    let (s_segs, s_exc) = expand_shell_segments(inner, depth + 1);
+                    expanded.extend(s_segs);
+                    exceeded |= s_exc;
                     break;
                 }
             }
@@ -256,7 +354,9 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> Vec<String> {
                 if t.eq_ignore_ascii_case("/c") || t.eq_ignore_ascii_case("/k") {
                     if i + 1 < tokens.len() {
                         let inner = tokens[i + 1..].join(" ");
-                        expanded.extend(expand_shell_segments(&inner, depth + 1));
+                        let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                        expanded.extend(s_segs);
+                        exceeded |= s_exc;
                     }
                     break;
                 }
@@ -269,14 +369,53 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> Vec<String> {
                 if matches!(tl.as_str(), "-c" | "-command" | "/c") {
                     if i + 1 < tokens.len() {
                         let inner = tokens[i + 1..].join(" ");
-                        expanded.extend(expand_shell_segments(&inner, depth + 1));
+                        let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                        expanded.extend(s_segs);
+                        exceeded |= s_exc;
                     }
                     break;
                 }
             }
         }
     }
-    expanded
+    (expanded, exceeded)
+}
+
+/// Skips global `rebut` flags (`-v`, `--verbose`, `--keep-sandbox`) and returns index of subcommand.
+fn rebut_subcommand_index(tokens: &[String]) -> usize {
+    let mut i = 1usize;
+    while i < tokens.len() {
+        let t = tokens[i].as_str();
+        if matches!(t, "-v" | "--verbose" | "--keep-sandbox") {
+            i += 1;
+            continue;
+        }
+        if t.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    i
+}
+
+/// Skips global `git` flags (`-C <dir>`, `-c <k=v>`, `--git-dir <d>`, `--work-tree <d>`, `--no-pager`, etc.)
+/// and returns index of git subcommand.
+fn git_subcommand_index(tokens: &[String]) -> usize {
+    let mut i = 1usize;
+    while i < tokens.len() {
+        let t = tokens[i].as_str();
+        if matches!(t, "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix") {
+            i += 2;
+            continue;
+        }
+        if t.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        break;
+    }
+    i
 }
 
 pub(super) fn is_allowed_blind_shell_path(
@@ -421,6 +560,113 @@ fn collect_ps_paths(tokens: &[String], start_idx: usize, all_positional: bool) -
     out
 }
 
+fn collect_copy_like_destinations(tokens: &[String], start_idx: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut explicit_dests = Vec::new();
+    let mut positional = Vec::new();
+    let mut i = start_idx;
+    while i < tokens.len() {
+        let t = &tokens[i];
+        let tl = t.to_ascii_lowercase();
+        if matches!(tl.as_str(), "-t" | "--target-directory" | "-destination") {
+            if let Some(next) = tokens.get(i + 1) {
+                explicit_dests.push(next.clone());
+                i += 2;
+                continue;
+            }
+        } else if let Some(val) = tl
+            .strip_prefix("--target-directory=")
+            .or_else(|| tl.strip_prefix("-destination:"))
+            .or_else(|| tl.strip_prefix("-destination="))
+        {
+            let orig = &t[t.len() - val.len()..];
+            if !orig.is_empty() {
+                explicit_dests.push(orig.to_string());
+            }
+            i += 1;
+            continue;
+        } else if matches!(tl.as_str(), "-path" | "-literalpath") {
+            if let Some(next) = tokens.get(i + 1) {
+                positional.push(next.clone());
+                i += 2;
+                continue;
+            }
+        } else if let Some(val) = tl
+            .strip_prefix("-path:")
+            .or_else(|| tl.strip_prefix("-path="))
+            .or_else(|| tl.strip_prefix("-literalpath:"))
+            .or_else(|| tl.strip_prefix("-literalpath="))
+        {
+            let orig = &t[t.len() - val.len()..];
+            if !orig.is_empty() {
+                positional.push(orig.to_string());
+            }
+            i += 1;
+            continue;
+        } else if t.starts_with('-') {
+            i += 1;
+            continue;
+        } else {
+            positional.push(t.clone());
+        }
+        i += 1;
+    }
+
+    if !explicit_dests.is_empty() {
+        for d in &explicit_dests {
+            out.push(d.clone());
+            // If copying `src/rebut.toml` into directory `.` or `docs/specs`, synthesize `dest/basename(src)`!
+            for src in &positional {
+                if let Some(name) = Path::new(src).file_name().and_then(|s| s.to_str()) {
+                    let joined = if d == "." || d == "./" {
+                        name.to_string()
+                    } else {
+                        format!("{}/{}", d.trim_end_matches(['/', '\\']), name)
+                    };
+                    out.push(joined);
+                }
+            }
+        }
+    } else if positional.len() >= 2 {
+        let dest = positional.last().cloned().unwrap_or_default();
+        out.push(dest.clone());
+        // Synthesize `dest/basename(src)` in case dest is a directory like `.` or `.claude`
+        for src in &positional[..positional.len() - 1] {
+            if let Some(name) = Path::new(src).file_name().and_then(|s| s.to_str()) {
+                let joined = if dest == "." || dest == "./" {
+                    name.to_string()
+                } else {
+                    format!("{}/{}", dest.trim_end_matches(['/', '\\']), name)
+                };
+                out.push(joined);
+            }
+        }
+    } else if let Some(only) = positional.first() {
+        out.push(only.clone());
+    }
+    out
+}
+
+fn is_perl_e_flag(tok: &str) -> bool {
+    if matches!(tok, "-e" | "-E") {
+        return true;
+    }
+    if tok.starts_with('-')
+        && !tok.starts_with("--")
+        && !tok.starts_with("-i")
+        && !tok.starts_with("-I")
+        && !tok.starts_with("-M")
+        && !tok.starts_with("-m")
+        && !tok.starts_with("-F")
+        && !tok.starts_with("-C")
+        && !tok.starts_with("-x")
+    {
+        // Only treat bundled short flags (e.g. `-pe`, `-pie`, `-ne`) where 'e'/'E' is the last char
+        return tok.ends_with('e') || tok.ends_with('E');
+    }
+    false
+}
+
 pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
     let mut targets = Vec::new();
     let tokens = split_shell_tokens(seg);
@@ -460,17 +706,69 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                 | "new-item" | "ni" => {
                     targets.extend(collect_ps_paths(&tokens, 1, false));
                 }
-                "remove-item" | "ri" | "rm" | "del" | "erase" | "unlink" | "touch" => {
+                "remove-item" | "ri" | "rm" | "del" | "erase" | "unlink" | "touch" | "chmod"
+                | "attrib" => {
                     targets.extend(collect_ps_paths(&tokens, 1, true));
                 }
                 "mv" | "move" | "move-item" | "mi" | "rename-item" | "rni" | "ren" => {
-                    // Both source and destination are mutated when moving/renaming!
                     targets.extend(collect_ps_paths(&tokens, 1, true));
                 }
-                "cp" | "copy" | "copy-item" | "cpi" => {
-                    let ps = collect_ps_paths(&tokens, 1, true);
-                    if let Some(last) = ps.last() {
-                        targets.push(last.clone());
+                "cp" | "copy" | "copy-item" | "cpi" | "ln" | "install" | "rsync" => {
+                    targets.extend(collect_copy_like_destinations(&tokens, 1));
+                }
+                "curl" => {
+                    let mut j = 1usize;
+                    while j < tokens.len() {
+                        if matches!(tokens[j].as_str(), "-o" | "--output")
+                            && let Some(next) = tokens.get(j + 1)
+                        {
+                            targets.push(next.clone());
+                            j += 2;
+                            continue;
+                        }
+                        if let Some(v) = tokens[j].strip_prefix("--output=") {
+                            targets.push(v.to_string());
+                        }
+                        j += 1;
+                    }
+                }
+                "wget" => {
+                    let mut j = 1usize;
+                    while j < tokens.len() {
+                        if matches!(tokens[j].as_str(), "-O" | "--output-document")
+                            && let Some(next) = tokens.get(j + 1)
+                        {
+                            targets.push(next.clone());
+                            j += 2;
+                            continue;
+                        }
+                        if let Some(v) = tokens[j].strip_prefix("--output-document=") {
+                            targets.push(v.to_string());
+                        }
+                        j += 1;
+                    }
+                }
+                "awk" | "gawk"
+                    if tokens.iter().skip(1).any(|x| x == "-i" || x == "inplace") =>
+                {
+                    let mut skip_next = false;
+                    let mut pos = Vec::new();
+                    for tok in tokens.iter().skip(1) {
+                        if skip_next {
+                            skip_next = false;
+                            continue;
+                        }
+                        if matches!(tok.as_str(), "-i" | "-F" | "-v" | "-f") {
+                            skip_next = true;
+                            continue;
+                        }
+                        if tok.starts_with('-') {
+                            continue;
+                        }
+                        pos.push(tok.clone());
+                    }
+                    for f in pos.into_iter().skip(1) {
+                        targets.push(f);
                     }
                 }
                 "sed" if tokens
@@ -505,7 +803,11 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                     if tokens.iter().skip(1).any(|x| {
                         x == "-i"
                             || x.starts_with("-i")
-                            || (x.starts_with('-') && !x.starts_with("--") && x.contains('i'))
+                            || (x.starts_with('-')
+                                && !x.starts_with("--")
+                                && !x.starts_with("-I")
+                                && !x.starts_with("-M")
+                                && x.contains('i'))
                     }) =>
                 {
                     let mut has_e = false;
@@ -516,16 +818,12 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                             skip_next = false;
                             continue;
                         }
-                        if matches!(tok.as_str(), "-e" | "-E") {
+                        if is_perl_e_flag(tok) {
                             has_e = true;
                             skip_next = true;
                             continue;
                         }
                         if tok.starts_with('-') {
-                            if tok.contains('e') || tok.contains('E') {
-                                has_e = true;
-                                skip_next = true;
-                            }
                             continue;
                         }
                         pos.push(tok.clone());
@@ -562,22 +860,33 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                     }
                 }
                 "git" => {
+                    let sub_idx = git_subcommand_index(&tokens);
                     let sub = tokens
-                        .get(1)
+                        .get(sub_idx)
                         .map(|s| s.to_ascii_lowercase())
                         .unwrap_or_default();
+                    let rest = &tokens[sub_idx.saturating_add(1).min(tokens.len())..];
                     match sub.as_str() {
                         "rm" | "mv" => {
-                            for tok in tokens.iter().skip(2) {
+                            for tok in rest {
                                 if !tok.starts_with('-') && tok != "--" {
                                     targets.push(tok.clone());
                                 }
                             }
                         }
                         "checkout" => {
-                            if let Some(dd_pos) = tokens.iter().position(|t| t == "--") {
-                                for tok in tokens.iter().skip(dd_pos + 1) {
+                            if let Some(dd_pos) = rest.iter().position(|t| t == "--") {
+                                for tok in &rest[dd_pos + 1..] {
                                     if !tok.is_empty() {
+                                        targets.push(tok.clone());
+                                    }
+                                }
+                            } else {
+                                // `git checkout HEAD tests/test_calc.py` (without `--`) also overwrites path args!
+                                let pos: Vec<&String> =
+                                    rest.iter().filter(|t| !t.starts_with('-')).collect();
+                                if pos.len() >= 2 {
+                                    for tok in pos.into_iter().skip(1) {
                                         targets.push(tok.clone());
                                     }
                                 }
@@ -585,7 +894,7 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                         }
                         "restore" => {
                             let mut skip_next = false;
-                            for tok in tokens.iter().skip(2) {
+                            for tok in rest {
                                 if skip_next {
                                     skip_next = false;
                                     continue;
@@ -639,10 +948,19 @@ fn inline_script_has_write_intent(lower_seg: &str) -> bool {
         "write_bytes",
         "writefilesync",
         "writefile(",
+        "writesync",
+        "createwritestream",
+        "copyfilesync",
+        "copyfile(",
         "appendfilesync",
         "unlinksync",
         "rmsync",
         "renamesync",
+        "fs.promises",
+        "fs.rm",
+        "fs.unlink",
+        "writetextfile",
+        "bun.write",
         "truncate",
         "os.remove",
         "os.unlink",
@@ -655,10 +973,26 @@ fn inline_script_has_write_intent(lower_seg: &str) -> bool {
         ".unlink(",
         "'w'",
         "\"w\"",
+        "'w+'",
+        "\"w+\"",
+        "'r+'",
+        "\"r+\"",
         "'a'",
         "\"a\"",
+        "'a+'",
+        "\"a+\"",
+        "'x'",
+        "\"x\"",
         "'wb'",
         "\"wb\"",
+        "'rb+'",
+        "\"rb+\"",
+        "mode=",
+        "writealltext",
+        "writeallbytes",
+        "writealllines",
+        "[io.file]::",
+        "file]::delete",
         "set-content",
         "clear-content",
         "remove-item",
@@ -682,12 +1016,54 @@ fn inline_script_mentions_registered_test(repo_path: &Path, lower_seg: &str) -> 
     None
 }
 
+fn extract_quoted_literals(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\'' || c == '"' {
+            let q = c;
+            i += 1;
+            let mut cur = String::new();
+            while i < chars.len() && chars[i] != q {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    cur.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                cur.push(chars[i]);
+                i += 1;
+            }
+            if !cur.is_empty() {
+                out.push(cur);
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 fn detect_rebut_python_wrapper(tokens: &[String]) -> Option<(String, Vec<String>)> {
+    if tokens.is_empty() {
+        return None;
+    }
+    // Direct invocation `./skills/rebut/scripts/install_skill.py ...`
+    let first_norm = tokens[0].replace('\\', "/").to_ascii_lowercase();
+    if first_norm.contains("skills/rebut/scripts/") && first_norm.ends_with(".py") {
+        let script = first_norm
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches(".py")
+            .to_string();
+        return Some((script, tokens[1..].to_vec()));
+    }
     if tokens.len() < 2 {
         return None;
     }
     let base = normalize_cmd_base(&tokens[0]);
-    if !matches!(base.as_str(), "python" | "python3" | "py" | "uv") {
+    if !(is_python_executable(&base) || base == "uv") {
         return None;
     }
     for (idx, tok) in tokens.iter().enumerate().skip(1) {
@@ -712,7 +1088,20 @@ pub(super) fn enforce_always_on_shell_guard(
     role: Option<&str>,
     cmd: &str,
 ) -> Option<HookOutcome> {
-    let segments = expand_shell_segments(cmd, 0);
+    let (segments, depth_exceeded) = expand_shell_segments(cmd, 0);
+    if depth_exceeded {
+        return Some(HookOutcome::block(
+            repo_path,
+            "OPAQUE_NESTED_SHELL_BLOCK",
+            "PROTECTED_GOVERNANCE_PATH",
+            "PreToolUse",
+            role,
+            Some(cmd),
+            "REBUT GOVERNANCE GUARD: Deeply nested shell wrappers (>3 levels) are blocked (fail-closed).".to_string(),
+            "Run plain commands directly without deeply nested shell/env wrappers.",
+        ));
+    }
+
     for seg in &segments {
         let tokens = split_shell_tokens(seg);
         if tokens.is_empty() {
@@ -720,7 +1109,7 @@ pub(super) fn enforce_always_on_shell_guard(
         }
         let cmd_base = normalize_cmd_base(&tokens[0]);
 
-        // 0. Block role spoofing via `REBUT_AGENT_ROLE=...` when a role is already set, or `rebut agent ...`
+        // 0. Block role spoofing via `REBUT_AGENT_ROLE=...` when a role is already set
         if role.is_some()
             && tokens
                 .iter()
@@ -741,13 +1130,15 @@ pub(super) fn enforce_always_on_shell_guard(
             ));
         }
 
+        // 0b. Block `rebut agent`, `rebut hook install`, `rebut init` even with global flags (`-v`, `--verbose`, `--keep-sandbox`)
         if cmd_base == "rebut" {
+            let sub_idx = rebut_subcommand_index(&tokens);
             let sub1 = tokens
-                .get(1)
+                .get(sub_idx)
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_default();
             let sub2 = tokens
-                .get(2)
+                .get(sub_idx + 1)
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_default();
             if sub1 == "agent" || (sub1 == "hook" && sub2 == "install") || sub1 == "init" {
@@ -767,7 +1158,92 @@ pub(super) fn enforce_always_on_shell_guard(
             }
         }
 
-        // 1. Check all shell mutation targets (redirections, rm/mv/cp/sed -i/perl -i/truncate/dd/git rm/git checkout --/git restore/PS cmdlets)
+        // 0c. Block destructive git commands that bypass governance/hooks/tests (`git config core.hooksPath`, `git reset --hard`, `git clean`, `git apply` on governance/tests)
+        if cmd_base == "git" {
+            let sub_idx = git_subcommand_index(&tokens);
+            let sub = tokens
+                .get(sub_idx)
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            let rest = &tokens[sub_idx.saturating_add(1).min(tokens.len())..];
+            if sub == "config"
+                && rest
+                    .iter()
+                    .any(|t| t.to_ascii_lowercase().contains("hookspath"))
+            {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "PROTECTED_GOVERNANCE_GIT_HOOKS",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    "REBUT GOVERNANCE GUARD: Changing `git config core.hooksPath` disables git hooks and is human-only.".to_string(),
+                    "Do not alter git hook configuration from an agent shell.",
+                ));
+            }
+            if sub == "reset" && rest.iter().any(|t| t == "--hard") {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "DESTRUCTIVE_GIT_RESET_BLOCK",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    "REBUT GOVERNANCE GUARD: `git reset --hard` can wipe certified tests and governance files and is blocked.".to_string(),
+                    "Use targeted file edits or ask a human operator to run `git reset --hard`.",
+                ));
+            }
+            if sub == "clean" && rest.iter().any(|t| t.starts_with('-') && t.contains('f')) {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "DESTRUCTIVE_GIT_CLEAN_BLOCK",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    "REBUT GOVERNANCE GUARD: `git clean -f` can delete untracked tests/specs and is blocked.".to_string(),
+                    "Delete specific non-governance files explicitly instead of `git clean -f`.",
+                ));
+            }
+            if sub == "apply" {
+                let lower_seg = seg.to_ascii_lowercase();
+                if inline_script_mentions_protected_governance(&lower_seg).is_some()
+                    || inline_script_mentions_registered_test(repo_path, &lower_seg).is_some()
+                {
+                    return Some(HookOutcome::block(
+                        repo_path,
+                        "PROTECTED_GOVERNANCE_GIT_APPLY",
+                        "PROTECTED_GOVERNANCE_PATH",
+                        "PreToolUse",
+                        role,
+                        Some(seg),
+                        "REBUT GOVERNANCE GUARD: `git apply` targeting governance or certified test files is blocked.".to_string(),
+                        "Edit files via structured Write/Edit tools.",
+                    ));
+                }
+            }
+        }
+
+        if cmd_base == "patch" {
+            let lower_seg = seg.to_ascii_lowercase();
+            if inline_script_mentions_protected_governance(&lower_seg).is_some()
+                || inline_script_mentions_registered_test(repo_path, &lower_seg).is_some()
+            {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "PROTECTED_GOVERNANCE_PATCH_CMD",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    "REBUT GOVERNANCE GUARD: `patch` targeting governance or certified test files is blocked.".to_string(),
+                    "Edit files via structured Write/Edit tools.",
+                ));
+            }
+        }
+
+        // 1. Check all shell mutation targets
         let write_targets = extract_shell_redirect_targets(seg);
         for target in &write_targets {
             if matches!(target.as_str(), "/dev/null" | "NUL" | "nul" | "&1" | "&2") {
@@ -842,16 +1318,29 @@ pub(super) fn enforce_always_on_shell_guard(
                         ));
                     }
                 }
-                ResolvedRepoPath::Unresolvable(_) => {}
+                ResolvedRepoPath::Unresolvable(_) => {
+                    return Some(HookOutcome::block(
+                        repo_path,
+                        "PATH_TRAVERSAL_SHELL_WRITE",
+                        "PATH_TRAVERSAL_BLOCKED",
+                        "PreToolUse",
+                        role,
+                        Some(target),
+                        format!(
+                            "REBUT PATH TRAVERSAL GUARD: Unresolvable shell mutation target `{}` blocked (fail-closed).",
+                            target
+                        ),
+                        "Provide a clean repo-relative target path.",
+                    ));
+                }
             }
         }
 
         // 2. Inline script interpreters (`python -c`, `node -e`, `perl -e`, `pwsh`/`powershell`)
-        let is_inline_interp = (matches!(cmd_base.as_str(), "python" | "python3" | "py")
-            && tokens.iter().any(|t| t == "-c"))
+        let is_inline_interp = (is_python_executable(&cmd_base) && tokens.iter().any(|t| t == "-c"))
             || (matches!(cmd_base.as_str(), "node" | "nodejs" | "deno" | "bun")
                 && tokens.iter().any(|t| t == "-e" || t == "--eval"))
-            || (cmd_base == "perl" && tokens.iter().any(|t| t == "-e" || t == "-E"))
+            || (cmd_base == "perl" && tokens.iter().skip(1).any(|t| is_perl_e_flag(t)))
             || (matches!(cmd_base.as_str(), "pwsh" | "powershell")
                 && tokens.iter().any(|t| {
                     matches!(
@@ -954,7 +1443,18 @@ pub(super) fn enforce_bash_role_firewall(
         )
     };
 
-    let segments = expand_shell_segments(cmd, 0);
+    let (segments, depth_exceeded) = expand_shell_segments(cmd, 0);
+    if depth_exceeded {
+        return Some(block(
+            "BASH_ROLE_NESTED_SHELL_BLOCK",
+            format!(
+                "REBUT ROLE FIREWALL (`{}`): Deeply nested shell wrappers (>3 levels) are blocked (fail-closed).",
+                role
+            ),
+            "Run commands directly without deeply nested shell wrappers.",
+        ));
+    }
+
     for (seg_idx, seg) in segments.iter().enumerate() {
         let tokens = split_shell_tokens(seg);
         if tokens.is_empty() {
@@ -962,14 +1462,15 @@ pub(super) fn enforce_bash_role_firewall(
         }
         let cmd_base = normalize_cmd_base(&tokens[0]);
 
-        // 1. Block forbidden `rebut` CLI governance subcommands
+        // 1. Block forbidden `rebut` CLI governance subcommands (skipping global flags!)
         if cmd_base == "rebut" {
+            let sub_idx = rebut_subcommand_index(&tokens);
             let sub1 = tokens
-                .get(1)
+                .get(sub_idx)
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_default();
             let sub2 = tokens
-                .get(2)
+                .get(sub_idx + 1)
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_default();
             let has_allow_breaking = tokens.iter().any(|t| t == "--allow-breaking");
@@ -1144,12 +1645,13 @@ pub(super) fn enforce_bash_role_firewall(
             }
         }
 
-        // 3. Inline python/node/perl/powershell file mutations or reads
-        let is_python_inline = matches!(cmd_base.as_str(), "python" | "python3" | "py")
-            && tokens.iter().any(|t| t == "-c");
+        // 3. Inline python/node/perl file mutations or reads (allowlist-based path verification!)
+        let is_python_inline =
+            is_python_executable(&cmd_base) && tokens.iter().any(|t| t == "-c");
         let is_node_inline = matches!(cmd_base.as_str(), "node" | "nodejs" | "deno" | "bun")
             && tokens.iter().any(|t| t == "-e" || t == "--eval");
-        let is_perl_inline = cmd_base == "perl" && tokens.iter().any(|t| t == "-e" || t == "-E");
+        let is_perl_inline =
+            cmd_base == "perl" && tokens.iter().skip(1).any(|t| is_perl_e_flag(t));
         if is_python_inline || is_node_inline || is_perl_inline {
             let lower_seg = seg.to_ascii_lowercase();
             let has_file_io = lower_seg.contains("open(")
@@ -1161,14 +1663,25 @@ pub(super) fn enforce_bash_role_firewall(
                 || lower_seg.contains("os.walk")
                 || lower_seg.contains("glob.")
                 || inline_script_has_write_intent(&lower_seg);
+            let quoted_lits = extract_quoted_literals(seg);
+            let path_like_lits: Vec<&str> = quoted_lits
+                .iter()
+                .map(String::as_str)
+                .filter(|s| {
+                    !matches!(*s, "r" | "w" | "a" | "rb" | "wb" | "r+" | "w+" | "a+" | "x" | "utf-8" | "utf8")
+                        && (s.contains('/') || s.contains('\\') || s.contains('.'))
+                })
+                .collect();
+
             if role == "verifier_blind" && has_file_io {
-                let touches_allowed_only = (lower_seg.contains("tests/")
-                    || lower_seg.contains("docs/specs/"))
-                    && !lower_seg.contains("src/")
-                    && !lower_seg.contains("app/")
-                    && !lower_seg.contains("lib/")
-                    && !lower_seg.contains("..");
-                if !touches_allowed_only {
+                // Allowlist: EVERY referenced path-like literal must resolve inside allowed blind paths (and must have >= 1 literal, no os.walk/glob)
+                let all_allowed = !path_like_lits.is_empty()
+                    && !lower_seg.contains("os.walk")
+                    && !lower_seg.contains("glob.")
+                    && path_like_lits
+                        .iter()
+                        .all(|p| is_allowed_blind_shell_path(repo_path, cfg, p));
+                if !all_allowed {
                     return Some(block(
                         "BASH_BLIND_INLINE_SCRIPT_BLOCK",
                         format!(
@@ -1180,82 +1693,92 @@ pub(super) fn enforce_bash_role_firewall(
                 }
             }
             if inline_script_has_write_intent(&lower_seg) {
-                if matches!(role, "coder" | "worker")
-                    && (lower_seg.contains("tests/")
-                        || lower_seg.contains("test_")
-                        || lower_seg.contains("docs/specs/")
-                        || lower_seg.contains(".spec.md")
-                        || lower_seg.contains(".."))
-                {
-                    return Some(block(
-                        "BASH_CODER_INLINE_SCRIPT_WRITE",
-                        format!(
-                            "REBUT ROLE FIREWALL (`{}`): Inline `{}` write to specs/tests is blocked.",
-                            role, cmd_base
-                        ),
-                        "Coder/Worker cannot mutate specs or tests via inline scripts.",
-                    ));
+                if matches!(role, "coder" | "worker") {
+                    let touches_forbidden = path_like_lits.is_empty()
+                        || path_like_lits
+                            .iter()
+                            .any(|p| is_spec_or_test_for_coder(repo_path, cfg, p));
+                    if touches_forbidden {
+                        return Some(block(
+                            "BASH_CODER_INLINE_SCRIPT_WRITE",
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Inline `{}` write targeting specs/tests or unverified paths is blocked.",
+                                role, cmd_base
+                            ),
+                            "Coder/Worker cannot mutate specs or tests via inline scripts.",
+                        ));
+                    }
                 }
-                if matches!(role, "verifier")
-                    && (lower_seg.contains("src/")
-                        || lower_seg.contains("app/")
-                        || lower_seg.contains("lib/")
-                        || lower_seg.contains(".spec.md")
-                        || lower_seg.contains(".."))
-                {
-                    return Some(block(
-                        "BASH_VERIFIER_INLINE_SCRIPT_WRITE",
-                        format!(
-                            "REBUT ROLE FIREWALL (`verifier`): Inline `{}` write to production/spec files is blocked.",
-                            cmd_base
-                        ),
-                        "Verifier may only edit test files.",
-                    ));
+                if matches!(role, "verifier" | "verifier_blind") {
+                    let all_test = !path_like_lits.is_empty()
+                        && path_like_lits
+                            .iter()
+                            .all(|p| is_test_target_shell_path(repo_path, p));
+                    if !all_test {
+                        return Some(block(
+                            "BASH_VERIFIER_INLINE_SCRIPT_WRITE",
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Inline `{}` write outside `tests/**` is blocked.",
+                                role, cmd_base
+                            ),
+                            "Verifier may only edit test files.",
+                        ));
+                    }
                 }
-                if matches!(role, "architect" | "planner")
-                    && (lower_seg.contains("src/")
-                        || lower_seg.contains("app/")
-                        || lower_seg.contains("lib/")
-                        || lower_seg.contains("tests/")
-                        || lower_seg.contains(".."))
-                {
-                    return Some(block(
-                        "BASH_ARCHITECT_INLINE_SCRIPT_WRITE",
-                        format!(
-                            "REBUT ROLE FIREWALL (`{}`): Inline `{}` write to production/test files is blocked.",
-                            role, cmd_base
-                        ),
-                        "Architect/Planner may only edit specs/docs/skills.",
-                    ));
+                if matches!(role, "architect" | "planner") {
+                    let all_arch = !path_like_lits.is_empty()
+                        && path_like_lits.iter().all(|p| {
+                            let sm = classify_state_path(repo_path, cfg, p);
+                            let is_spec = sm.as_ref().is_some_and(|m| m.is_spec_doc)
+                                || p.to_ascii_lowercase().ends_with(".spec.md");
+                            let is_prot = sm.as_ref().is_some_and(|m| m.is_protected_state);
+                            matches!(resolve_canonical_repo_path(repo_path, p), ResolvedRepoPath::Inside(ref r) if is_architect_allowed_path(r, is_spec, is_prot))
+                        });
+                    if !all_arch {
+                        return Some(block(
+                            "BASH_ARCHITECT_INLINE_SCRIPT_WRITE",
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Inline `{}` write outside Architect allowlist is blocked.",
+                                role, cmd_base
+                            ),
+                            "Architect/Planner may only edit specs/docs/skills.",
+                        ));
+                    }
                 }
             }
         }
 
         // 4. Verifier Blind read/search/print firewall
         if role == "verifier_blind" {
-            let is_git_inspect = cmd_base == "git"
-                && tokens
-                    .get(1)
-                    .is_some_and(|s| matches!(s.as_str(), "show" | "diff" | "grep" | "log"));
-            if is_git_inspect {
-                let path_args: Vec<&String> = tokens
-                    .iter()
-                    .skip(2)
-                    .filter(|t| !t.starts_with('-') && *t != "--")
-                    .collect();
-                let all_allowed = !path_args.is_empty()
-                    && path_args
+            if cmd_base == "git" {
+                let sub_idx = git_subcommand_index(&tokens);
+                let sub = tokens
+                    .get(sub_idx)
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if matches!(
+                    sub.as_str(),
+                    "show" | "diff" | "grep" | "log" | "cat-file" | "blame" | "archive" | "stash"
+                ) {
+                    let path_args: Vec<&String> = tokens[sub_idx.saturating_add(1).min(tokens.len())..]
                         .iter()
-                        .all(|p| is_allowed_blind_shell_path(repo_path, cfg, p));
-                if !all_allowed {
-                    return Some(block(
-                        "BASH_BLIND_GIT_INSPECT_BLOCK",
-                        format!(
-                            "REBUT ROLE FIREWALL (`verifier_blind`): `git {}` may reveal production source code; only `tests/**` or `docs/specs/**` paths are permitted.",
-                            tokens.get(1).map(String::as_str).unwrap_or("diff")
-                        ),
-                        "Limit git inspection to `tests/**` or `docs/specs/**` in blind Phase A.",
-                    ));
+                        .filter(|t| !t.starts_with('-') && *t != "--")
+                        .collect();
+                    let all_allowed = !path_args.is_empty()
+                        && sub != "cat-file"
+                        && path_args
+                            .iter()
+                            .all(|p| is_allowed_blind_shell_path(repo_path, cfg, p));
+                    if !all_allowed {
+                        return Some(block(
+                            "BASH_BLIND_GIT_INSPECT_BLOCK",
+                            format!(
+                                "REBUT ROLE FIREWALL (`verifier_blind`): `git {}` may reveal production source code; only `tests/**` or `docs/specs/**` paths are permitted.",
+                                sub
+                            ),
+                            "Limit git inspection to `tests/**` or `docs/specs/**` in blind Phase A.",
+                        ));
+                    }
                 }
             }
 
@@ -1269,6 +1792,7 @@ pub(super) fn enforce_bash_role_firewall(
                     | "tail"
                     | "sed"
                     | "awk"
+                    | "gawk"
                     | "less"
                     | "more"
                     | "rg"
@@ -1277,6 +1801,18 @@ pub(super) fn enforce_bash_role_firewall(
                     | "sls"
                     | "find"
                     | "bat"
+                    | "nl"
+                    | "tac"
+                    | "cut"
+                    | "sort"
+                    | "uniq"
+                    | "xxd"
+                    | "od"
+                    | "hexdump"
+                    | "strings"
+                    | "jq"
+                    | "diff"
+                    | "cmp"
             );
             if is_read_cmd {
                 let is_search_tool =
@@ -1361,7 +1897,9 @@ pub(super) fn enforce_bash_role_firewall(
                             continue;
                         }
 
+                        // Handle attached `-e<pat>` / `-e=<pat>` / `--regexp=<pat>` / `-Pattern:...`
                         if t_l.starts_with("-e=")
+                            || (t.starts_with("-e") && t.len() > 2)
                             || t_l.starts_with("--regexp=")
                             || t_l.starts_with("-pattern:")
                             || t_l.starts_with("-pattern=")
@@ -1389,7 +1927,7 @@ pub(super) fn enforce_bash_role_firewall(
                             continue;
                         }
 
-                        if matches!(t_l.as_str(), "-g" | "--glob" | "-t" | "--type") {
+                        if matches!(t_l.as_str(), "-g" | "--glob" | "-t" | "--type" | "-d") {
                             next_kind = NextArgKind::Skip;
                         }
                         continue;
@@ -1408,7 +1946,7 @@ pub(super) fn enforce_bash_role_firewall(
                     } else if seg_idx == 0 && path_candidates.is_empty() {
                         path_candidates.push(".");
                     }
-                } else if matches!(cmd_base.as_str(), "sed" | "awk") {
+                } else if matches!(cmd_base.as_str(), "sed" | "awk" | "gawk" | "jq") {
                     if has_explicit_pattern {
                         path_candidates.extend(positional_args);
                     } else if positional_args.len() > 1 {

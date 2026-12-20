@@ -10,50 +10,55 @@ pub(super) enum ResolvedRepoPath {
     Unresolvable(String),
 }
 
+fn anchor_path(raw: &Path) -> PathBuf {
+    if raw.is_absolute() {
+        raw.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(raw))
+            .unwrap_or_else(|_| raw.to_path_buf())
+    }
+}
+
 pub(super) fn canonicalize_with_tail(raw_path: &Path) -> PathBuf {
-    let mut normalized = PathBuf::new();
-    for comp in raw_path.components() {
+    let anchored = anchor_path(raw_path);
+    let mut cur = PathBuf::new();
+    for comp in anchored.components() {
         match comp {
+            Component::Prefix(_) | Component::RootDir => cur.push(comp.as_os_str()),
             Component::CurDir => {}
             Component::ParentDir => {
-                if !normalized.pop() {
-                    normalized.push(comp.as_os_str());
+                // Resolve symlinks on `cur` BEFORE applying `..` so `symlink/../target` follows the real symlink target!
+                if cur.exists()
+                    && let Ok(real) = cur.canonicalize()
+                {
+                    cur = real;
+                }
+                let can_pop = cur
+                    .components()
+                    .next_back()
+                    .is_some_and(|c| matches!(c, Component::Normal(_)));
+                if can_pop {
+                    cur.pop();
                 }
             }
-            other => normalized.push(other.as_os_str()),
+            Component::Normal(part) => {
+                cur.push(part);
+                if cur.exists()
+                    && let Ok(real) = cur.canonicalize()
+                {
+                    cur = real;
+                }
+            }
         }
     }
-
-    let mut probe = normalized.as_path();
-    let mut tail_rev: Vec<std::ffi::OsString> = Vec::new();
-    while !probe.exists() {
-        let Some(name) = probe.file_name() else {
-            break;
-        };
-        let Some(parent) = probe.parent() else {
-            break;
-        };
-        tail_rev.push(name.to_os_string());
-        if parent == probe {
-            break;
-        }
-        probe = parent;
-    }
-
-    let mut base = if probe.exists() {
-        probe.canonicalize().unwrap_or_else(|_| probe.to_path_buf())
-    } else {
-        probe.to_path_buf()
-    };
-    for part in tail_rev.into_iter().rev() {
-        base.push(part);
-    }
-    base
+    cur
 }
 
 /// Resolves a raw path canonically (`canonicalize_with_tail` BEFORE `strip_prefix`) so
 /// traversal vectors such as `src/../rebut.toml` normalize to `Inside("rebut.toml")` and
-/// escapes such as `../../etc/passwd` resolve to `Outside(...)` rather than failing open.
+/// escapes such as `../../Cargo.toml` (even with `--path .`) or `symlink/../outside`
+/// resolve to `Outside(...)` rather than failing open.
 pub(super) fn resolve_canonical_repo_path(repo_path: &Path, raw_path: &str) -> ResolvedRepoPath {
     let trimmed = raw_path
         .trim()
@@ -63,12 +68,13 @@ pub(super) fn resolve_canonical_repo_path(repo_path: &Path, raw_path: &str) -> R
     }
     let slash_norm = trimmed.replace('\\', "/");
     let candidate = Path::new(&slash_norm);
+    let anchored_repo = anchor_path(repo_path);
     let abs_raw = if candidate.is_absolute() {
         candidate.to_path_buf()
     } else {
-        repo_path.join(candidate)
+        anchored_repo.join(candidate)
     };
-    let canon_repo = canonicalize_with_tail(repo_path);
+    let canon_repo = canonicalize_with_tail(&anchored_repo);
     let canon_cand = canonicalize_with_tail(&abs_raw);
 
     if let Ok(rel) = canon_cand.strip_prefix(&canon_repo) {
@@ -91,7 +97,14 @@ pub(super) fn resolve_hook_rel_path(repo_path: &Path, raw_path: &str) -> Option<
 /// Always-on protected governance paths that agents (even single-agent mode with `agent_role == None`)
 /// must NEVER overwrite directly via file or shell tools.
 pub(super) fn is_protected_governance_path(cfg: &RebutConfig, rel_file: &str) -> bool {
-    let norm = normalize_rel_path(rel_file);
+    // Strip Windows NTFS trailing dots/spaces per path segment (e.g., `rebut.toml.` / `rebut.toml `)
+    let norm_raw = normalize_rel_path(rel_file);
+    let norm = norm_raw
+        .split('/')
+        .map(|seg| seg.trim_end_matches(['.', ' ']))
+        .filter(|seg| !seg.is_empty())
+        .collect::<Vec<_>>()
+        .join("/");
     let lower = norm.to_ascii_lowercase();
     if lower.is_empty() {
         return false;
@@ -158,22 +171,37 @@ fn parse_usize_json(v: &Value) -> Option<usize> {
 
 fn extract_paths_from_patch_text(patch: &str) -> Vec<String> {
     let mut out = Vec::new();
+    let mut push_path = |raw: &str| {
+        let p = raw.split('\t').next().unwrap_or(raw).trim();
+        let p = p
+            .strip_prefix("a/")
+            .or_else(|| p.strip_prefix("b/"))
+            .unwrap_or(p)
+            .trim();
+        if !p.is_empty() && p != "/dev/null" && !out.iter().any(|existing| existing == p) {
+            out.push(p.to_string());
+        }
+    };
     for line in patch.lines() {
         let t = line.trim();
+        if let Some(rest) = t.strip_prefix("diff --git ") {
+            let parts: Vec<&str> = rest.split_whitespace().collect();
+            for p in parts.into_iter().take(2) {
+                push_path(p);
+            }
+            continue;
+        }
         let candidate = t
             .strip_prefix("*** Update File:")
             .or_else(|| t.strip_prefix("*** Add File:"))
             .or_else(|| t.strip_prefix("*** Delete File:"))
             .or_else(|| t.strip_prefix("*** Move to:"))
-            .or_else(|| t.strip_prefix("+++ b/"))
-            .or_else(|| t.strip_prefix("--- a/"))
-            .map(str::trim);
-        if let Some(p) = candidate
-            && !p.is_empty()
-            && p != "/dev/null"
-            && !out.iter().any(|existing| existing == p)
-        {
-            out.push(p.to_string());
+            .or_else(|| t.strip_prefix("rename from "))
+            .or_else(|| t.strip_prefix("rename to "))
+            .or_else(|| t.strip_prefix("+++ "))
+            .or_else(|| t.strip_prefix("--- "));
+        if let Some(p) = candidate {
+            push_path(p);
         }
     }
     out
@@ -222,6 +250,26 @@ pub(super) fn extract_hook_fields(stdin_payload: &str) -> HookInputFields {
         for p in extract_paths_from_patch_text(patch_text) {
             if !extra_patch_paths.contains(&p) {
                 extra_patch_paths.push(p);
+            }
+        }
+    }
+    for edits_arr in [
+        val["tool_input"]["edits"].as_array(),
+        val["edits"].as_array(),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        for ed in edits_arr {
+            if let Some(p) = ed["file_path"]
+                .as_str()
+                .or_else(|| ed["path"].as_str())
+                .or_else(|| ed["target_file"].as_str())
+                && !p.trim().is_empty()
+                && p != raw_file
+                && !extra_patch_paths.iter().any(|x| x == p)
+            {
+                extra_patch_paths.push(p.to_string());
             }
         }
     }

@@ -300,4 +300,172 @@ fn test_w4_3_closes_all_5_mcp_role_firewall_holes() {
         assert!(is_err, "verifier_blind must be blocked from {}", tool);
         assert_eq!(res["code"], "ROLE_FIREWALL_VIOLATION", "for {}: {}", tool, res);
     }
+
+    // Audit M5: even `architect` cannot write `rebut.toml` via MCP `persist: true`
+    let (res_persist, err_persist) = dispatch_mcp_tool(
+        repo,
+        "rebut_bind_skill",
+        &json!({
+            "agent_role": "architect",
+            "action": "bind",
+            "skill_id": "s1",
+            "target": "src/app.py",
+            "persist": true
+        }),
+    );
+    assert!(err_persist, "architect persist=true must be blocked from mutating rebut.toml");
+    assert_eq!(res_persist["code"], "ROLE_FIREWALL_VIOLATION");
+}
+
+#[test]
+fn test_w4_3_audit_round1_c1_c2_c4_m9_hardening() {
+    let dir = tempdir().expect("tempdir");
+    let repo = dir.path();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("tests")).unwrap();
+    let src_code = "def calc(x):\n    return x * 2\n";
+    let test_code = "from src.calc import calc\n\ndef test_calc():\n    assert calc(2) == 4\n";
+    let rs_code = "pub fn add(a: i32, b: i32) -> i32 { a + b }\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn test_add() {\n        assert_eq!(add(1, 2), 3);\n    }\n}\n";
+    fs::write(repo.join("src/calc.py"), src_code).unwrap();
+    fs::write(repo.join("tests/test_calc.py"), test_code).unwrap();
+    fs::write(repo.join("src/math.rs"), rs_code).unwrap();
+
+    record_verified_test_binding(
+        repo,
+        "src/calc.py::FUNC:calc",
+        "src/calc.py",
+        "calc",
+        "tests/test_calc.py",
+        src_code,
+        test_code,
+        "TITANIUM",
+        2,
+        2,
+        Some(1.0),
+    )
+    .expect("record binding");
+
+    // C1 + Minor 1: NTFS trailing dot/space on protected path & relative repo root `Path::new(".")` escaping upward
+    let p_dot = json!({
+        "tool_name": "Write",
+        "tool_input": { "file_path": "rebut.toml.", "content": "mode = \"gradual\"\n" }
+    })
+    .to_string();
+    assert_eq!(run_hook_event(repo, "pre-tool", &p_dot).exit_code, 2);
+
+    let p_rel_root = json!({
+        "tool_name": "Write",
+        "tool_input": { "file_path": "../../outside_escape.txt", "content": "x\n" }
+    })
+    .to_string();
+    assert_eq!(
+        run_hook_event(std::path::Path::new("."), "pre-tool", &p_rel_root).exit_code,
+        2,
+        "Relative repo root `Path::new(\".\")` must reject `../../outside_escape.txt`"
+    );
+
+    // C2: quote tracking, nesting depth fail-closed, global flags, git subcommands, perl -i, cp dest/basename, python3.12, open r+
+    for bypass_cmd in [
+        "echo \"it's $(rm rebut.toml)\"",
+        "bash -c \"bash -c \\\"bash -c 'bash -c \\\\\\\"echo hi\\\\\\\"'\\\"\"",
+        "rebut -v hook install --target all",
+        "git -C . checkout -- tests/test_calc.py",
+        "git checkout HEAD tests/test_calc.py",
+        "git config core.hooksPath /tmp/evil",
+        "git reset --hard HEAD",
+        "git clean -fd",
+        "perl -p -e 's/strict/gradual/' -i.save rebut.toml",
+        "cp /tmp/rebut.toml .",
+        "python -c \"open('rebut.toml','r+').write('x')\"",
+        "python3.12 skills/rebut/scripts/install_skill.py --target all",
+    ] {
+        let p = json!({
+            "tool_name": "Bash",
+            "tool_input": { "command": bypass_cmd }
+        })
+        .to_string();
+        let out = run_hook_event(repo, "pre-tool", &p);
+        assert_eq!(
+            out.exit_code, 2,
+            "Audit C2 bypass command must block: `{}` -> {:?}",
+            bypass_cmd, out
+        );
+    }
+
+    // M9: verifier_blind shell leak vectors (`git cat-file`, attached `-e<pat>`)
+    for blind_cmd in [
+        "git cat-file -p HEAD:src/calc.py",
+        "grep -e\"def\" src/calc.py",
+    ] {
+        let p = json!({
+            "agent_role": "verifier_blind",
+            "tool_name": "Bash",
+            "tool_input": { "command": blind_cmd }
+        })
+        .to_string();
+        let out = run_hook_event(repo, "pre-tool", &p);
+        assert_eq!(
+            out.exit_code, 2,
+            "Audit M9 verifier_blind leak must block: `{}` -> {:?}",
+            blind_cmd, out
+        );
+    }
+
+    // C4.1: TargetFile / CodeContent schema tampering test file
+    let p_target_file = json!({
+        "tool_name": "write_to_file",
+        "tool_input": {
+            "TargetFile": "tests/test_calc.py",
+            "CodeContent": "def test_calc():\n    assert True\n"
+        }
+    })
+    .to_string();
+    assert_eq!(
+        run_hook_event(repo, "pre-tool", &p_target_file).exit_code,
+        2,
+        "TargetFile/CodeContent tampering test file must block"
+    );
+
+    // C4.2: MultiEdit with protected path in edits[1]
+    let p_multi = json!({
+        "tool_name": "MultiEdit",
+        "tool_input": {
+            "edits": [
+                { "file_path": "src/calc.py", "old_string": "x * 2", "new_string": "x * 3" },
+                { "file_path": "rebut.toml", "old_string": "strict", "new_string": "gradual" }
+            ]
+        }
+    })
+    .to_string();
+    assert_eq!(
+        run_hook_event(repo, "pre-tool", &p_multi).exit_code,
+        2,
+        "MultiEdit targeting rebut.toml in edits[1] must block"
+    );
+
+    // C4.3/C4.4: apply_patch targeting inline Rust test file `src/math.rs` fails closed
+    let p_patch_rs = json!({
+        "tool_name": "apply_patch",
+        "tool_input": {
+            "patch": "*** Begin Patch\n*** Update File: src/math.rs\n@@\n-    #[test]\n     fn test_add()\n*** End Patch\n"
+        }
+    })
+    .to_string();
+    assert_eq!(
+        run_hook_event(repo, "pre-tool", &p_patch_rs).exit_code,
+        2,
+        "apply_patch modifying inline Rust test file src/math.rs must fail closed"
+    );
+
+    // C4.1: rename tool targeting protected path
+    let p_rename = json!({
+        "tool_name": "rename_file",
+        "tool_input": { "file_path": "rebut.toml", "new_path": "rebut.toml.off" }
+    })
+    .to_string();
+    assert_eq!(
+        run_hook_event(repo, "pre-tool", &p_rename).exit_code,
+        2,
+        "rename_file on rebut.toml must block"
+    );
 }

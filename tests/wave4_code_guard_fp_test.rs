@@ -12,6 +12,7 @@ fn test_w4_4_zero_fp_error_rules_raw_strings_urls_and_exclusions() {
     let dir = tempdir().expect("tempdir");
     let repo = dir.path();
     fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join(".env.example"), "BASE_URL=http://localhost\n").unwrap();
     fs::create_dir_all(repo.join("examples")).unwrap();
     fs::create_dir_all(repo.join("benches")).unwrap();
 
@@ -322,6 +323,7 @@ fn test_w4_4_signature_lifetimes_go_python_spec_guards_blueprint_and_cli_exit2()
     let dir = tempdir().expect("tempdir");
     let repo = dir.path();
     fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join(".env.example"), "BASE_URL=http://localhost\n").unwrap();
 
     // 1. Blueprint MUST NOT fabricate `__module__` SpecLock from sibling/docstring heuristics
     fs::write(
@@ -458,5 +460,163 @@ fn test_w4_4_signature_lifetimes_go_python_spec_guards_blueprint_and_cli_exit2()
         "Missing file in --files must exit 2: stdout={} stderr={}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn test_w4_4_audit_round1_m6_m7_m8_hardening() {
+    let dir = tempdir().expect("tempdir");
+    let repo = dir.path();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(repo.join(".env.example"), "BASE_URL=http://localhost\n").unwrap();
+
+    // M7: GOOGLE_API_KEY must NOT be exempted by Go allowlist; GOPATH must be exempted;
+    // TS non-destructuring `const x = process.env.API_TOKEN;` must NOT be exempted!
+    fs::write(
+        repo.join("src/env_check.go"),
+        "package svc\nimport \"os\"\nfunc f() (string, string) {\n    return os.Getenv(\"GOPATH\"), os.Getenv(\"GOOGLE_API_KEY\")\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/env_check.ts"),
+        "// Do NOT use @ts-nocheck in production files\nexport const tok = process.env.API_TOKEN;\nexport const opt = process.env.OPTIONAL_HOST ?? \"localhost\";\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/except_tuple.py"),
+        "def bad():\n    try:\n        return 1\n    except (ValueError, Exception):\n        pass\n\ndef ok():\n    try:\n        return 1\n    except (ValueError, KeyError):\n        pass\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/rlock.go"),
+        "package svc\nfunc run(items []int, mu interface{ RUnlock() }) {\n    for range items {\n        defer mu.RUnlock()\n    }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/crate_allow.rs"),
+        "#![allow(clippy::unwrap_used)]\npub fn ok(s: &str) -> i32 {\n    s.parse::<i32>().unwrap()\n}\n",
+    )
+    .unwrap();
+
+    let rep = check_code_files_with_options(
+        repo,
+        &[
+            "src/env_check.go".into(),
+            "src/env_check.ts".into(),
+            "src/except_tuple.py".into(),
+            "src/rlock.go".into(),
+            "src/crate_allow.rs".into(),
+        ],
+        &CheckCodeOptions {
+            read_only: true,
+            changed_lines: None,
+        },
+    );
+
+    // M7 Go: GOOGLE_API_KEY flagged, GOPATH exempted
+    let go_env: Vec<&str> = rep
+        .violations
+        .iter()
+        .filter(|v| v.file == "src/env_check.go" && v.rule_id == "ENV_CONFIG_DRIFT")
+        .map(|v| v.message.as_str())
+        .collect();
+    assert_eq!(go_env.len(), 1, "{:?}", go_env);
+    assert!(go_env[0].contains("GOOGLE_API_KEY"), "{:?}", go_env);
+
+    // M7 TS: API_TOKEN flagged, OPTIONAL_HOST (with ??) exempted
+    let ts_env: Vec<&str> = rep
+        .violations
+        .iter()
+        .filter(|v| v.file == "src/env_check.ts" && v.rule_id == "ENV_CONFIG_DRIFT")
+        .map(|v| v.message.as_str())
+        .collect();
+    assert_eq!(ts_env.len(), 1, "{:?}", ts_env);
+    assert!(ts_env[0].contains("API_TOKEN"), "{:?}", ts_env);
+
+    // M8.1: prose comment mentioning `@ts-nocheck` must NOT trigger TS_NOCHECK_DIRECTIVE
+    assert!(
+        !rep.violations
+            .iter()
+            .any(|v| v.file == "src/env_check.ts" && v.rule_id == "TS_NOCHECK_DIRECTIVE"),
+        "Prose comment mentioning @ts-nocheck must not trigger: {:?}",
+        rep.violations
+    );
+
+    // M8.2: tuple `except (ValueError, Exception): pass` triggers; `except (ValueError, KeyError): pass` does not
+    let py_errs: Vec<Option<usize>> = rep
+        .violations
+        .iter()
+        .filter(|v| v.file == "src/except_tuple.py" && v.rule_id == "AI_SHORTCUT_ANTIPATTERN")
+        .map(|v| v.line)
+        .collect();
+    assert_eq!(py_errs, vec![Some(4)], "{:?}", rep.violations);
+
+    // Minor 6: Go `defer mu.RUnlock()` in loop triggers GO_DEFER_IN_LOOP
+    assert!(
+        rep.violations
+            .iter()
+            .any(|v| v.file == "src/rlock.go" && v.rule_id == "GO_DEFER_IN_LOOP"),
+        "{:?}",
+        rep.violations
+    );
+
+    // Minor 4: crate-level `#![allow(clippy::unwrap_used)]` respected
+    assert!(
+        !rep.violations.iter().any(|v| v.file == "src/crate_allow.rs"),
+        "Crate-level #![allow(clippy::unwrap_used)] must suppress unwrap warning: {:?}",
+        rep.violations
+    );
+
+    // M6: CALLER_SIGNATURE_BREAKAGE respects `rebut:ignore[CALLER_SIGNATURE_BREAKAGE]` and `changed_lines`
+    fs::write(
+        repo.join("src/callee.py"),
+        "def compute_fee(a, b, c):\n    return a + b + c\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/caller.py"),
+        "from callee import compute_fee\n\ndef run():\n    # rebut:ignore[CALLER_SIGNATURE_BREAKAGE]\n    x = compute_fee(1)\n    y = compute_fee(2)\n    return x + y\n",
+    )
+    .unwrap();
+    let full_call = check_code_files_with_options(
+        repo,
+        &["src/callee.py".into()],
+        &CheckCodeOptions {
+            read_only: true,
+            changed_lines: None,
+        },
+    );
+    let break_lines: Vec<Option<usize>> = full_call
+        .violations
+        .iter()
+        .filter(|v| v.rule_id == "CALLER_SIGNATURE_BREAKAGE")
+        .map(|v| v.line)
+        .collect();
+    assert_eq!(
+        break_lines,
+        vec![Some(6)],
+        "Line 5 must be suppressed by rebut:ignore, line 6 reported: {:?}",
+        full_call.violations
+    );
+
+    let mut only_line_1 = HashMap::new();
+    let mut s = HashSet::new();
+    s.insert(1usize);
+    only_line_1.insert("src/caller.py".to_string(), s);
+    let scoped_call = check_code_files_with_options(
+        repo,
+        &["src/callee.py".into()],
+        &CheckCodeOptions {
+            read_only: true,
+            changed_lines: Some(&only_line_1),
+        },
+    );
+    assert!(
+        !scoped_call
+            .violations
+            .iter()
+            .any(|v| v.rule_id == "CALLER_SIGNATURE_BREAKAGE"),
+        "changed_lines scoping must filter out untouched caller lines: {:?}",
+        scoped_call.violations
     );
 }

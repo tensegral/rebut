@@ -126,7 +126,8 @@ fn find_param_parens(sig: &str, lang: &str) -> Option<(usize, usize)> {
     let mut start_search = 0usize;
 
     // Skip Rust visibility modifier `pub(crate)` / `pub(super)` / `pub(in ...)`
-    if let Some(idx) = sig.find("pub(")
+    if lang == "rust"
+        && let Some(idx) = sig.find("pub(")
         && let Some(close) = sig[idx..].find(')')
     {
         start_search = idx + close + 1;
@@ -744,7 +745,14 @@ pub(super) fn check_caller_signature_breakages(
             }
             if caller_lang == "rust" {
                 let compact: String = line.chars().filter(|c| !c.is_whitespace()).collect();
-                if compact.starts_with("#[cfg(test)]") || compact.starts_with("#[cfg(all(test,") {
+                if compact == "#![cfg(test)]" {
+                    break;
+                }
+                if compact.starts_with("#[cfg(test)]")
+                    || compact.starts_with("#[cfg(all(test,")
+                    || (compact.starts_with("#[cfg(all(")
+                        && (compact.contains(",test)") || compact.contains(",test,")))
+                {
                     saw_cfg_test = true;
                     continue;
                 }
