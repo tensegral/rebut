@@ -7,11 +7,10 @@ from _rust_bridge import run_rebut
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run CLS Neocortex Sleep Consolidation via Rebut CLI")
+    parser = argparse.ArgumentParser(description="Run CLS Sleep Consolidation via Rebut CLI")
     parser.add_argument("--path", "--repo", dest="path", default=".")
     parser.add_argument("--threshold", type=int, default=10)
     parser.add_argument("--force", action="store_true")
-    parser.add_argument("--meta", action="store_true")
     parser.add_argument("--evolve-skills", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--schema", action="store_true")
@@ -27,7 +26,6 @@ def main() -> int:
                         "--path",
                         "--threshold",
                         "--force",
-                        "--meta",
                         "--evolve-skills",
                         "--json",
                     ],
@@ -40,8 +38,6 @@ def main() -> int:
     cmd = ["sleep", "--path", args.path, "--threshold", str(args.threshold)]
     if args.force:
         cmd.append("--force")
-    if args.meta:
-        cmd.append("--meta")
     if args.evolve_skills:
         cmd.append("--evolve-skills")
     if args.json:
