@@ -993,7 +993,9 @@ fn execute_command(cmd: Commands) {
                 if !res.target_file.is_empty() {
                     let mut st = SessionState::load(repo);
                     SessionState::push_unique(&mut st.blueprinted_files, &res.target_file);
-                    let _ = st.save(repo);
+                    if let Err(e) = st.save(repo) {
+                        rebut::diag::warn("state", e);
+                    }
                 }
                 print_json(&res);
             }

@@ -155,3 +155,34 @@ fn test_w1_2_arena_populates_target_ast_sha256_and_axiom_synthesis_uses_real_les
         weak_ax
     );
 }
+
+#[test]
+fn test_w1_1_load_strict_directory_rebut_toml_and_unbind_save_failure() {
+    // 1. Directory at `rebut.toml` must fail closed in `load_strict` and warn in `load_diagnostic`
+    let dir_toml = tempdir().expect("tempdir");
+    let repo_toml = dir_toml.path();
+    fs::create_dir_all(repo_toml.join("rebut.toml")).expect("mkdir rebut.toml");
+
+    let strict_res = RebutConfig::load_strict(repo_toml);
+    assert!(
+        strict_res.is_err(),
+        "load_strict must fail closed when rebut.toml is a directory"
+    );
+    let (_, diag_warn) = RebutConfig::load_diagnostic(repo_toml);
+    assert!(
+        diag_warn.is_some(),
+        "load_diagnostic must report warning when rebut.toml is a directory"
+    );
+
+    // 2. unbind_skill_with_symbol must propagate save_skill_graph_store failure instead of swallowing it
+    let dir_unbind = tempdir().expect("tempdir");
+    let repo_unbind = dir_unbind.path();
+    fs::create_dir_all(repo_unbind.join("docs/specs/skill_graph.json"))
+        .expect("mkdir skill_graph.json dir to force save error");
+    let unbind_res = unbind_skill_with_symbol(repo_unbind, "custom-rule", "src/calc.py", None);
+    assert_eq!(
+        unbind_res["status"], "error",
+        "unbind_skill_with_symbol must propagate save failure: {}",
+        unbind_res
+    );
+}

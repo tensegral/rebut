@@ -82,6 +82,29 @@ impl GraphMemoryManager {
         )
     }
 
+    fn read_memory_map(mem_path: &Path) -> Option<BTreeMap<String, Vec<LessonEntry>>> {
+        match fs::read_to_string(mem_path) {
+            Ok(raw) => match serde_json::from_str::<BTreeMap<String, Vec<LessonEntry>>>(&raw) {
+                Ok(parsed) => Some(parsed),
+                Err(e) => {
+                    crate::diag::warn(
+                        "state",
+                        format!("Corrupt memory store {}: {}", mem_path.display(), e),
+                    );
+                    None
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                crate::diag::warn(
+                    "state",
+                    format!("Failed to read memory store {}: {}", mem_path.display(), e),
+                );
+                None
+            }
+        }
+    }
+
     pub fn pin_lesson_with_metadata(
         repo_path: &Path,
         target_id: &str,
@@ -105,10 +128,8 @@ impl GraphMemoryManager {
             .filter(|s| !s.is_empty())
             .map(ToString::to_string);
 
-        let mut raw_map: BTreeMap<String, Vec<LessonEntry>> = fs::read_to_string(&mem_path)
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut raw_map: BTreeMap<String, Vec<LessonEntry>> =
+            Self::read_memory_map(&mem_path).unwrap_or_default();
 
         let entries = raw_map.entry(target_id.to_string()).or_default();
         if let Some(existing) = entries
@@ -126,8 +147,11 @@ impl GraphMemoryManager {
             }
             if updated {
                 let result = existing.clone();
-                if let Ok(serialized) = serde_json::to_string_pretty(&raw_map) {
-                    let _ = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized);
+                if let Ok(serialized) = serde_json::to_string_pretty(&raw_map)
+                    && let Err(e) =
+                        atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized)
+                {
+                    crate::diag::warn("state", e);
                 }
                 return result;
             }
@@ -147,8 +171,10 @@ impl GraphMemoryManager {
         };
         entries.push(new_entry.clone());
 
-        if let Ok(serialized) = serde_json::to_string_pretty(&raw_map) {
-            let _ = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized);
+        if let Ok(serialized) = serde_json::to_string_pretty(&raw_map)
+            && let Err(e) = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized)
+        {
+            crate::diag::warn("state", e);
         }
         new_entry
     }
@@ -164,11 +190,7 @@ impl GraphMemoryManager {
             return;
         }
         let _lock = FileLockGuard::acquire(repo_path, ".memory.lock");
-        let Ok(raw) = fs::read_to_string(&mem_path) else {
-            return;
-        };
-        let Ok(mut raw_map) = serde_json::from_str::<BTreeMap<String, Vec<LessonEntry>>>(&raw)
-        else {
+        let Some(mut raw_map) = Self::read_memory_map(&mem_path) else {
             return;
         };
         let norm_test = normalize_rel_path(test_file.split("::").next().unwrap_or(test_file));
@@ -203,21 +225,21 @@ impl GraphMemoryManager {
             }
         }
 
-        if changed && let Ok(serialized) = serde_json::to_string_pretty(&raw_map) {
-            let _ = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized);
+        if changed
+            && let Ok(serialized) = serde_json::to_string_pretty(&raw_map)
+            && let Err(e) = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized)
+        {
+            crate::diag::warn("state", e);
         }
     }
 
     pub fn get_pinned_lessons(repo_path: &Path, target_id: Option<&str>) -> Vec<LessonEntry> {
         let mem_path = Self::memory_file(repo_path);
-        let raw_map: HashMap<String, Vec<LessonEntry>> = if mem_path.is_file() {
+        let raw_map: BTreeMap<String, Vec<LessonEntry>> = if mem_path.symlink_metadata().is_ok() {
             let _lock = FileLockGuard::acquire(repo_path, ".memory.lock");
-            fs::read_to_string(&mem_path)
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default()
+            Self::read_memory_map(&mem_path).unwrap_or_default()
         } else {
-            HashMap::new()
+            BTreeMap::new()
         };
 
         if let Some(tid) = target_id {
@@ -342,14 +364,8 @@ impl GraphMemoryManager {
     ) -> SleepConsolidationResult {
         let _lock = FileLockGuard::acquire(repo_path, ".memory.lock");
         let mem_path = Self::memory_file(repo_path);
-        let mut raw_map: BTreeMap<String, Vec<LessonEntry>> = if mem_path.is_file() {
-            fs::read_to_string(&mem_path)
-                .ok()
-                .and_then(|s| serde_json::from_str(&s).ok())
-                .unwrap_or_default()
-        } else {
-            BTreeMap::new()
-        };
+        let mut raw_map: BTreeMap<String, Vec<LessonEntry>> =
+            Self::read_memory_map(&mem_path).unwrap_or_default();
 
         let total_lessons: usize = raw_map
             .values()
@@ -388,8 +404,10 @@ impl GraphMemoryManager {
             }
         }
 
-        if let Ok(serialized) = serde_json::to_string_pretty(&raw_map) {
-            let _ = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized);
+        if let Ok(serialized) = serde_json::to_string_pretty(&raw_map)
+            && let Err(e) = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized)
+        {
+            crate::diag::warn("state", e);
         }
 
         let mut axioms = Vec::new();
@@ -491,14 +509,32 @@ impl GraphMemoryManager {
                         let rel_skill = format!(".agents/skills/{}/SKILL.md", companion_slug);
                         let abs_skill = repo_path.join(&rel_skill);
                         if !abs_skill.is_file() {
-                            if let Some(parent) = abs_skill.parent() {
-                                let _ = fs::create_dir_all(parent);
+                            if let Some(parent) = abs_skill.parent()
+                                && let Err(e) = fs::create_dir_all(parent)
+                            {
+                                crate::diag::warn(
+                                    "state",
+                                    format!(
+                                        "Failed to create skill directory {}: {}",
+                                        parent.display(),
+                                        e
+                                    ),
+                                );
                             }
                             let init_md = format!(
                                 "---\nname: {}\ndescription: Learned pitfalls and mutation guardrails for `{}`.\ntags:\n  - micro-skill\n---\n\n# {}\n\n## Learned Pitfalls\n{}\n",
                                 companion_slug, src_file, companion_slug, bullet
                             );
-                            let _ = fs::write(&abs_skill, init_md);
+                            if let Err(e) = fs::write(&abs_skill, init_md) {
+                                crate::diag::warn(
+                                    "state",
+                                    format!(
+                                        "Failed to write companion skill {}: {}",
+                                        abs_skill.display(),
+                                        e
+                                    ),
+                                );
+                            }
                         } else {
                             let _ = Self::append_learned_pitfall_idempotent(&abs_skill, &bullet);
                         }
@@ -525,13 +561,15 @@ impl GraphMemoryManager {
         let rebut_dir = rebut_dot_dir(repo_path);
         let _ = fs::create_dir_all(&rebut_dir);
 
-        if let Ok(ax_json) = serde_json::to_string_pretty(&axioms) {
-            let _ = atomic_write_locked(
+        if let Ok(ax_json) = serde_json::to_string_pretty(&axioms)
+            && let Err(e) = atomic_write_locked(
                 repo_path,
                 ".memory.lock",
                 &Self::axioms_json_file(repo_path),
                 &ax_json,
-            );
+            )
+        {
+            crate::diag::warn("state", e);
         }
 
         let mut md_lines = vec!["# Repository Testing Axioms".to_string(), String::new()];
@@ -542,7 +580,9 @@ impl GraphMemoryManager {
             ));
         }
         let md_path = Self::axioms_md_file(repo_path);
-        let _ = atomic_write_locked(repo_path, ".memory.lock", &md_path, &md_lines.join("\n"));
+        if let Err(e) = atomic_write_locked(repo_path, ".memory.lock", &md_path, &md_lines.join("\n")) {
+            crate::diag::warn("state", e);
+        }
 
         SleepConsolidationResult {
             status: "success".to_string(),

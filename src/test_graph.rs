@@ -48,10 +48,19 @@ pub fn load_test_graph_store(repo_path: &Path) -> TestGraphStore {
     let cfg = RebutConfig::load(repo_path);
     for root in read_specs_roots(repo_path, &cfg) {
         let p = root.join("test_graph.json");
-        if let Ok(raw) = fs::read_to_string(&p)
-            && let Ok(parsed) = serde_json::from_str::<TestGraphStore>(&raw)
-        {
-            return parsed;
+        match fs::read_to_string(&p) {
+            Ok(raw) => match serde_json::from_str::<TestGraphStore>(&raw) {
+                Ok(parsed) => return parsed,
+                Err(e) => crate::diag::warn(
+                    "state",
+                    format!("Corrupt test graph store {}: {}", p.display(), e),
+                ),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => crate::diag::warn(
+                "state",
+                format!("Failed to read test graph store {}: {}", p.display(), e),
+            ),
         }
     }
     TestGraphStore::default()
@@ -376,7 +385,7 @@ pub fn record_verified_test_binding(
     let test_file_sha256 = sha256_hex(norm_test_content.as_bytes());
     let now = now_utc_iso8601();
 
-    let _lock = FileLockGuard::acquire(repo_path, ".test_graph.lock");
+    let _lock = FileLockGuard::try_acquire(repo_path, ".test_graph.lock")?;
     let mut store = load_test_graph_store(repo_path);
     store.archived.retain(|a| {
         !(normalize_rel_path(&a.source_file) == norm_src
@@ -795,7 +804,10 @@ pub fn unbind_test_json(
         });
     }
 
-    let _lock = FileLockGuard::acquire(repo_path, ".test_graph.lock");
+    let _lock = match FileLockGuard::try_acquire(repo_path, ".test_graph.lock") {
+        Ok(g) => g,
+        Err(e) => return json!({ "status": "error", "message": e }),
+    };
     let mut store = load_test_graph_store(repo_path);
     let norm_test = normalize_rel_path(test_file);
     let norm_src_opt = source_file.map(normalize_rel_path).filter(|s| !s.is_empty());
@@ -941,16 +953,48 @@ pub fn inject_test_nodes_into_graph(repo_path: &Path, graph: &mut RepoGraph) {
 /// Injects `LESSON` and `AXIOM` nodes plus `EXPOSED_LESSON`, `WARNED_BY_LESSON`, `CONSOLIDATED_INTO`, `GUIDES_TEST`, and `EVOLVES_SKILL` edges.
 pub fn inject_memory_nodes_into_graph(repo_path: &Path, graph: &mut RepoGraph) {
     let mem_path = GraphMemoryManager::memory_file(repo_path);
-    let raw_lessons: BTreeMap<String, Vec<LessonEntry>> = fs::read_to_string(&mem_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let raw_lessons: BTreeMap<String, Vec<LessonEntry>> = match fs::read_to_string(&mem_path) {
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                crate::diag::warn(
+                    "state",
+                    format!("Corrupt memory store {}: {}", mem_path.display(), e),
+                );
+                BTreeMap::new()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) => {
+            crate::diag::warn(
+                "state",
+                format!("Failed to read memory store {}: {}", mem_path.display(), e),
+            );
+            BTreeMap::new()
+        }
+    };
 
     let ax_path = GraphMemoryManager::axioms_json_file(repo_path);
-    let axioms: Vec<AxiomEntry> = fs::read_to_string(&ax_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let axioms: Vec<AxiomEntry> = match fs::read_to_string(&ax_path) {
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                crate::diag::warn(
+                    "state",
+                    format!("Corrupt axioms store {}: {}", ax_path.display(), e),
+                );
+                Vec::new()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => {
+            crate::diag::warn(
+                "state",
+                format!("Failed to read axioms store {}: {}", ax_path.display(), e),
+            );
+            Vec::new()
+        }
+    };
 
     let mut existing_edges: HashSet<(String, String, String)> = graph
         .edges

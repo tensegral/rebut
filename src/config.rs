@@ -898,7 +898,11 @@ pub fn ensure_rebut_gitignore(repo_path: &Path) {
         return;
     }
     let rebut_dir = repo_path.join(".rebut");
-    if fs::create_dir_all(&rebut_dir).is_err() {
+    if let Err(e) = fs::create_dir_all(&rebut_dir) {
+        crate::diag::warn(
+            "state",
+            format!("Failed to create {}: {}", rebut_dir.display(), e),
+        );
         return;
     }
     let gi_path = rebut_dir.join(".gitignore");
@@ -923,7 +927,9 @@ pub fn ensure_rebut_gitignore(repo_path: &Path) {
             "!axioms.md\n",
             "!agent_skill_edges.json\n",
         );
-        let _ = atomic_write_locked(repo_path, ".gitignore.lock", &gi_path, content);
+        if let Err(e) = atomic_write_locked(repo_path, ".gitignore.lock", &gi_path, content) {
+            crate::diag::warn("state", e);
+        }
         return;
     }
 
@@ -948,7 +954,9 @@ pub fn ensure_rebut_gitignore(repo_path: &Path) {
                 updated.push_str(entry);
                 updated.push('\n');
             }
-            let _ = atomic_write_locked(repo_path, ".gitignore.lock", &gi_path, &updated);
+            if let Err(e) = atomic_write_locked(repo_path, ".gitignore.lock", &gi_path, &updated) {
+                crate::diag::warn("state", e);
+            }
         }
     }
 }
@@ -1149,11 +1157,11 @@ impl RebutConfig {
     /// syntactically invalid, or semantically invalid (e.g. typo in `gate.mode`) `rebut.toml`.
     pub fn load_strict(repo_path: &Path) -> Result<Self, String> {
         let path = repo_path.join("rebut.toml");
-        if !path.is_file() {
-            return Ok(Self::default());
-        }
-        let raw = fs::read_to_string(&path)
-            .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
+        let raw = match fs::read_to_string(&path) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(format!("Failed to read {}: {}", path.display(), e)),
+        };
         Self::parse_toml_checked(&raw)
             .map_err(|err| format!("{} (in {})", err, path.display()))
     }
@@ -1254,16 +1262,38 @@ impl SessionState {
 
     pub fn load(repo_path: &Path) -> Self {
         let p = Self::state_path(repo_path);
-        if !p.is_file() {
+        if p.symlink_metadata().is_err() {
             return Self::default();
         }
         let _guard = FileLockGuard::acquire(repo_path, &Self::lock_name());
-        if let Ok(raw) = fs::read_to_string(&p)
-            && let Ok(parsed) = serde_json::from_str::<Self>(&raw)
-        {
-            return parsed;
+        match fs::read_to_string(&p) {
+            Ok(raw) => match serde_json::from_str::<Self>(&raw) {
+                Ok(parsed) => parsed,
+                Err(e) => {
+                    crate::diag::warn(
+                        "state",
+                        format!(
+                            "Corrupt session state {} ({}); resetting to default",
+                            p.display(),
+                            e
+                        ),
+                    );
+                    Self::default()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => {
+                crate::diag::warn(
+                    "state",
+                    format!(
+                        "Failed to read session state {} ({}); resetting to default",
+                        p.display(),
+                        e
+                    ),
+                );
+                Self::default()
+            }
         }
-        Self::default()
     }
 
     pub fn save(&self, repo_path: &Path) -> Result<(), String> {
