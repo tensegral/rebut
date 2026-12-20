@@ -3278,13 +3278,6 @@ pub fn extract_scoped_context_with_options(
         Vec::new()
     };
 
-    if !blind {
-        let _ = GraphMemoryManager::bind_meta_axioms_to_target(
-            repo_path,
-            &effective_tid,
-            &raw_source_code,
-        );
-    }
     let repo_memory = GraphMemoryManager::get_scoped_memory_prompt(repo_path, &effective_tid);
     let pinned_lessons = GraphMemoryManager::get_pinned_lessons(repo_path, Some(&effective_tid));
 

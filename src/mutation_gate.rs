@@ -1705,14 +1705,19 @@ impl MicroMutationGate {
             details.iter().find(|d| d.status == "survived")
         {
             let reflexion = CausalReflexionEngine::diagnose(target_id, first_survived);
+            let fn_src_slice = matched_fn
+                .map(|f| f.source.as_str())
+                .unwrap_or(original_code.as_str());
+            let target_ast_sha = normalized_ast_sha256(fn_src_slice, lang);
             let _lesson_lock = RepoMutationLockGuard::acquire(repo_path);
-            let _ = GraphMemoryManager::pin_lesson_with_test(
+            let _ = GraphMemoryManager::pin_lesson_with_metadata(
                 repo_path,
                 target_id,
                 &reflexion.actionable_directive,
                 &reflexion.failure_mode,
                 &first_survived.mutation,
                 Some(test_target),
+                Some(&target_ast_sha),
             );
             causal_reflexion = Some(reflexion);
             if killed == 0 && infra_timeouts == 0 {

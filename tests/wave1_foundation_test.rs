@@ -95,3 +95,63 @@ fn test_w1_1_fail_closed_rebut_toml_across_gates_and_mutators() {
         doc.issues
     );
 }
+
+#[test]
+fn test_w1_2_arena_populates_target_ast_sha256_and_axiom_synthesis_uses_real_lessons() {
+    use rebut::arena::TriAgentArena;
+    use rebut::config::normalized_ast_sha256;
+    use rebut::memory_cls::GraphMemoryManager;
+    use rebut::models::AxiomEntry;
+
+    let dir = tempdir().expect("tempdir");
+    let repo = dir.path();
+    fs::create_dir_all(repo.join("src")).expect("mkdir src");
+    fs::create_dir_all(repo.join("tests")).expect("mkdir tests");
+
+    let src = "def clamp_score(x: int) -> int:\n    if x < 0:\n        return 0\n    if x > 100:\n        return 100\n    return x\n";
+    fs::write(repo.join("src/score.py"), src).expect("write score");
+    fs::write(
+        repo.join("tests/test_score.py"),
+        "from src.score import clamp_score\n\ndef test_mid():\n    assert clamp_score(50) is not None\n",
+    )
+    .expect("write test_score");
+
+    let r3 = TriAgentArena::referee_round(repo, "FUNC:clamp_score", "tests/test_score.py", 3, None);
+    assert_eq!(r3.stop_condition, "MAX_ROUNDS_EXCEEDED_VULNERABILITY");
+
+    let expected_sha = normalized_ast_sha256(src.trim_end(), "python");
+    let lessons = GraphMemoryManager::get_pinned_lessons(repo, Some("FUNC:clamp_score"));
+    assert!(
+        lessons
+            .iter()
+            .any(|l| l.failure_mode == "VULNERABILITY"
+                && l.target_ast_sha256.as_deref() == Some(expected_sha.as_str())),
+        "Arena MAX_ROUNDS_EXCEEDED vulnerability lesson must include target_ast_sha256: {:?}",
+        lessons
+    );
+
+    // Pin a second distinct lesson for same failure_mode and verify axiom synthesizes both texts
+    GraphMemoryManager::pin_lesson(
+        repo,
+        "FUNC:clamp_score",
+        "Assert upper bound clamp_score(100) == 100 and clamp_score(101) == 100",
+        "WEAK_ASSERTION",
+        "Gt -> GtE",
+    );
+    let sleep = GraphMemoryManager::consolidate_axioms(repo, 1, true);
+    assert_eq!(sleep.status, "success");
+    let raw_ax =
+        fs::read_to_string(GraphMemoryManager::axioms_json_file(repo)).expect("read axioms.json");
+    let axioms: Vec<AxiomEntry> = serde_json::from_str(&raw_ax).expect("parse axioms.json");
+    let weak_ax = axioms
+        .iter()
+        .find(|a| a.failure_mode == "WEAK_ASSERTION")
+        .expect("WEAK_ASSERTION axiom");
+    assert!(
+        weak_ax
+            .axiom
+            .contains("Assert upper bound clamp_score(100) == 100"),
+        "Synthesized axiom must incorporate actual lesson text: {:?}",
+        weak_ax
+    );
+}

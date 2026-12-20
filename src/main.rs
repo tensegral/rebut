@@ -176,7 +176,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Run Neocortex Sleep Consolidation to synthesize lessons into axioms & Meta-Axioms
+    /// Run Sleep Consolidation to synthesize empirical lessons into repository axioms
     Sleep {
         #[arg(long, alias = "repo", default_value = ".")]
         path: String,
@@ -185,13 +185,11 @@ enum Commands {
         #[arg(long)]
         force: bool,
         #[arg(long)]
-        meta: bool,
-        #[arg(long)]
         evolve_skills: bool,
         #[arg(long)]
         json: bool,
     },
-    /// Manage CLS Hierarchical Memory Graph
+    /// Manage empirical failure lessons and repository testing axioms
     Memory {
         #[arg(long, alias = "repo")]
         path: Option<String>,
@@ -676,30 +674,6 @@ enum MemorySubcommands {
         #[arg(long)]
         json: bool,
     },
-    MetaPromote {
-        #[arg(long, alias = "repo", default_value = ".")]
-        path: String,
-        #[arg(long)]
-        json: bool,
-    },
-    MetaList {
-        #[arg(long, alias = "repo", default_value = ".")]
-        path: String,
-        #[arg(long)]
-        json: bool,
-    },
-    RecordSuccess {
-        #[arg(long, alias = "target")]
-        function_id: String,
-        #[arg(long, default_value_t = 1)]
-        mutants_killed: usize,
-        #[arg(long, default_value_t = 1)]
-        total_mutants: usize,
-        #[arg(long, alias = "repo", default_value = ".")]
-        path: String,
-        #[arg(long)]
-        json: bool,
-    },
 }
 
 fn execute_command(cmd: Commands) {
@@ -832,7 +806,6 @@ fn execute_command(cmd: Commands) {
             path,
             threshold,
             force,
-            meta,
             evolve_skills,
             json: _,
         } => {
@@ -840,7 +813,6 @@ fn execute_command(cmd: Commands) {
                 Path::new(&path),
                 threshold,
                 force,
-                meta,
                 evolve_skills,
             );
             print_json(&res);
@@ -898,33 +870,6 @@ fn execute_command(cmd: Commands) {
                         Path::new(&eff_p),
                         threshold,
                         force,
-                        false,
-                    );
-                    print_json(&res);
-                }
-                MemorySubcommands::MetaPromote { path, json: _ } => {
-                    let eff_p = resolve_p(path);
-                    let res = GraphMemoryManager::promote_to_meta_axioms(Path::new(&eff_p));
-                    print_json(&res);
-                }
-                MemorySubcommands::MetaList { path, json: _ } => {
-                    let eff_p = resolve_p(path);
-                    let res = GraphMemoryManager::load_meta_axioms(Path::new(&eff_p));
-                    print_json(&res);
-                }
-                MemorySubcommands::RecordSuccess {
-                    function_id,
-                    mutants_killed,
-                    total_mutants,
-                    path,
-                    json: _,
-                } => {
-                    let eff_p = resolve_p(path);
-                    let res = GraphMemoryManager::record_success(
-                        Path::new(&eff_p),
-                        &function_id,
-                        mutants_killed,
-                        total_mutants,
                     );
                     print_json(&res);
                 }
