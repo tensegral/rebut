@@ -6,7 +6,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, OnceLock, RwLock};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -282,20 +282,15 @@ pub fn normalize_rel_path(path: &str) -> String {
         .to_string()
 }
 
-/// Checks if a normalized repo-relative path matches a glob pattern (`**`, `*`, `?`, or folder prefix).
-pub fn glob_matches(pattern: &str, candidate_rel_path: &str) -> bool {
-    let pat = normalize_rel_path(pattern);
-    let cand = normalize_rel_path(candidate_rel_path);
-    if pat.is_empty() || cand.is_empty() {
-        return false;
-    }
+const GLOB_REGEX_CACHE_CAP: usize = 4096;
 
-    if !pat.contains('*') && !pat.contains('?') {
-        let dir_pat = pat.trim_end_matches('/');
-        if cand == dir_pat || cand.starts_with(&format!("{}/", dir_pat)) {
-            return true;
-        }
-        return false;
+fn cached_glob_regex(pat: &str) -> Option<Regex> {
+    static CACHE: OnceLock<RwLock<HashMap<String, Option<Regex>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| RwLock::new(HashMap::new()));
+    if let Ok(guard) = cache.read()
+        && let Some(hit) = guard.get(pat)
+    {
+        return hit.clone();
     }
 
     let chars: Vec<char> = pat.chars().collect();
@@ -321,7 +316,33 @@ pub fn glob_matches(pattern: &str, candidate_rel_path: &str) -> bool {
     }
     rx.push('$');
 
-    Regex::new(&rx).map(|re| re.is_match(&cand)).unwrap_or(false)
+    let compiled = Regex::new(&rx).ok();
+    if let Ok(mut guard) = cache.write() {
+        if guard.len() >= GLOB_REGEX_CACHE_CAP {
+            guard.clear();
+        }
+        guard.insert(pat.to_string(), compiled.clone());
+    }
+    compiled
+}
+
+/// Checks if a normalized repo-relative path matches a glob pattern (`**`, `*`, `?`, or folder prefix).
+pub fn glob_matches(pattern: &str, candidate_rel_path: &str) -> bool {
+    let pat = normalize_rel_path(pattern);
+    let cand = normalize_rel_path(candidate_rel_path);
+    if pat.is_empty() || cand.is_empty() {
+        return false;
+    }
+
+    if !pat.contains('*') && !pat.contains('?') {
+        let dir_pat = pat.trim_end_matches('/');
+        if cand == dir_pat || cand.starts_with(&format!("{}/", dir_pat)) {
+            return true;
+        }
+        return false;
+    }
+
+    cached_glob_regex(&pat).is_some_and(|re| re.is_match(&cand))
 }
 
 pub fn normalize_line_endings(s: &str) -> String {
@@ -918,6 +939,8 @@ pub fn ensure_rebut_gitignore(repo_path: &Path) {
             "graph.cache\n",
             "graph_cache.json\n",
             ".graph_cache.lock\n",
+            "file_git_log_cache.json\n",
+            ".file_git_log_cache.lock\n",
             "repo_mutation.lock\n",
             ".mutation.lock\n",
             "mut_target/\n",
@@ -940,6 +963,8 @@ pub fn ensure_rebut_gitignore(repo_path: &Path) {
             "session_state*.json",
             "graph_cache.json",
             ".graph_cache.lock",
+            "file_git_log_cache.json",
+            ".file_git_log_cache.lock",
         ];
         let missing: Vec<&str> = required
             .into_iter()

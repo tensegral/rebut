@@ -1,10 +1,10 @@
 use crate::ast_graph::{
-    detect_language_for_ext, is_declaration_file, is_noisy_dir, is_test_file_path,
-    parse_source_content, read_bounded_source_file, sanitize_repo_relative_path,
+    ParsedFileSummary, detect_language_for_ext, is_declaration_file, is_noisy_dir,
+    is_test_file_path, parse_source_content, read_bounded_source_file, sanitize_repo_relative_path,
 };
 use crate::config::{
     RebutConfig, SessionState, atomic_write_locked, current_agent_role, normalize_rel_path,
-    normalized_ast_sha256, now_utc_iso8601, rebut_specs_dir,
+    normalized_ast_sha256, now_utc_iso8601, read_specs_roots, rebut_specs_dir,
 };
 use regex::Regex;
 use crate::memory_cls::GraphMemoryManager;
@@ -33,10 +33,15 @@ use walkdir::WalkDir;
 struct ScannedFnRecord {
     rel_file: String,
     span: FunctionSpan,
-    ast_sha256: String,
 }
 
-fn collect_repo_functions(repo_path: &Path) -> (HashSet<String>, Vec<ScannedFnRecord>) {
+type CollectedRepoFunctions = (
+    HashSet<String>,
+    Vec<ScannedFnRecord>,
+    HashMap<String, (String, ParsedFileSummary)>,
+);
+
+fn collect_repo_functions(repo_path: &Path) -> CollectedRepoFunctions {
     let mut existing_files = HashSet::new();
     let mut source_files: Vec<(PathBuf, String, String)> = Vec::new();
 
@@ -79,31 +84,35 @@ fn collect_repo_functions(repo_path: &Path) -> (HashSet<String>, Vec<ScannedFnRe
     }
     source_files.sort_by(|a, b| a.1.cmp(&b.1));
 
-    let records: Vec<ScannedFnRecord> = source_files
+    let per_file: Vec<(String, String, ParsedFileSummary, Vec<ScannedFnRecord>)> = source_files
         .par_iter()
-        .flat_map(|(abs_p, rel, lang)| {
-            let Some(content) = read_bounded_source_file(abs_p) else {
-                return Vec::new();
-            };
+        .filter_map(|(abs_p, rel, lang)| {
+            let content = read_bounded_source_file(abs_p)?;
             let parsed = parse_source_content(&content, rel, lang);
             let mut file_records = Vec::new();
-            for span in parsed.functions {
+            for span in &parsed.functions {
                 let short = span.name.split('.').next_back().unwrap_or(&span.name);
                 if short.starts_with("test_") {
                     continue;
                 }
-                let hash = normalized_ast_sha256(&span.source, lang);
                 file_records.push(ScannedFnRecord {
                     rel_file: rel.clone(),
-                    span,
-                    ast_sha256: hash,
+                    span: span.clone(),
                 });
             }
-            file_records
+            Some((rel.clone(), content, parsed, file_records))
         })
         .collect();
 
-    (existing_files, records)
+    let mut records = Vec::new();
+    let mut parsed_files: HashMap<String, (String, ParsedFileSummary)> =
+        HashMap::with_capacity(per_file.len());
+    for (rel, content, parsed, file_records) in per_file {
+        records.extend(file_records);
+        parsed_files.insert(rel, (content, parsed));
+    }
+
+    (existing_files, records, parsed_files)
 }
 
 fn tokenize_for_similarity(text: &str, exclude_ident: &str) -> HashSet<String> {
@@ -286,6 +295,38 @@ fn extract_skill_directive_stances(raw_md: &str) -> Vec<(&'static str, &'static 
         }
     }
     out
+}
+
+fn any_skill_pair_can_conflict(discovered: &[DiscoveredSkill]) -> bool {
+    if discovered.len() < 2 {
+        return false;
+    }
+    let stances: Vec<Vec<(&'static str, &'static str, String)>> = discovered
+        .iter()
+        .map(|s| extract_skill_directive_stances(&s.raw_markdown))
+        .collect();
+    for i in 0..discovered.len() {
+        for j in (i + 1)..discovered.len() {
+            let a = &discovered[i];
+            let b = &discovered[j];
+            if a.info.skill_id == b.info.skill_id {
+                continue;
+            }
+            if a.conflicts_with.iter().any(|c| c == &b.info.skill_id)
+                || b.conflicts_with.iter().any(|c| c == &a.info.skill_id)
+            {
+                return true;
+            }
+            for (dim_a, side_a, _) in &stances[i] {
+                for (dim_b, side_b, _) in &stances[j] {
+                    if dim_a == dim_b && side_a != side_b {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 fn audit_skill_conflicts_for_group(
@@ -890,7 +931,7 @@ pub fn run_doctor_with_roots_and_options(
         });
     }
 
-    let (existing_files, scanned_fns) = collect_repo_functions(repo_path);
+    let (existing_files, scanned_fns, parsed_files) = collect_repo_functions(repo_path);
     let mut specs = load_all_module_specs(repo_path);
     let mut skill_store = load_skill_graph_store(repo_path);
     let mut test_store = load_test_graph_store(repo_path);
@@ -1099,40 +1140,47 @@ pub fn run_doctor_with_roots_and_options(
 
     // 2. CODE_DRIFT_AFTER_VERIFY
     let mut drift_seen = HashSet::new();
-    let mut snaps_by_file: HashMap<String, Vec<crate::models::SpecSnapshot>> = HashMap::new();
-    for rec in &scanned_fns {
-        let snaps = snaps_by_file
-            .entry(rec.rel_file.clone())
-            .or_insert_with(|| load_snapshots_for_source(repo_path, &rec.rel_file));
-        if let Some(last) = snaps
-            .iter()
-            .rfind(|s| symbols_match(&s.symbol_id, &rec.span.name))
-            && matches!(
-                last.verification_state.as_str(),
-                "TITANIUM_VERIFIED" | "SILVER_VERIFIED"
-            )
-            && let Some(ref sealed_hash) = last.ast_sha256
-            && sealed_hash != &rec.ast_sha256
-        {
-            let target_key = format!("{}::FUNC:{}", rec.rel_file, rec.span.name);
-            if drift_seen.insert(target_key.clone()) {
-                issues.push(DoctorIssue {
-                    code: "CODE_DRIFT_AFTER_VERIFY".to_string(),
-                    severity: "error".to_string(),
-                    target: target_key.clone(),
-                    message: format!(
-                        "`{}` was modified after `{}` sealing (sealed AST {} != live AST {}).",
-                        target_key,
-                        last.verification_state,
-                        &sealed_hash[..sealed_hash.len().min(8)],
-                        &rec.ast_sha256[..rec.ast_sha256.len().min(8)]
-                    ),
-                    excerpt: None,
-                    suggested_fix: Some(format!(
-                        "Re-run `rebut verify-proof --target \"{}\" --file \"{}\" --mutation-check --json` to re-verify.",
-                        rec.span.function_id, rec.rel_file
-                    )),
-                });
+    let has_any_snapshots_dir = read_specs_roots(repo_path, &cfg)
+        .iter()
+        .any(|r| r.join(".snapshots").is_dir());
+    if has_any_snapshots_dir {
+        let mut snaps_by_file: HashMap<String, Vec<crate::models::SpecSnapshot>> = HashMap::new();
+        for rec in &scanned_fns {
+            let snaps = snaps_by_file
+                .entry(rec.rel_file.clone())
+                .or_insert_with(|| load_snapshots_for_source(repo_path, &rec.rel_file));
+            if let Some(last) = snaps
+                .iter()
+                .rfind(|s| symbols_match(&s.symbol_id, &rec.span.name))
+                && matches!(
+                    last.verification_state.as_str(),
+                    "TITANIUM_VERIFIED" | "SILVER_VERIFIED"
+                )
+                && let Some(ref sealed_hash) = last.ast_sha256
+            {
+                let live_hash = normalized_ast_sha256(&rec.span.source, &rec.span.language);
+                if sealed_hash != &live_hash {
+                    let target_key = format!("{}::FUNC:{}", rec.rel_file, rec.span.name);
+                    if drift_seen.insert(target_key.clone()) {
+                        issues.push(DoctorIssue {
+                            code: "CODE_DRIFT_AFTER_VERIFY".to_string(),
+                            severity: "error".to_string(),
+                            target: target_key.clone(),
+                            message: format!(
+                                "`{}` was modified after `{}` sealing (sealed AST {} != live AST {}).",
+                                target_key,
+                                last.verification_state,
+                                &sealed_hash[..sealed_hash.len().min(8)],
+                                &live_hash[..live_hash.len().min(8)]
+                            ),
+                            excerpt: None,
+                            suggested_fix: Some(format!(
+                                "Re-run `rebut verify-proof --target \"{}\" --file \"{}\" --mutation-check --json` to re-verify.",
+                                rec.span.function_id, rec.rel_file
+                            )),
+                        });
+                    }
+                }
             }
         }
     }
@@ -1143,27 +1191,29 @@ pub fn run_doctor_with_roots_and_options(
         if let Some(rec) = scanned_fns
             .iter()
             .find(|r| normalize_rel_path(&r.rel_file) == nf && symbols_match(&r.span.name, sym))
-            && tb.ast_sha256 != rec.ast_sha256
         {
-            let target_key = format!("{}::FUNC:{}", rec.rel_file, rec.span.name);
-            if drift_seen.insert(target_key.clone()) {
-                issues.push(DoctorIssue {
-                    code: "CODE_DRIFT_AFTER_VERIFY".to_string(),
-                    severity: "error".to_string(),
-                    target: target_key.clone(),
-                    message: format!(
-                        "`{}` body drifted since test verification in `{}` ({} != {}).",
-                        target_key,
-                        tb.test_file,
-                        &tb.ast_sha256[..tb.ast_sha256.len().min(8)],
-                        &rec.ast_sha256[..rec.ast_sha256.len().min(8)]
-                    ),
-                    excerpt: None,
-                    suggested_fix: Some(format!(
-                        "Re-run `rebut verify-proof --target \"{}\" --test \"{}\" --file \"{}\" --mutation-check --json`.",
-                        rec.span.function_id, tb.test_file, rec.rel_file
-                    )),
-                });
+            let live_hash = normalized_ast_sha256(&rec.span.source, &rec.span.language);
+            if tb.ast_sha256 != live_hash {
+                let target_key = format!("{}::FUNC:{}", rec.rel_file, rec.span.name);
+                if drift_seen.insert(target_key.clone()) {
+                    issues.push(DoctorIssue {
+                        code: "CODE_DRIFT_AFTER_VERIFY".to_string(),
+                        severity: "error".to_string(),
+                        target: target_key.clone(),
+                        message: format!(
+                            "`{}` body drifted since test verification in `{}` ({} != {}).",
+                            target_key,
+                            tb.test_file,
+                            &tb.ast_sha256[..tb.ast_sha256.len().min(8)],
+                            &live_hash[..live_hash.len().min(8)]
+                        ),
+                        excerpt: None,
+                        suggested_fix: Some(format!(
+                            "Re-run `rebut verify-proof --target \"{}\" --test \"{}\" --file \"{}\" --mutation-check --json`.",
+                            rec.span.function_id, tb.test_file, rec.rel_file
+                        )),
+                    });
+                }
             }
         }
     }
@@ -1237,7 +1287,7 @@ pub fn run_doctor_with_roots_and_options(
     }
 
     // 5. SKILL_CONFLICT (warning with excerpt)
-    if !discovered.is_empty() {
+    if any_skill_pair_can_conflict(&discovered) {
         let mut seen_conflicts = HashSet::new();
         let mut inspected_files: Vec<String> = scanned_fns
             .iter()
@@ -1250,7 +1300,14 @@ pub fn run_doctor_with_roots_and_options(
             SkillInspectionContext::from_parts(repo_path, &discovered, cfg, &skill_store);
         let inspections: Vec<(String, crate::models::FileSkillInspection)> = inspected_files
             .par_iter()
-            .map(|rel_f| (rel_f.clone(), skill_ctx.inspect_target(rel_f, None)))
+            .map(|rel_f| {
+                let insp = if let Some((content, parsed)) = parsed_files.get(rel_f) {
+                    skill_ctx.inspect_target_with_parsed(rel_f, None, content, parsed)
+                } else {
+                    skill_ctx.inspect_target(rel_f, None)
+                };
+                (rel_f.clone(), insp)
+            })
             .collect();
         for (rel_f, insp) in inspections {
             if insp.file_bound_skills.len() >= 2 {
