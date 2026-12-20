@@ -1,6 +1,6 @@
 use crate::ast_graph::{
-    detect_language_for_ext, find_matching_function, is_brace_language_source, mask_brace_line,
-    mask_python_line, module_path_from_rel, parse_source_content, read_bounded_source_file,
+    detect_language_for_ext, is_brace_language_source, mask_brace_line, mask_python_line,
+    module_path_from_rel, parse_source_content, read_bounded_source_file,
 };
 use crate::config::{
     FileLockGuard, RebutConfig, atomic_write_locked, current_agent_role, normalize_line_endings,
@@ -9,8 +9,8 @@ use crate::config::{
 };
 use crate::memory_cls::GraphMemoryManager;
 use crate::models::{
-    AxiomEntry, DoctorIssue, GraphEdge, GraphNode, LessonEntry, MetaAxiomEntry, RepoGraph,
-    TestProofBinding, VerifiedTestFn,
+    AxiomEntry, DoctorIssue, GraphEdge, GraphNode, LessonEntry, RepoGraph, TestProofBinding,
+    VerifiedTestFn,
 };
 use crate::skill_graph::symbols_match;
 use regex::Regex;
@@ -48,10 +48,19 @@ pub fn load_test_graph_store(repo_path: &Path) -> TestGraphStore {
     let cfg = RebutConfig::load(repo_path);
     for root in read_specs_roots(repo_path, &cfg) {
         let p = root.join("test_graph.json");
-        if let Ok(raw) = fs::read_to_string(&p)
-            && let Ok(parsed) = serde_json::from_str::<TestGraphStore>(&raw)
-        {
-            return parsed;
+        match fs::read_to_string(&p) {
+            Ok(raw) => match serde_json::from_str::<TestGraphStore>(&raw) {
+                Ok(parsed) => return parsed,
+                Err(e) => crate::diag::warn(
+                    "state",
+                    format!("Corrupt test graph store {}: {}", p.display(), e),
+                ),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => crate::diag::warn(
+                "state",
+                format!("Failed to read test graph store {}: {}", p.display(), e),
+            ),
         }
     }
     TestGraphStore::default()
@@ -376,7 +385,7 @@ pub fn record_verified_test_binding(
     let test_file_sha256 = sha256_hex(norm_test_content.as_bytes());
     let now = now_utc_iso8601();
 
-    let _lock = FileLockGuard::acquire(repo_path, ".test_graph.lock");
+    let _lock = FileLockGuard::try_acquire(repo_path, ".test_graph.lock")?;
     let mut store = load_test_graph_store(repo_path);
     store.archived.retain(|a| {
         !(normalize_rel_path(&a.source_file) == norm_src
@@ -795,7 +804,10 @@ pub fn unbind_test_json(
         });
     }
 
-    let _lock = FileLockGuard::acquire(repo_path, ".test_graph.lock");
+    let _lock = match FileLockGuard::try_acquire(repo_path, ".test_graph.lock") {
+        Ok(g) => g,
+        Err(e) => return json!({ "status": "error", "message": e }),
+    };
     let mut store = load_test_graph_store(repo_path);
     let norm_test = normalize_rel_path(test_file);
     let norm_src_opt = source_file.map(normalize_rel_path).filter(|s| !s.is_empty());
@@ -938,43 +950,51 @@ pub fn inject_test_nodes_into_graph(repo_path: &Path, graph: &mut RepoGraph) {
     }
 }
 
-fn failure_mode_matches_archetype(mode: &str, archetype: &str) -> bool {
-    match mode {
-        "WEAK_ASSERTION" | "DIV_ZERO_OR_BOUNDARY" => archetype == "DIV_ZERO_OR_BOUNDARY",
-        "UNCHECKED_SIDE_EFFECT" | "STATE_SIDE_EFFECT" => archetype == "STATE_SIDE_EFFECT",
-        "MISSING_EXCEPTION_CONTRACT" | "EXCEPTION_CONTRACT" => archetype == "EXCEPTION_CONTRACT",
-        "NULL_GUARD" => archetype == "NULL_GUARD",
-        _ => mode == archetype,
-    }
-}
-
 /// Injects `LESSON` and `AXIOM` nodes plus `EXPOSED_LESSON`, `WARNED_BY_LESSON`, `CONSOLIDATED_INTO`, `GUIDES_TEST`, and `EVOLVES_SKILL` edges.
 pub fn inject_memory_nodes_into_graph(repo_path: &Path, graph: &mut RepoGraph) {
     let mem_path = GraphMemoryManager::memory_file(repo_path);
-    let raw_lessons: BTreeMap<String, Vec<LessonEntry>> = fs::read_to_string(&mem_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let raw_lessons: BTreeMap<String, Vec<LessonEntry>> = match fs::read_to_string(&mem_path) {
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                crate::diag::warn(
+                    "state",
+                    format!("Corrupt memory store {}: {}", mem_path.display(), e),
+                );
+                BTreeMap::new()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) => {
+            crate::diag::warn(
+                "state",
+                format!("Failed to read memory store {}: {}", mem_path.display(), e),
+            );
+            BTreeMap::new()
+        }
+    };
 
     let ax_path = GraphMemoryManager::axioms_json_file(repo_path);
-    let axioms: Vec<AxiomEntry> = fs::read_to_string(&ax_path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-
-    let meta_path = GraphMemoryManager::meta_axioms_file(repo_path);
-    let meta_axioms: Vec<MetaAxiomEntry> = fs::read_to_string(&meta_path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-        .and_then(|val| {
-            if val.is_array() {
-                serde_json::from_value::<Vec<MetaAxiomEntry>>(val).ok()
-            } else {
-                val.get("meta_axioms")
-                    .and_then(|arr| serde_json::from_value::<Vec<MetaAxiomEntry>>(arr.clone()).ok())
+    let axioms: Vec<AxiomEntry> = match fs::read_to_string(&ax_path) {
+        Ok(s) => match serde_json::from_str(&s) {
+            Ok(parsed) => parsed,
+            Err(e) => {
+                crate::diag::warn(
+                    "state",
+                    format!("Corrupt axioms store {}: {}", ax_path.display(), e),
+                );
+                Vec::new()
             }
-        })
-        .unwrap_or_default();
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => {
+            crate::diag::warn(
+                "state",
+                format!("Failed to read axioms store {}: {}", ax_path.display(), e),
+            );
+            Vec::new()
+        }
+    };
 
     let mut existing_edges: HashSet<(String, String, String)> = graph
         .edges
@@ -1042,7 +1062,6 @@ pub fn inject_memory_nodes_into_graph(repo_path: &Path, graph: &mut RepoGraph) {
             }
 
             if entry.status == "active"
-                && entry.mutant_desc != "JIT_META_AXIOM_BINDING"
                 && let Some(fn_node_id) = resolve_graph_target_node(graph, None, &entry.target_id)
                 && existing_edges.insert((
                     entry.id.clone(),
@@ -1059,45 +1078,9 @@ pub fn inject_memory_nodes_into_graph(repo_path: &Path, graph: &mut RepoGraph) {
         }
     }
 
-    if axioms.is_empty() && meta_axioms.is_empty() {
+    if axioms.is_empty() {
         return;
     }
-
-    // Precompute AST archetypes for verified Function nodes to wire AXIOM --[GUIDES_TEST]--> TEST
-    let mut file_cache: HashMap<String, String> = HashMap::new();
-    let mut fn_archetypes: HashMap<String, Vec<String>> = HashMap::new();
-    for (nid, node) in &graph.nodes {
-        if node.node_type == "Function"
-            && let Some(ref rel_f) = node.defined_in
-        {
-            if !file_cache.contains_key(rel_f)
-                && let Some(content) = read_bounded_source_file(&repo_path.join(rel_f))
-            {
-                file_cache.insert(rel_f.clone(), content);
-            }
-            if let Some(src_content) = file_cache.get(rel_f) {
-                let ext = Path::new(rel_f)
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("py");
-                let lang = detect_language_for_ext(ext).unwrap_or("python");
-                let parsed = parse_source_content(src_content, rel_f, lang);
-                if let Some(span) = find_matching_function(&parsed.functions, &node.name) {
-                    fn_archetypes.insert(
-                        nid.clone(),
-                        GraphMemoryManager::detect_ast_archetypes(&span.source),
-                    );
-                }
-            }
-        }
-    }
-
-    let verifies_pairs: Vec<(String, String)> = graph
-        .edges
-        .iter()
-        .filter(|e| e.relation == "VERIFIES_SYMBOL")
-        .map(|e| (e.src.clone(), e.dst.clone()))
-        .collect();
 
     for ax in &axioms {
         let ax_node_id = if ax.id.starts_with("AXIOM:") {
@@ -1143,16 +1126,6 @@ pub fn inject_memory_nodes_into_graph(repo_path: &Path, graph: &mut RepoGraph) {
             }
         }
 
-        for (test_id, fn_id) in &verifies_pairs {
-            if let Some(archs) = fn_archetypes.get(fn_id)
-                && archs
-                    .iter()
-                    .any(|a| failure_mode_matches_archetype(&ax.failure_mode, a))
-            {
-                guided_tests.insert(test_id.clone());
-            }
-        }
-
         for test_id in guided_tests {
             if graph.nodes.contains_key(&test_id)
                 && existing_edges.insert((
@@ -1186,45 +1159,6 @@ pub fn inject_memory_nodes_into_graph(repo_path: &Path, graph: &mut RepoGraph) {
                     src: ax_node_id.clone(),
                     dst: sk_node_id,
                     relation: "EVOLVES_SKILL".to_string(),
-                });
-            }
-        }
-    }
-
-    for meta in &meta_axioms {
-        let meta_id = if meta.id.starts_with("META_AXIOM:") {
-            meta.id.clone()
-        } else {
-            format!("META_AXIOM:{}", meta.archetype)
-        };
-        graph.nodes.insert(
-            meta_id.clone(),
-            GraphNode {
-                id: meta_id.clone(),
-                node_type: "AXIOM".to_string(),
-                name: meta.archetype.clone(),
-                kind: "meta_axiom".to_string(),
-                is_project_defined: true,
-                defined_in: Some(".rebut/meta_axioms.json".to_string()),
-                module: None,
-                start_line: None,
-                end_line: None,
-                signature: Some(meta.rule.clone()),
-            },
-        );
-        for (test_id, fn_id) in &verifies_pairs {
-            if let Some(archs) = fn_archetypes.get(fn_id)
-                && archs.iter().any(|a| a == &meta.archetype)
-                && existing_edges.insert((
-                    meta_id.clone(),
-                    test_id.clone(),
-                    "GUIDES_TEST".to_string(),
-                ))
-            {
-                graph.edges.push(GraphEdge {
-                    src: meta_id.clone(),
-                    dst: test_id.clone(),
-                    relation: "GUIDES_TEST".to_string(),
                 });
             }
         }

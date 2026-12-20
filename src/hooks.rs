@@ -1478,24 +1478,28 @@ fn learn_skills_for_edit(
         for sk in active_skills {
             for fn_name in &changed_fns {
                 let sym = format!("FUNC:{}", fn_name);
-                let _ = record_learned_skill_binding(
+                if let Err(e) = record_learned_skill_binding(
                     repo_path,
                     sk,
                     rel_file,
                     Some(&sym),
                     &format!("{} ({}::{})", reason_prefix, rel_file, sym),
-                );
+                ) {
+                    crate::diag::warn("state", e);
+                }
             }
         }
     } else if !has_any_fn {
         for sk in active_skills {
-            let _ = record_learned_skill_binding(
+            if let Err(e) = record_learned_skill_binding(
                 repo_path,
                 sk,
                 rel_file,
                 None,
                 &format!("{} ({})", reason_prefix, rel_file),
-            );
+            ) {
+                crate::diag::warn("state", e);
+            }
         }
     }
 }
@@ -1786,7 +1790,33 @@ fn gather_test_files_for_blind_stop(
 
 pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> HookOutcome {
     let ev_lower = event.trim().to_lowercase();
-    let cfg = RebutConfig::load(repo_path);
+    let cfg = match RebutConfig::load_strict(repo_path) {
+        Ok(c) => c,
+        Err(err) => {
+            let reason = format!(
+                "INVALID_REBUT_TOML: {} Fix TOML syntax or `[gate].mode` (`gradual` | `strict`) in `rebut.toml`.",
+                err
+            );
+            crate::diag::warn("config", &reason);
+            crate::audit::record_audit_event(
+                repo_path,
+                "INVALID_REBUT_TOML",
+                Some("rebut.toml"),
+                None,
+                &reason,
+                None,
+            );
+            return HookOutcome {
+                exit_code: 2,
+                stdout_json: Some(json!({
+                    "decision": "block",
+                    "code": "INVALID_REBUT_TOML",
+                    "reason": reason,
+                })),
+                stderr_msg: Some(reason),
+            };
+        }
+    };
 
     match ev_lower.as_str() {
         "pre-tool" | "pretooluse" | "before-read-file" | "beforereadfile" => {
@@ -1881,7 +1911,9 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
 
             if let Some(skill_id) = is_skill_or_rule_file(&rel_file) {
                 SessionState::push_unique(&mut state.active_read_skills, &skill_id);
-                let _ = state.save(repo_path);
+                if let Err(e) = state.save(repo_path) {
+                    crate::diag::warn("state", e);
+                }
                 return HookOutcome {
                     exit_code: 0,
                     stdout_json: None,
@@ -1974,7 +2006,9 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
             // Write / Edit on a production source file
             let old_hashes = compute_file_fn_hashes(repo_path, &rel_file);
             state.pre_edit_fn_hashes.insert(rel_file.clone(), old_hashes.clone());
-            let _ = state.save(repo_path);
+            if let Err(e) = state.save(repo_path) {
+                crate::diag::warn("state", e);
+            }
 
             if is_full_file
                 && let Some(ref prop) = proposed
@@ -1997,7 +2031,9 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
 
             if !strict_pre_gate {
                 SessionState::push_unique(&mut state.blueprinted_files, &rel_file);
-                let _ = state.save(repo_path);
+                if let Err(e) = state.save(repo_path) {
+                    crate::diag::warn("state", e);
+                }
                 let bp = generate_blueprint(repo_path, &rel_file, None, "edit", None);
                 let brief = format_blueprint_brief(&bp);
                 return HookOutcome {
@@ -2023,7 +2059,9 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
             {
                 SessionState::push_unique(&mut state.bounced_files, &rel_file);
                 SessionState::push_unique(&mut state.blueprinted_files, &rel_file);
-                let _ = state.save(repo_path);
+                if let Err(e) = state.save(repo_path) {
+                    crate::diag::warn("state", e);
+                }
 
                 let bp = generate_blueprint(repo_path, &rel_file, None, "create", None);
                 let brief = format_blueprint_brief(&bp);
@@ -2395,7 +2433,9 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                             );
                         }
                     }
-                    let _ = state.save(repo_path);
+                    if let Err(e) = state.save(repo_path) {
+                        crate::diag::warn("state", e);
+                    }
                     let msg = format!(
                         "REBUT SPEC LOCKED: Validated 8-field spec `{}` ({} function contracts, {} new snapshot(s) recorded).",
                         spec_disp,
@@ -2461,7 +2501,9 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                     "Auto-learned by hook: post-tool function edit association",
                 );
             }
-            let _ = state.save(repo_path);
+            if let Err(e) = state.save(repo_path) {
+                crate::diag::warn("state", e);
+            }
 
             let captured_spec = if cfg.gate.mode.eq_ignore_ascii_case("gradual")
                 && !is_high_risk_configured_path(&cfg, &rel_file)

@@ -409,7 +409,16 @@ pub fn migrate_symbol_across_graphs(
         return json!({ "status": "error", "message": format!("Unsafe path '{}'", new_file) });
     };
 
-    let cfg = RebutConfig::load(repo_path);
+    let cfg = match RebutConfig::load_strict(repo_path) {
+        Ok(c) => c,
+        Err(e) => {
+            return json!({
+                "status": "error",
+                "code": "INVALID_REBUT_TOML",
+                "message": e,
+            });
+        }
+    };
     let specs_root = rebut_specs_dir(repo_path, &cfg);
     let rsn = reason
         .map(str::trim)
@@ -458,22 +467,24 @@ pub fn migrate_symbol_across_graphs(
             } else {
                 old_spec.functions.push(moved.clone());
             }
-            let _ = atomic_write_locked(
+            if let Err(e) = atomic_write_locked(
                 repo_path,
                 ".spec_write.lock",
                 &old_spec_abs,
                 &render_module_spec_markdown(&old_spec),
-            );
+            ) {
+                return json!({ "status": "error", "message": e });
+            }
         } else {
             if old_spec.functions.is_empty() {
                 let _ = fs::remove_file(&old_spec_abs);
-            } else {
-                let _ = atomic_write_locked(
-                    repo_path,
-                    ".spec_write.lock",
-                    &old_spec_abs,
-                    &render_module_spec_markdown(&old_spec),
-                );
+            } else if let Err(e) = atomic_write_locked(
+                repo_path,
+                ".spec_write.lock",
+                &old_spec_abs,
+                &render_module_spec_markdown(&old_spec),
+            ) {
+                return json!({ "status": "error", "message": e });
             }
 
             let new_spec_abs = specs_root.join(format!("{}.spec.md", safe_new_file));
@@ -494,15 +505,17 @@ pub fn migrate_symbol_across_graphs(
             } else {
                 dest_spec.functions.push(moved.clone());
             }
-            let _ = atomic_write_locked(
+            if let Err(e) = atomic_write_locked(
                 repo_path,
                 ".spec_write.lock",
                 &new_spec_abs,
                 &render_module_spec_markdown(&dest_spec),
-            );
+            ) {
+                return json!({ "status": "error", "message": e });
+            }
         }
 
-        let _ = record_spec_snapshot_with_lineage(
+        if let Err(e) = record_spec_snapshot_with_lineage(
             repo_path,
             &safe_new_file,
             &moved,
@@ -510,7 +523,9 @@ pub fn migrate_symbol_across_graphs(
             "DRAFT",
             &rsn,
             Some(format!("{}::FUNC:{}", safe_old_file, old_sym)),
-        );
+        ) {
+            crate::diag::warn("state", e);
+        }
         migrated_spec = true;
     }
 
@@ -545,7 +560,9 @@ pub fn migrate_symbol_across_graphs(
             }
         }
         skill_store.bindings = deduped;
-        let _ = save_skill_graph_store(repo_path, &skill_store);
+        if let Err(e) = save_skill_graph_store(repo_path, &skill_store) {
+            return json!({ "status": "error", "message": e });
+        }
     }
 
     // 3. Migrate Test Graph bindings
@@ -568,8 +585,10 @@ pub fn migrate_symbol_across_graphs(
             migrated_tests += 1;
         }
     }
-    if migrated_tests > 0 {
-        let _ = save_test_graph_store(repo_path, &test_store);
+    if migrated_tests > 0
+        && let Err(e) = save_test_graph_store(repo_path, &test_store)
+    {
+        return json!({ "status": "error", "message": e });
     }
 
     // 4. Migrate Memory lessons (.rebut/memory.json)
@@ -609,8 +628,10 @@ pub fn migrate_symbol_across_graphs(
             map.entry(new_key)
                 .or_default()
                 .extend(moved_entries);
-            if let Ok(serialized) = serde_json::to_string_pretty(&map) {
-                let _ = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized);
+            if let Ok(serialized) = serde_json::to_string_pretty(&map)
+                && let Err(e) = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized)
+            {
+                return json!({ "status": "error", "message": e });
             }
         }
     }
@@ -671,7 +692,16 @@ pub fn archive_symbol_across_graphs(
         });
     };
 
-    let cfg = RebutConfig::load(repo_path);
+    let cfg = match RebutConfig::load_strict(repo_path) {
+        Ok(c) => c,
+        Err(e) => {
+            return json!({
+                "status": "error",
+                "code": "INVALID_REBUT_TOML",
+                "message": e,
+            });
+        }
+    };
     let specs_root = rebut_specs_dir(repo_path, &cfg);
     let rsn = reason
         .map(str::trim)
@@ -689,7 +719,7 @@ pub fn archive_symbol_across_graphs(
                 None => true,
             };
             if drop_it {
-                let _ = record_spec_snapshot_with_lineage(
+                if let Err(e) = record_spec_snapshot_with_lineage(
                     repo_path,
                     &safe_file,
                     &fc,
@@ -697,7 +727,9 @@ pub fn archive_symbol_across_graphs(
                     "ARCHIVED",
                     &rsn,
                     None,
-                );
+                ) {
+                    crate::diag::warn("state", e);
+                }
                 archived_specs += 1;
             } else {
                 kept.push(fc);
@@ -707,13 +739,13 @@ pub fn archive_symbol_across_graphs(
         let spec_abs = specs_root.join(format!("{}.spec.md", safe_file));
         if mod_spec.functions.is_empty() {
             let _ = fs::remove_file(&spec_abs);
-        } else {
-            let _ = atomic_write_locked(
-                repo_path,
-                ".spec_write.lock",
-                &spec_abs,
-                &render_module_spec_markdown(&mod_spec),
-            );
+        } else if let Err(e) = atomic_write_locked(
+            repo_path,
+            ".spec_write.lock",
+            &spec_abs,
+            &render_module_spec_markdown(&mod_spec),
+        ) {
+            return json!({ "status": "error", "message": e });
         }
     }
 
@@ -736,8 +768,10 @@ pub fn archive_symbol_across_graphs(
         }
     }
     skill_store.bindings = kept_sk;
-    if archived_skills > 0 {
-        let _ = save_skill_graph_store(repo_path, &skill_store);
+    if archived_skills > 0
+        && let Err(e) = save_skill_graph_store(repo_path, &skill_store)
+    {
+        return json!({ "status": "error", "message": e });
     }
 
     // 3. Archive Test bindings
@@ -758,8 +792,10 @@ pub fn archive_symbol_across_graphs(
         }
     }
     test_store.bindings = kept_tb;
-    if archived_tests > 0 {
-        let _ = save_test_graph_store(repo_path, &test_store);
+    if archived_tests > 0
+        && let Err(e) = save_test_graph_store(repo_path, &test_store)
+    {
+        return json!({ "status": "error", "message": e });
     }
 
     // 4. Archive Memory lessons
@@ -792,8 +828,9 @@ pub fn archive_symbol_across_graphs(
         }
         if archived_lessons > 0
             && let Ok(serialized) = serde_json::to_string_pretty(&map)
+            && let Err(e) = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized)
         {
-            let _ = atomic_write_locked(repo_path, ".memory.lock", &mem_path, &serialized);
+            return json!({ "status": "error", "message": e });
         }
     }
 
@@ -833,16 +870,17 @@ pub fn run_doctor_with_roots_and_options(
     let mut issues: Vec<DoctorIssue> = Vec::new();
     let mut fixed_count = 0usize;
 
-    let (_cfg, toml_warn) = RebutConfig::load_with_warning(repo_path);
+    let (_cfg, toml_warn) = RebutConfig::load_diagnostic(repo_path);
     if let Some(warn) = toml_warn {
         issues.push(DoctorIssue {
             code: "INVALID_REBUT_TOML".to_string(),
-            severity: "warning".to_string(),
+            severity: "error".to_string(),
             target: "rebut.toml".to_string(),
             message: warn,
             excerpt: None,
             suggested_fix: Some(
-                "Fix TOML syntax errors in `rebut.toml` and re-run `rebut doctor`.".to_string(),
+                "Fix TOML syntax or `[gate].mode` errors in `rebut.toml` and re-run `rebut doctor`."
+                    .to_string(),
             ),
         });
     }
@@ -1773,6 +1811,14 @@ mod tests {
         let report = run_doctor(repo, false);
         let codes: HashSet<&str> = report.issues.iter().map(|i| i.code.as_str()).collect();
         assert!(codes.contains("INVALID_REBUT_TOML"), "{:?}", report.issues);
+        assert!(
+            report
+                .issues
+                .iter()
+                .any(|i| i.code == "INVALID_REBUT_TOML" && i.severity == "error"),
+            "INVALID_REBUT_TOML must be elevated to error severity: {:?}",
+            report.issues
+        );
         assert!(codes.contains("CONTAINER_LOCALHOST_BIND"), "{:?}", report.issues);
         assert!(codes.contains("CONTAINER_PORT_MISMATCH"), "{:?}", report.issues);
         assert!(codes.contains("EXTERNAL_CDN_ASSET"), "{:?}", report.issues);

@@ -47,6 +47,9 @@ fn print_json<T: serde::Serialize>(val: &T) {
     about = "Spec-first AST context, skill routing, static code guard, and mutation testing CLI for coding agents"
 )]
 struct Cli {
+    /// Enable verbose diagnostic logging to stderr
+    #[arg(short = 'v', long = "verbose", global = true)]
+    verbose: bool,
     #[command(subcommand)]
     command: Commands,
 }
@@ -173,7 +176,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Run Neocortex Sleep Consolidation to synthesize lessons into axioms & Meta-Axioms
+    /// Run Sleep Consolidation to synthesize empirical lessons into repository axioms
     Sleep {
         #[arg(long, alias = "repo", default_value = ".")]
         path: String,
@@ -182,13 +185,11 @@ enum Commands {
         #[arg(long)]
         force: bool,
         #[arg(long)]
-        meta: bool,
-        #[arg(long)]
         evolve_skills: bool,
         #[arg(long)]
         json: bool,
     },
-    /// Manage CLS Hierarchical Memory Graph
+    /// Manage empirical failure lessons and repository testing axioms
     Memory {
         #[arg(long, alias = "repo")]
         path: Option<String>,
@@ -673,30 +674,6 @@ enum MemorySubcommands {
         #[arg(long)]
         json: bool,
     },
-    MetaPromote {
-        #[arg(long, alias = "repo", default_value = ".")]
-        path: String,
-        #[arg(long)]
-        json: bool,
-    },
-    MetaList {
-        #[arg(long, alias = "repo", default_value = ".")]
-        path: String,
-        #[arg(long)]
-        json: bool,
-    },
-    RecordSuccess {
-        #[arg(long, alias = "target")]
-        function_id: String,
-        #[arg(long, default_value_t = 1)]
-        mutants_killed: usize,
-        #[arg(long, default_value_t = 1)]
-        total_mutants: usize,
-        #[arg(long, alias = "repo", default_value = ".")]
-        path: String,
-        #[arg(long)]
-        json: bool,
-    },
 }
 
 fn execute_command(cmd: Commands) {
@@ -829,7 +806,6 @@ fn execute_command(cmd: Commands) {
             path,
             threshold,
             force,
-            meta,
             evolve_skills,
             json: _,
         } => {
@@ -837,7 +813,6 @@ fn execute_command(cmd: Commands) {
                 Path::new(&path),
                 threshold,
                 force,
-                meta,
                 evolve_skills,
             );
             print_json(&res);
@@ -895,33 +870,6 @@ fn execute_command(cmd: Commands) {
                         Path::new(&eff_p),
                         threshold,
                         force,
-                        false,
-                    );
-                    print_json(&res);
-                }
-                MemorySubcommands::MetaPromote { path, json: _ } => {
-                    let eff_p = resolve_p(path);
-                    let res = GraphMemoryManager::promote_to_meta_axioms(Path::new(&eff_p));
-                    print_json(&res);
-                }
-                MemorySubcommands::MetaList { path, json: _ } => {
-                    let eff_p = resolve_p(path);
-                    let res = GraphMemoryManager::load_meta_axioms(Path::new(&eff_p));
-                    print_json(&res);
-                }
-                MemorySubcommands::RecordSuccess {
-                    function_id,
-                    mutants_killed,
-                    total_mutants,
-                    path,
-                    json: _,
-                } => {
-                    let eff_p = resolve_p(path);
-                    let res = GraphMemoryManager::record_success(
-                        Path::new(&eff_p),
-                        &function_id,
-                        mutants_killed,
-                        total_mutants,
                     );
                     print_json(&res);
                 }
@@ -936,9 +884,21 @@ fn execute_command(cmd: Commands) {
             let repo = Path::new(&path);
             ensure_rebut_gitignore(repo);
             let toml_existed = repo.join("rebut.toml").exists();
-            let cfg = RebutConfig::load(repo);
-            if !toml_existed {
-                let _ = cfg.save(repo);
+            if toml_existed {
+                if let Err(e) = RebutConfig::load_strict(repo) {
+                    print_json(&serde_json::json!({
+                        "status": "error",
+                        "code": "INVALID_REBUT_TOML",
+                        "message": e,
+                    }));
+                    std::process::exit(1);
+                }
+            } else if let Err(e) = RebutConfig::default().save(repo) {
+                print_json(&serde_json::json!({
+                    "status": "error",
+                    "message": e,
+                }));
+                std::process::exit(1);
             }
             let sync = sync_skill_graph(repo);
             let hook_res = if hooks.eq_ignore_ascii_case("none") {
@@ -1033,7 +993,9 @@ fn execute_command(cmd: Commands) {
                 if !res.target_file.is_empty() {
                     let mut st = SessionState::load(repo);
                     SessionState::push_unique(&mut st.blueprinted_files, &res.target_file);
-                    let _ = st.save(repo);
+                    if let Err(e) = st.save(repo) {
+                        rebut::diag::warn("state", e);
+                    }
                 }
                 print_json(&res);
             }
@@ -1389,17 +1351,31 @@ fn execute_command(cmd: Commands) {
     }
 }
 
+fn normalize_cli_args(mut raw_args: Vec<String>) -> Vec<String> {
+    let mut idx = 1;
+    while idx < raw_args.len() {
+        let arg = raw_args[idx].as_str();
+        if arg == "-v" || arg == "--verbose" {
+            idx += 1;
+            continue;
+        }
+        if arg == "agent" {
+            raw_args.remove(idx);
+        }
+        break;
+    }
+    raw_args
+}
+
 fn main() {
     let builder = std::thread::Builder::new()
         .name("rebut-main".into())
         .stack_size(8 * 1024 * 1024);
     let handle = builder
         .spawn(|| {
-            let mut raw_args: Vec<String> = std::env::args().collect();
-            if raw_args.get(1).map(|s| s.as_str()) == Some("agent") {
-                raw_args.remove(1);
-            }
+            let raw_args = normalize_cli_args(std::env::args().collect());
             let cli = Cli::parse_from(raw_args);
+            rebut::diag::set_verbose(cli.verbose);
             execute_command(cli.command);
         })
         .unwrap_or_else(|e| {
@@ -1408,6 +1384,41 @@ fn main() {
         });
     if let Err(payload) = handle.join() {
         std::panic::resume_unwind(payload);
+    }
+}
+
+#[cfg(test)]
+mod main_cli_tests {
+    use super::*;
+
+    #[test]
+    fn test_normalize_cli_args_skips_verbose_before_agent_prefix() {
+        let args = normalize_cli_args(vec![
+            "rebut".into(),
+            "-v".into(),
+            "agent".into(),
+            "check-code".into(),
+            "--files".into(),
+            "src/a.rs".into(),
+        ]);
+        assert_eq!(args, vec!["rebut", "-v", "check-code", "--files", "src/a.rs"]);
+        let parsed = Cli::try_parse_from(&args).expect("parse -v agent check-code");
+        assert!(parsed.verbose);
+
+        let args_long = normalize_cli_args(vec![
+            "rebut".into(),
+            "--verbose".into(),
+            "agent".into(),
+            "doctor".into(),
+        ]);
+        assert_eq!(args_long, vec!["rebut", "--verbose", "doctor"]);
+        let parsed_long = Cli::try_parse_from(&args_long).expect("parse --verbose agent doctor");
+        assert!(parsed_long.verbose);
+
+        let args_plain = normalize_cli_args(vec!["rebut".into(), "agent".into(), "doctor".into()]);
+        assert_eq!(args_plain, vec!["rebut", "doctor"]);
+        let parsed_plain = Cli::try_parse_from(&args_plain).expect("parse agent doctor");
+        assert!(!parsed_plain.verbose);
     }
 }
 

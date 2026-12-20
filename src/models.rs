@@ -505,6 +505,8 @@ pub struct LessonEntry {
     pub status: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_ast_sha256: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -518,20 +520,10 @@ pub struct AxiomEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct MetaAxiomEntry {
-    pub id: String,
-    pub archetype: String,
-    pub label: String,
-    pub rule: String,
-    pub source_axiom_id: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SleepConsolidationResult {
     pub status: String,
     pub consolidated_lessons: usize,
     pub axioms_count: usize,
-    pub promoted_meta_axioms: usize,
     pub axioms_file: String,
     pub message: String,
     #[serde(default)]

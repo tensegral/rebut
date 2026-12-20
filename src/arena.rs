@@ -151,13 +151,16 @@ impl TriAgentArena {
         } else if is_silver_qualifying {
             "SILVER_ACCEPTED".to_string()
         } else if round_no >= Self::MAX_ROUNDS {
-            GraphMemoryManager::pin_lesson_with_test(
+            let target_ast_sha =
+                GraphMemoryManager::resolve_target_ast_sha256(repo_path, target_id, None);
+            GraphMemoryManager::pin_lesson_with_metadata(
                 repo_path,
                 target_id,
                 "Unresolved surviving mutants after 3 adversarial rounds; flagged as VULNERABILITY.",
                 "VULNERABILITY",
                 "MAX_ROUNDS_EXCEEDED",
                 Some(test_target),
+                target_ast_sha.as_deref(),
             );
             "MAX_ROUNDS_EXCEEDED_VULNERABILITY".to_string()
         } else {

@@ -457,12 +457,10 @@ def test_titanium_transfer():
 }
 
 #[test]
-fn test_cls_memory_and_cross_repo_meta_axiom_transfer() {
+fn test_memory_lesson_consolidation_and_scoped_prompt() {
     let dir = tempdir().unwrap();
     let repo_a = dir.path().join("repo_a");
-    let repo_b = dir.path().join("repo_b");
     fs::create_dir_all(&repo_a).unwrap();
-    fs::create_dir_all(&repo_b).unwrap();
 
     for i in 0..2 {
         GraphMemoryManager::pin_lesson(
@@ -474,30 +472,19 @@ fn test_cls_memory_and_cross_repo_meta_axiom_transfer() {
         );
     }
 
-    let sleep_res = GraphMemoryManager::consolidate_axioms(&repo_a, 1, true, true);
+    let sleep_res = GraphMemoryManager::consolidate_axioms(&repo_a, 1, true);
     assert_eq!(sleep_res.status, "success");
     assert!(sleep_res.axioms_count >= 1);
-    assert!(sleep_res.promoted_meta_axioms >= 1);
+    assert!(!sleep_res.message.contains("Neocortex"));
 
-    let reserve_code = r#"def reserve_stock(qty: int, available: int) -> int:
-    if qty <= 0 or available < 0:
-        raise ValueError("Invalid quantity")
-    if qty > available:
-        return 0
-    return available - qty
-"#;
-    fs::write(repo_b.join("inventory.py"), reserve_code).unwrap();
+    let axioms_md = fs::read_to_string(GraphMemoryManager::axioms_md_file(&repo_a)).unwrap();
+    assert!(axioms_md.contains("Assert exact boundary equality (x == limit and x == 0)"));
+    assert!(!axioms_md.contains("Neocortex"));
 
-    let bound = GraphMemoryManager::bind_meta_axioms_to_target(
-        &repo_b,
-        "FUNC:reserve_stock",
-        reserve_code,
-    );
-    assert!(!bound.is_empty());
-
-    let prompt = GraphMemoryManager::get_scoped_memory_prompt(&repo_b, "FUNC:reserve_stock")
+    let prompt = GraphMemoryManager::get_scoped_memory_prompt(&repo_a, "FUNC:calc")
         .expect("Expected scoped memory prompt");
     assert!(!prompt.is_empty());
+    assert!(!prompt.contains("Neocortex"));
     assert!(prompt.split_whitespace().count() < 80);
 }
 
@@ -848,12 +835,6 @@ fn test_multiline_import_and_docstring_spoofing_blocked() {
     """Do not pass empty token."""
     return len(token) == 32
 "#;
-    // Docstring contains "not ", but executable code does not -> NULL_GUARD must not be falsely triggered
-    let archetypes = GraphMemoryManager::detect_ast_archetypes(src_code);
-    assert!(
-        !archetypes.contains(&"NULL_GUARD".to_string()),
-        "Docstring words must not trigger false AST archetypes"
-    );
 
     fs::write(repo_root.join("src/token.py"), src_code).unwrap();
 
@@ -1134,12 +1115,16 @@ fn test_cls_empirical_lesson_priority_and_scan_test_filter() {
     )
     .unwrap();
 
-    // 1. Extract context -> binds 4 generic JIT_META_AXIOM_BINDING lessons
-    let _ctx = extract_scoped_context(
+    // 1. Extract context must NOT fabricate generic meta-axiom lessons into memory.json
+    let ctx_before = extract_scoped_context(
         repo_root,
         Some("FUNC:QuotaService.check_quota"),
         Some("src/quota.py"),
         false,
+    );
+    assert!(
+        ctx_before.pinned_lessons.is_empty(),
+        "extract_scoped_context must not fabricate synthetic meta-axiom lessons"
     );
     // 2. Pin a specific empirical surviving-mutant lesson
     GraphMemoryManager::pin_lesson(
@@ -1155,7 +1140,7 @@ fn test_cls_empirical_lesson_priority_and_scan_test_filter() {
             .unwrap();
     assert!(
         prompt.contains("[WEAK_ASSERTION] Assert exact boundary used == limit"),
-        "Empirical surviving-mutant lessons must take priority over generic JIT meta-axioms in <80 token prompt"
+        "Empirical surviving-mutant lessons must surface in <80 token prompt"
     );
 
     // 3. scan_repository_changes must exclude root-level test_*.py and tests/* from missing_coverage
@@ -1273,18 +1258,11 @@ fn test_scan_fan_out_and_corrupted_memory_recovery_and_all_wrapper_schemas() {
     )
     .unwrap();
 
-    // 1. Corrupted .rebut/memory.json and .rebut/meta_axioms.json must recover gracefully without panic
+    // 1. Corrupted .rebut/memory.json must recover gracefully without panic
     fs::write(repo_root.join(".rebut/memory.json"), "{corrupted json!!!").unwrap();
-    fs::write(
-        repo_root.join(".rebut/meta_axioms.json"),
-        "[not valid json",
-    )
-    .unwrap();
 
     let lessons = GraphMemoryManager::get_pinned_lessons(repo_root, None);
     assert!(lessons.is_empty());
-    let meta = GraphMemoryManager::load_meta_axioms(repo_root);
-    assert!(!meta.is_empty());
 
     // 2. scan_repository_changes_with_options(..., true) must populate fan_out_tasks
     let scan_fan = scan_repository_changes_with_options(repo_root, "main", "HEAD", true);
@@ -1722,35 +1700,42 @@ fn test_oversized_file_excluded_from_changed_files_and_dead_branch_spoof_rejecte
 }
 
 #[test]
-fn test_memory_record_success_and_cross_repo_cls_transfer() {
-    let dir_a = tempdir().unwrap();
-    let dir_b = tempdir().unwrap();
-    fs::create_dir_all(dir_a.path().join("src")).unwrap();
-    fs::create_dir_all(dir_b.path().join("src")).unwrap();
+fn test_memory_empirical_lessons_target_ast_sha256_and_scoped_context() {
+    let dir = tempdir().unwrap();
+    let repo = dir.path();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("tests")).unwrap();
 
+    let src = "def check_bounds(v: int, a: int, b: int) -> bool:\n    if v < a:\n        return False\n    return v <= b\n";
+    fs::write(repo.join("src/target.py"), src).unwrap();
+    // Weak test that only checks a single in-bounds case so boundary mutants survive
     fs::write(
-        dir_a.path().join("src/source.py"),
-        "def validate_range(x: int, low: int, high: int) -> bool:\n    if x is None:\n        raise ValueError('null')\n    return x >= low and x <= high\n",
+        repo.join("tests/test_target.py"),
+        "from src.target import check_bounds\n\ndef test_mid():\n    assert check_bounds(5, 1, 10) is True\n",
     )
     .unwrap();
-    fs::write(
-        dir_b.path().join("src/target.py"),
-        "def check_bounds(v: int, a: int, b: int) -> bool:\n    if v is None:\n        raise ValueError('empty')\n    return v >= a and v <= b\n",
-    )
-    .unwrap();
 
-    let rec = GraphMemoryManager::record_success(dir_a.path(), "FUNC:validate_range", 4, 4);
-    assert_eq!(rec["status"], "success");
-    let cls_path_a = dir_a.path().join(".rebut/memory_cls.json");
-    assert!(cls_path_a.exists());
+    let proof = MicroMutationGate::verify_proof(
+        repo,
+        "FUNC:check_bounds",
+        "tests/test_target.py",
+        Some("src/target.py"),
+        true,
+        4,
+        None,
+    );
+    assert_ne!(proof.proof_grade, "TITANIUM");
 
-    fs::create_dir_all(dir_b.path().join(".rebut")).unwrap();
-    fs::copy(&cls_path_a, dir_b.path().join(".rebut/memory_cls.json")).unwrap();
-
-    let ctx_b = extract_scoped_context(dir_b.path(), Some("FUNC:check_bounds"), None, true);
-    assert_eq!(ctx_b.status, "success");
-    assert!(!ctx_b.pinned_lessons.is_empty());
-    assert!(ctx_b.repo_memory.is_some());
+    let expected_sha = rebut::config::normalized_ast_sha256(src.trim_end(), "python");
+    let ctx = extract_scoped_context(repo, Some("FUNC:check_bounds"), Some("src/target.py"), false);
+    assert_eq!(ctx.status, "success");
+    assert!(!ctx.pinned_lessons.is_empty());
+    assert_eq!(
+        ctx.pinned_lessons[0].target_ast_sha256.as_deref(),
+        Some(expected_sha.as_str()),
+        "Surviving-mutant lesson must record target_ast_sha256"
+    );
+    assert!(ctx.repo_memory.is_some());
 }
 
 #[test]
@@ -4865,7 +4850,7 @@ def test_exact_boundary_and_errors():
     assert_eq!(ctx.registered_test_files, vec![custom_test_rel.to_string()]);
 
     // Phase 4: sleep --evolve-skills wires AXIOM --[CONSOLIDATED_INTO / GUIDES_TEST / EVOLVES_SKILL]-->
-    let sleep_res = GraphMemoryManager::consolidate_axioms_with_options(root, 1, true, true, true);
+    let sleep_res = GraphMemoryManager::consolidate_axioms_with_options(root, 1, true, true);
     assert_eq!(sleep_res.status, "success");
     assert!(
         !sleep_res.evolved_skills.is_empty(),
@@ -5409,9 +5394,9 @@ fn test_sleep_evolve_skills_isolation_init_ci_and_mcp_doctor() {
     );
 
     // Run twice to guarantee idempotent append on Local Micro-Skill + zero mutation of Community Skill
-    let s1 = GraphMemoryManager::consolidate_axioms_with_options(root, 1, true, false, true);
+    let s1 = GraphMemoryManager::consolidate_axioms_with_options(root, 1, true, true);
     assert_eq!(s1.status, "success");
-    let s2 = GraphMemoryManager::consolidate_axioms_with_options(root, 1, true, false, true);
+    let s2 = GraphMemoryManager::consolidate_axioms_with_options(root, 1, true, true);
     assert_eq!(s2.status, "success");
 
     let order_md = fs::read_to_string(root.join(".agents/skills/order-rules/SKILL.md")).unwrap();
@@ -8050,7 +8035,6 @@ fn test_p1_11_crlf_paths_noisy_dirs_scan_and_toml_warnings() {
     assert!(sanitize_repo_relative_path(root, "../escape.py").is_none());
 
     // 4. CRLF test_file_sha256 parity + repo without `main` branch + verified fn filtered from `rebut scan` + invalid rebut.toml warning
-    fs::write(root.join("rebut.toml"), "[gate\nbroken_toml = ").unwrap();
     fs::write(
         root.join("src/env/cfg.py"),
         "def load_port() -> int:\n    return 8080\n",
@@ -8125,6 +8109,8 @@ fn test_p1_11_crlf_paths_noisy_dirs_scan_and_toml_warnings() {
         .current_dir(root)
         .output();
 
+    // Corrupt rebut.toml right before diagnostic `scan` so earlier `verify_proof` stays cleanly fail-closed
+    fs::write(root.join("rebut.toml"), "[gate\nbroken_toml = ").unwrap();
     let scan_res = scan_repository_changes_with_options(root, "main", "HEAD", true);
     assert_eq!(scan_res["status"], "success", "{}", scan_res);
     let missing = scan_res["missing_coverage"].as_array().unwrap();
