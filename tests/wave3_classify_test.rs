@@ -285,6 +285,9 @@ cur_src = pathlib.Path("src/many.py").read_text(encoding="utf-8")
 if cur_src == orig_src:
     print("1 passed in 0.01s")
     sys.exit(0)
+if "__REBUT_PROBE__" in cur_src:
+    sys.stderr.write("__REBUT_PROBE__\n")
+    sys.exit(1)
 n = int(counter_path.read_text().strip()) if counter_path.exists() else 0
 n += 1
 counter_path.write_text(str(n))
@@ -367,6 +370,9 @@ cur_src = pathlib.Path("src/many.py").read_text(encoding="utf-8")
 if cur_src == orig_src:
     print("1 passed")
     sys.exit(0)
+if "__REBUT_PROBE__" in cur_src:
+    sys.stderr.write("__REBUT_PROBE__\n")
+    sys.exit(1)
 sys.stderr.write("  File \"src/many.py\", line 2\nSyntaxError: simulated compiler failure\n")
 sys.exit(1)
 "#,

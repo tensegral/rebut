@@ -6,6 +6,9 @@ pub(crate) mod runners;
 pub(crate) mod sandbox;
 
 pub use classify::{has_real_test_execution_failure, is_compile_error_output};
+pub use probe::{
+    build_entry_trap_source, evaluate_entry_trap_verdict, find_c_cpp_include_insert_offset,
+};
 pub use runners::sanitize_pytest_extra_args;
 pub use sandbox::{FileRestoreGuard, MutationSandbox, RepoMutationLockGuard};
 
@@ -1134,11 +1137,16 @@ impl MicroMutationGate {
             target_invoked = true;
             transitive_slice_info = Some(found_slice);
         }
-        let needs_entry_probe = !target_invoked
-            && !is_file_target
-            && src_content_opt.is_some()
-            && matched_fn_owned.is_some();
-        let needs_shared_sandbox = cfg.runners.sandbox && (needs_entry_probe || mutation_check);
+        // Unconditional runtime Entry-Trap for every function with a probeable body
+        // (static fallback ONLY for FILE:/CLASS:, Rust `const fn`, or bodyless traits/interfaces).
+        let can_run_entry_probe = !is_file_target
+            && src_content_opt
+                .as_deref()
+                .zip(matched_fn_owned.as_ref())
+                .is_some_and(|(sc, fn_span)| {
+                    probe::build_entry_trap_source(sc, &resolved_source, lang, fn_span).is_some()
+                });
+        let needs_shared_sandbox = cfg.runners.sandbox && (can_run_entry_probe || mutation_check);
         let mut rust_sandbox_warmed = false;
         let shared_sandbox = if needs_shared_sandbox {
             let sb = match MutationSandbox::create(repo_path) {
@@ -1178,7 +1186,8 @@ impl MicroMutationGate {
             None
         };
 
-        if needs_entry_probe
+        let mut pseudosweep_rejected = false;
+        if can_run_entry_probe
             && let (Some(sc), Some(fn_span)) =
                 (src_content_opt.as_deref(), matched_fn_owned.as_ref())
         {
@@ -1198,7 +1207,12 @@ impl MicroMutationGate {
                     target_invoked = true;
                     entry_trap_confirmed = true;
                 }
-                Ok(false) => {}
+                Ok(false) => {
+                    // Short-circuit immediately (PSEUDOSWEEP): target was never executed at runtime
+                    // (e.g. mocked/patched SUT or dead code path). Do NOT waste time running mutants.
+                    target_invoked = false;
+                    pseudosweep_rejected = true;
+                }
                 Err(err) => {
                     return verify_proof_error(
                         target_id,
@@ -1211,10 +1225,17 @@ impl MicroMutationGate {
             }
         }
         if !target_invoked {
-            let none_msg = format!(
-                "Runtime proof FAILED: Test '{}' passed but did NOT invoke target '{}' (directly, within 6 call-graph hops, or via runtime entry-trap probe).",
-                test_target, target_id
-            );
+            let none_msg = if pseudosweep_rejected {
+                format!(
+                    "Runtime proof FAILED (PSEUDOSWEEP): Test '{}' passed even with entry-trap injected into target '{}' — target was never executed at runtime (mocked SUT or unreachable branch).",
+                    test_target, target_id
+                )
+            } else {
+                format!(
+                    "Runtime proof FAILED: Test '{}' passed but did NOT invoke target '{}' (directly, within 6 call-graph hops, or via runtime entry-trap probe).",
+                    test_target, target_id
+                )
+            };
             crate::audit::record_audit_event(
                 repo_path,
                 "MUTATION_PROOF_RECORDED",
@@ -1923,9 +1944,8 @@ mod tests {
         let (trapped_py, tag) =
             build_entry_trap_source(py_src, "app.py", "python", &py_span).expect("py trap");
         assert_eq!(tag, "python");
-        assert!(trapped_py.contains(
-            "\"\"\"Docstring.\"\"\"\n    raise RuntimeError(\"__REBUT_PROBE__\")\n    return x + 1"
-        ));
+        assert!(trapped_py.contains("__import__(\"sys\").stderr.write(\"__REBUT_PROBE__\\n\")"));
+        assert!(trapped_py.contains("raise RuntimeError(\"__REBUT_PROBE__\")\n    return x + 1"));
 
         let py_one = "def f(x): return x * 2\n";
         let py_one_span = FunctionSpan {
@@ -1936,6 +1956,7 @@ mod tests {
         };
         let (trapped_one, _) =
             build_entry_trap_source(py_one, "one.py", "python", &py_one_span).expect("py one trap");
+        assert!(trapped_one.contains("__import__(\"sys\").stderr.write(\"__REBUT_PROBE__\\n\")"));
         assert!(trapped_one.contains("raise RuntimeError(\"__REBUT_PROBE__\")"));
         assert!(trapped_one.contains("\n    return x * 2"));
 
@@ -1955,17 +1976,18 @@ mod tests {
         let (trapped_ts, ts_tag) =
             build_entry_trap_source(ts_arrow, "app.ts", "typescript", &ts_span).expect("ts trap");
         assert_eq!(ts_tag, "typescript");
-        assert!(trapped_ts.contains("{ throw new Error(\"__REBUT_PROBE__\"); }"));
+        assert!(trapped_ts.contains("(globalThis as any)?.console?.error?.(\"__REBUT_PROBE__\")"));
+        assert!(trapped_ts.contains("throw new Error(\"__REBUT_PROBE__\");"));
 
-        let c_src = "int add(int a, int b) {\n    return a + b;\n}\n";
+        let c_src = "#pragma once\nint add(int a, int b) {\n    return a + b;\n}\n";
         let c_span = FunctionSpan {
             function_id: "FUNC:add".to_string(),
             name: "add".to_string(),
-            start: 1,
-            end: 3,
+            start: 2,
+            end: 4,
             signature: "int add(int a, int b)".to_string(),
             docstring: String::new(),
-            source: c_src.to_string(),
+            source: "int add(int a, int b) {\n    return a + b;\n}".to_string(),
             language: "cpp".to_string(),
             calls: Vec::new(),
             uses: Vec::new(),
@@ -1973,7 +1995,8 @@ mod tests {
         let (trapped_c, c_tag) =
             build_entry_trap_source(c_src, "math.c", "cpp", &c_span).expect("c trap");
         assert_eq!(c_tag, "c");
-        assert!(trapped_c.starts_with("#include <stdlib.h>\n"));
+        assert!(trapped_c.starts_with("#pragma once\n#include <stdio.h>\n#include <stdlib.h>\n"));
+        assert!(trapped_c.contains("fputs(\"__REBUT_PROBE__\\n\", stderr);"));
         assert!(trapped_c.contains("abort();"));
     }
 
