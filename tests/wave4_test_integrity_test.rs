@@ -606,4 +606,44 @@ def test_elif_false_and_except_return():
         "Comment mentioning `expected=` must not exempt Java @Test: {:?}",
         java_issues
     );
+
+    // Round 2 Audit MAJOR #8: Distinct JS/TS `describe` suites sharing an `it(...)` title must produce 0 FP,
+    // while duplicate `it(...)` in the SAME `describe` still triggers TEST_DUPLICATE_DEFINITION!
+    let js_distinct_suites = r#"
+describe("add", () => {
+    it("handles zero", () => {
+        expect(add(0, 1)).toBe(1);
+    });
+});
+describe("mul", () => {
+    it("handles zero", () => {
+        expect(mul(0, 5)).toBe(0);
+    });
+});
+"#;
+    let distinct_issues = audit_test_file_hygiene("tests/math.test.ts", js_distinct_suites);
+    assert!(
+        distinct_issues.is_empty(),
+        "Identical titles across distinct describe suites must produce 0 FP: {:?}",
+        distinct_issues
+    );
+
+    let js_same_suite_dup = r#"
+describe("add", () => {
+    it("handles zero", () => {
+        expect(add(0, 1)).toBe(1);
+    });
+    it("handles zero", () => {
+        expect(add(0, 2)).toBe(2);
+    });
+});
+"#;
+    let dup_issues = audit_test_file_hygiene("tests/dup.test.ts", js_same_suite_dup);
+    assert!(
+        dup_issues
+            .iter()
+            .any(|i| i.code == "TEST_DUPLICATE_DEFINITION" && i.severity == "error"),
+        "Duplicate test title inside the SAME describe suite must still trigger TEST_DUPLICATE_DEFINITION: {:?}",
+        dup_issues
+    );
 }

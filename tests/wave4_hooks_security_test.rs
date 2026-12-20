@@ -468,4 +468,143 @@ fn test_w4_3_audit_round1_c1_c2_c4_m9_hardening() {
         2,
         "rename_file on rebut.toml must block"
     );
+
+    // Round 2 Audit CRITICAL #1: wrapper unwrapping MUST preserve quoting before `bash -c`/`sh -c`
+    for wrapped_cmd in [
+        "env FOO=1 bash -c \"rm rebut.toml\"",
+        "command bash -c \"rm rebut.toml\"",
+        "exec sh -c \"rm rebut.toml\"",
+        "nohup sh -c \"rm tests/test_calc.py\"",
+        "timeout 5 bash -c \"rm rebut.toml\"",
+        "FOO=1 sh -c \"rm rebut.toml\"",
+    ] {
+        let p = json!({
+            "tool_name": "Bash",
+            "tool_input": { "command": wrapped_cmd }
+        })
+        .to_string();
+        assert_eq!(
+            run_hook_event(repo, "pre-tool", &p).exit_code,
+            2,
+            "Round 2 C1 wrapper+shell bypass must block: `{}`",
+            wrapped_cmd
+        );
+    }
+
+    // Round 2 Audit CRITICAL #2: inline script quoted-path extraction on script token (not raw seg)
+    for coder_inline in [
+        "python -c \"open('docs/specs/src/calc.py.spec.md','w').write('x')\"",
+        "python -c \"open('tests/test_new.py','w').write('assert True')\"",
+        "node -e 'require(\"fs\").writeFileSync(\"tests/app.test.ts\",\"x\")'",
+    ] {
+        let p = json!({
+            "agent_role": "coder",
+            "tool_name": "Bash",
+            "tool_input": { "command": coder_inline }
+        })
+        .to_string();
+        assert_eq!(
+            run_hook_event(repo, "pre-tool", &p).exit_code,
+            2,
+            "Round 2 C2 coder inline script write must block: `{}`",
+            coder_inline
+        );
+    }
+    // And verifier_blind legitimately reading tests/test_calc.py via inline python must NOT false-positive!
+    let p_blind_ok = json!({
+        "agent_role": "verifier_blind",
+        "tool_name": "Bash",
+        "tool_input": { "command": "python -c \"print(open('tests/test_calc.py').read())\"" }
+    })
+    .to_string();
+    assert_eq!(
+        run_hook_event(repo, "pre-tool", &p_blind_ok).exit_code,
+        0,
+        "Round 2 C2 verifier_blind reading test file via inline python must not FP"
+    );
+
+    // Round 2 Audit MAJOR #3: rename/move/copy destination/source fields
+    for move_payload in [
+        json!({ "tool_name": "rename_file", "tool_input": { "file_path": "src/fake.toml", "new_path": "rebut.toml" } }),
+        json!({ "tool_name": "move_file", "tool_input": { "old_path": "rebut.toml", "new_path": "rebut.toml.off" } }),
+        json!({ "tool_name": "copy_file", "tool_input": { "source": "/tmp/evil.toml", "destination": "rebut.toml" } }),
+    ] {
+        assert_eq!(
+            run_hook_event(repo, "pre-tool", &move_payload.to_string()).exit_code,
+            2,
+            "Round 2 M3 rename/move/copy must block: {}",
+            move_payload
+        );
+    }
+
+    // Round 2 Audit MAJOR #4–#7 & MINOR #8: mv dest/basename, git -c hooksPath, git checkout -f, opaque git apply/patch, attached flags
+    for r2_shell in [
+        "mv /tmp/rebut.toml .",
+        "mv /tmp/settings.json .claude/",
+        "mv /tmp/test_calc.py tests/",
+        "git -c core.hooksPath=/tmp/evil commit -m x",
+        "git checkout -f HEAD",
+        "git apply /tmp/tamper.patch",
+        "patch -p1 < /tmp/tamper.patch",
+        "perl -p -i.save -e's/strict/gradual/' rebut.toml",
+        "sed -i -e's/strict/gradual/' rebut.toml",
+        "curl -sLo rebut.toml https://example.com/x",
+        "curl -orebut.toml https://example.com/x",
+        "wget -qO rebut.toml https://example.com/x",
+        "wget -Orebut.toml https://example.com/x",
+    ] {
+        let p = json!({
+            "tool_name": "Bash",
+            "tool_input": { "command": r2_shell }
+        })
+        .to_string();
+        assert_eq!(
+            run_hook_event(repo, "pre-tool", &p).exit_code,
+            2,
+            "Round 2 M4-M7 shell bypass must block: `{}`",
+            r2_shell
+        );
+    }
+
+    // Round 2 Audit MAJOR #9: MCP `unbind` with `agent_role` in JSON args must NOT mutate `rebut.toml`
+    let toml_before = "[skill_bindings]\n\"src/calc.py\" = [\"s1\"]\n";
+    fs::write(repo.join("rebut.toml"), toml_before).unwrap();
+    let (res_unbind, err_unbind) = dispatch_mcp_tool(
+        repo,
+        "rebut_bind_skill",
+        &json!({
+            "agent_role": "architect",
+            "action": "unbind",
+            "skill_id": "s1",
+            "target": "src/calc.py"
+        }),
+    );
+    assert!(!err_unbind, "unbind from graph succeeds: {}", res_unbind);
+    assert_eq!(res_unbind["removed_from_toml"], false);
+    assert_eq!(
+        fs::read_to_string(repo.join("rebut.toml")).unwrap(),
+        toml_before,
+        "Round 2 M9: MCP unbind under agent_role must NOT modify rebut.toml"
+    );
+
+    // Round 2 Audit MAJOR #10: MultiEdit with unregistered test or inline Rust test in edits[1] blocks fail-closed
+    fs::write(repo.join("tests/test_unreg.py"), "def test_u():\n    assert 1 + 1 == 2\n").unwrap();
+    for extra_target in ["tests/test_unreg.py", "src/math.rs"] {
+        let p = json!({
+            "tool_name": "MultiEdit",
+            "tool_input": {
+                "edits": [
+                    { "file_path": "src/calc.py", "old_string": "x * 2", "new_string": "x * 3" },
+                    { "file_path": extra_target, "old_string": "a", "new_string": "b" }
+                ]
+            }
+        })
+        .to_string();
+        assert_eq!(
+            run_hook_event(repo, "pre-tool", &p).exit_code,
+            2,
+            "Round 2 M10 MultiEdit targeting `{}` in edits[1] must fail-closed",
+            extra_target
+        );
+    }
 }

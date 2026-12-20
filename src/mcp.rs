@@ -13,7 +13,7 @@ use crate::mutation_gate::MicroMutationGate;
 use crate::skill_graph::{
     add_skill_to_graph, bind_skill_with_symbol, catalog_global_skills,
     create_micro_skill_with_symbol, inspect_skills_for_target, list_all_skills_json,
-    remove_skill_from_graph, show_skill_full, sync_skill_graph, unbind_skill_with_symbol,
+    remove_skill_from_graph, show_skill_full, sync_skill_graph, unbind_skill_with_symbol_ex,
 };
 use crate::spec_manager::{
     UpsertSpecRequest, bootstrap_spec, search_specs, show_spec, spec_diff, spec_history,
@@ -502,7 +502,13 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                         args["reason"].as_str(),
                     )
                 }
-                "unbind" => unbind_skill_with_symbol(repo_path, sid, target, sym),
+                "unbind" => unbind_skill_with_symbol_ex(
+                    repo_path,
+                    sid,
+                    target,
+                    sym,
+                    resolved_role.is_none(),
+                ),
                 "create" => create_micro_skill_with_symbol(
                     repo_path,
                     sid,
@@ -550,7 +556,7 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                 );
             }
             let res = if action == "unbind" {
-                unbind_skill_with_symbol(repo_path, sid, target, sym)
+                unbind_skill_with_symbol_ex(repo_path, sid, target, sym, resolved_role.is_none())
             } else {
                 bind_skill_with_symbol(
                     repo_path,

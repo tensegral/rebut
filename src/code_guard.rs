@@ -244,7 +244,7 @@ fn env_read_line_has_fallback_default(
                 && let Some(kpos) = trimmed[open_b..close_b].find(key)
             {
                 let after_key = trimmed[open_b + kpos + key.len()..close_b].trim_start();
-                if after_key.starts_with('=') {
+                if after_key.starts_with('=') && !after_key.starts_with("==") {
                     return true;
                 }
             }

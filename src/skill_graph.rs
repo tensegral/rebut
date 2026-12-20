@@ -1158,11 +1158,12 @@ pub fn record_learned_skill_binding(
     save_skill_graph_store(repo_path, &store)
 }
 
-pub fn unbind_skill_with_symbol(
+pub fn unbind_skill_with_symbol_ex(
     repo_path: &Path,
     skill_id: &str,
     target_pattern: &str,
     target_symbol: Option<&str>,
+    allow_toml_mutation: bool,
 ) -> serde_json::Value {
     let norm_skill = skill_id
         .trim()
@@ -1176,6 +1177,7 @@ pub fn unbind_skill_with_symbol(
         Err(e) => return json!({ "status": "error", "message": e }),
     };
     let toml_cfg_opt = if norm_sym.is_none()
+        && allow_toml_mutation
         && crate::config::current_agent_role().is_none()
         && repo_path.join("rebut.toml").exists()
     {
@@ -1234,6 +1236,21 @@ pub fn unbind_skill_with_symbol(
         "removed_graph_bindings": removed_graph,
         "removed_from_toml": removed_toml,
     })
+}
+
+pub fn unbind_skill_with_symbol(
+    repo_path: &Path,
+    skill_id: &str,
+    target_pattern: &str,
+    target_symbol: Option<&str>,
+) -> serde_json::Value {
+    unbind_skill_with_symbol_ex(
+        repo_path,
+        skill_id,
+        target_pattern,
+        target_symbol,
+        crate::config::current_agent_role().is_none(),
+    )
 }
 
 pub fn unbind_skill(

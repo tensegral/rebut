@@ -231,6 +231,7 @@ pub(super) fn extract_hook_fields(stdin_payload: &str) -> HookInputFields {
         .or_else(|| val["tool_input"]["path"].as_str())
         .or_else(|| val["tool_input"]["target_file"].as_str())
         .or_else(|| val["tool_input"]["TargetFile"].as_str())
+        .or_else(|| val["tool_input"]["edits"][0]["file_path"].as_str())
         .or_else(|| val["file_path"].as_str())
         .or_else(|| val["path"].as_str())
         .or_else(|| val["edits"][0]["file_path"].as_str())
@@ -238,6 +239,36 @@ pub(super) fn extract_hook_fields(stdin_payload: &str) -> HookInputFields {
         .to_string();
 
     let mut extra_patch_paths = Vec::new();
+    let mut push_extra_path = |p: &str| {
+        let trimmed = p.trim();
+        if !trimmed.is_empty()
+            && trimmed != raw_file
+            && !extra_patch_paths.iter().any(|x: &String| x == trimmed)
+        {
+            extra_patch_paths.push(trimmed.to_string());
+        }
+    };
+    // Collect source/destination path fields for rename/move/copy tools
+    for key in [
+        "old_path",
+        "new_path",
+        "source",
+        "src",
+        "source_path",
+        "destination",
+        "dest",
+        "destination_path",
+        "from",
+        "to",
+        "target_path",
+    ] {
+        if let Some(p) = val["tool_input"][key].as_str() {
+            push_extra_path(p);
+        }
+        if let Some(p) = val[key].as_str() {
+            push_extra_path(p);
+        }
+    }
     for patch_text in [
         val["tool_input"]["patch"].as_str(),
         val["tool_input"]["input"].as_str(),
@@ -248,14 +279,13 @@ pub(super) fn extract_hook_fields(stdin_payload: &str) -> HookInputFields {
     .flatten()
     {
         for p in extract_paths_from_patch_text(patch_text) {
-            if !extra_patch_paths.contains(&p) {
-                extra_patch_paths.push(p);
-            }
+            push_extra_path(&p);
         }
     }
     for edits_arr in [
         val["tool_input"]["edits"].as_array(),
         val["edits"].as_array(),
+        val["tool_input"]["ReplacementChunks"].as_array(),
     ]
     .into_iter()
     .flatten()
@@ -265,11 +295,9 @@ pub(super) fn extract_hook_fields(stdin_payload: &str) -> HookInputFields {
                 .as_str()
                 .or_else(|| ed["path"].as_str())
                 .or_else(|| ed["target_file"].as_str())
-                && !p.trim().is_empty()
-                && p != raw_file
-                && !extra_patch_paths.iter().any(|x| x == p)
+                .or_else(|| ed["TargetFile"].as_str())
             {
-                extra_patch_paths.push(p.to_string());
+                push_extra_path(p);
             }
         }
     }
@@ -279,10 +307,9 @@ pub(super) fn extract_hook_fields(stdin_payload: &str) -> HookInputFields {
                 .as_str()
                 .or_else(|| item["path"].as_str())
                 .or_else(|| item["file_path"].as_str())
-                && !p.trim().is_empty()
-                && !extra_patch_paths.iter().any(|x| x == p)
+                .or_else(|| item["TargetFile"].as_str())
             {
-                extra_patch_paths.push(p.to_string());
+                push_extra_path(p);
             }
         }
     }
@@ -299,6 +326,8 @@ pub(super) fn extract_hook_fields(stdin_payload: &str) -> HookInputFields {
     } else if let Some(ns) = val["tool_input"]["new_string"]
         .as_str()
         .or_else(|| val["tool_input"]["new_text"].as_str())
+        .or_else(|| val["tool_input"]["new_str"].as_str())
+        .or_else(|| val["tool_input"]["ReplacementContent"].as_str())
         .or_else(|| val["new_string"].as_str())
     {
         (Some(ns.to_string()), false)

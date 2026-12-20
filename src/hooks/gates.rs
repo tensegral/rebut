@@ -1012,7 +1012,7 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                     !crate::test_integrity::extract_rust_inline_test_cases(&b, &ep)
                                         .is_empty()
                                 });
-                            if is_patch_tool && (ep_is_test || ep_has_inline_rust) {
+                            if ep_is_test || ep_has_inline_rust {
                                 return HookOutcome::block(
                                     repo_path,
                                     "OPAQUE_TEST_PATCH_BLOCK",
@@ -1021,25 +1021,10 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                     agent_role.as_deref(),
                                     Some(&ep),
                                     format!(
-                                        "REBUT TEST INTEGRITY GUARD: Opaque `{}` targeting test/inline-test file `{}` is blocked (fail-closed).",
+                                        "REBUT TEST INTEGRITY GUARD: Multi-target or opaque `{}` targeting test/inline-test file `{}` is blocked (fail-closed).",
                                         tool_name, ep
                                     ),
-                                    "Edit test files with Write/Edit tools providing explicit content/old_string/new_string so AST anti-tamper validation runs.",
-                                );
-                            }
-                            if !is_patch_tool && crate::test_graph::is_registered_test_file(repo_path, &ep) {
-                                return HookOutcome::block(
-                                    repo_path,
-                                    "OPAQUE_TEST_PATCH_BLOCK",
-                                    "REGRESSION_TEST_DROPPED",
-                                    "PreToolUse",
-                                    agent_role.as_deref(),
-                                    Some(&ep),
-                                    format!(
-                                        "REBUT REGISTERED TEST GUARD: Multi-file edit targeting certified test file `{}` is blocked (fail-closed).",
-                                        ep
-                                    ),
-                                    "Edit certified test files individually with Write/Edit tools so AST anti-tamper validation runs.",
+                                    "Edit test files individually with Write/Edit tools providing explicit content/old_string/new_string so AST anti-tamper validation runs.",
                                 );
                             }
                             if let Some(ref role) = agent_role {
@@ -1345,6 +1330,7 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                             if crate::test_graph::is_registered_test_file(repo_path, &rel_file)
                                 || tool_l.contains("rename")
                                 || tool_l.contains("move")
+                                || tool_l.contains("copy")
                             {
                                 return HookOutcome::block(
                                     repo_path,
@@ -1376,7 +1362,11 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                 let has_disk_inline = disk_baseline.as_deref().is_some_and(|b| {
                     !crate::test_integrity::extract_rust_inline_test_cases(b, &rel_file).is_empty()
                 });
-                if has_disk_inline && (is_patch_tool || is_delete) {
+                let patch_adds_inline_rust = is_patch_tool
+                    && (stdin_payload.contains("#[test]")
+                        || stdin_payload.contains("::test]")
+                        || stdin_payload.contains("#[rstest"));
+                if (has_disk_inline && (is_patch_tool || is_delete)) || patch_adds_inline_rust {
                     return HookOutcome::block(
                         repo_path,
                         "OPAQUE_INLINE_RUST_TEST_PATCH_BLOCK",

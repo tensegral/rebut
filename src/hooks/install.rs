@@ -14,7 +14,12 @@ fn ensure_hook_array(hooks_obj: &mut serde_json::Map<String, Value>, key: &str, 
                     (existing.as_object_mut(), entry.get("matcher").and_then(|v| v.as_str()))
                     && matches!(
                         ex_obj.get("matcher").and_then(|v| v.as_str()),
-                        Some("Write|Edit|MultiEdit" | "Read|Write|Edit|MultiEdit")
+                        Some(
+                            "Write|Edit|MultiEdit"
+                                | "Read|Write|Edit|MultiEdit"
+                                | "Write|Edit|MultiEdit|Bash"
+                                | "Read|Write|Edit|MultiEdit|Bash"
+                        )
                     )
                 {
                     ex_obj.insert("matcher".to_string(), json!(new_matcher));

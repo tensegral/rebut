@@ -7,16 +7,17 @@ use crate::ast_graph::is_test_file_path;
 use crate::config::{RebutConfig, normalize_rel_path};
 use std::path::Path;
 
-pub(super) fn split_shell_tokens(seg: &str) -> Vec<String> {
+pub(super) fn split_shell_tokens_with_offsets(seg: &str) -> Vec<(String, usize)> {
     let mut tokens = Vec::new();
     let mut cur = String::new();
+    let mut cur_start: Option<usize> = None;
     let mut quote: Option<char> = None;
-    let mut chars = seg.chars().peekable();
-    while let Some(ch) = chars.next() {
+    let mut chars = seg.char_indices().peekable();
+    while let Some((idx, ch)) = chars.next() {
         if let Some(q) = quote {
             if ch == '\\'
                 && q == '"'
-                && let Some(&next) = chars.peek()
+                && let Some(&(_, next)) = chars.peek()
             {
                 cur.push(next);
                 chars.next();
@@ -28,19 +29,32 @@ pub(super) fn split_shell_tokens(seg: &str) -> Vec<String> {
                 cur.push(ch);
             }
         } else if ch == '\'' || ch == '"' {
+            if cur_start.is_none() {
+                cur_start = Some(idx);
+            }
             quote = Some(ch);
         } else if ch.is_whitespace() {
-            if !cur.is_empty() {
-                tokens.push(std::mem::take(&mut cur));
+            if let Some(st) = cur_start.take() {
+                tokens.push((std::mem::take(&mut cur), st));
             }
         } else {
+            if cur_start.is_none() {
+                cur_start = Some(idx);
+            }
             cur.push(ch);
         }
     }
-    if !cur.is_empty() {
-        tokens.push(cur);
+    if let Some(st) = cur_start.take() {
+        tokens.push((cur, st));
     }
     tokens
+}
+
+pub(super) fn split_shell_tokens(seg: &str) -> Vec<String> {
+    split_shell_tokens_with_offsets(seg)
+        .into_iter()
+        .map(|(t, _)| t)
+        .collect()
 }
 
 pub(super) fn split_shell_segments(cmd: &str) -> Vec<String> {
@@ -234,19 +248,35 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
             exceeded |= s_exc;
         }
 
-        let tokens = split_shell_tokens(trimmed);
-        if tokens.is_empty() {
+        let tok_pairs = split_shell_tokens_with_offsets(trimmed);
+        if tok_pairs.is_empty() {
             continue;
         }
+        let tokens: Vec<String> = tok_pairs.iter().map(|(t, _)| t.clone()).collect();
+        let raw_slice_from = |idx: usize| -> &str {
+            tok_pairs
+                .get(idx)
+                .map(|(_, off)| &trimmed[*off..])
+                .unwrap_or("")
+        };
 
         let base = normalize_cmd_base(&tokens[0]);
 
-        // Unwrap `env [flags] [VAR=VAL ...] <inner>` (handling `-C <dir>`, `-u <var>`, `-S <str>`)
+        // Unwrap `env [flags] [VAR=VAL ...] <inner>` (preserving original quoting via raw byte slice!)
         if base == "env" {
             let mut idx = 1usize;
             while idx < tokens.len() {
                 let t = &tokens[idx];
-                if matches!(t.as_str(), "-u" | "--unset" | "-C" | "--chdir" | "-S" | "--split-string") {
+                if matches!(t.as_str(), "-S" | "--split-string") {
+                    if let Some(split_arg) = tokens.get(idx + 1) {
+                        let (s_segs, s_exc) = expand_shell_segments(split_arg, depth + 1);
+                        expanded.extend(s_segs);
+                        exceeded |= s_exc;
+                    }
+                    idx += 2;
+                    continue;
+                }
+                if matches!(t.as_str(), "-u" | "--unset" | "-C" | "--chdir") {
                     idx += 2;
                     continue;
                 }
@@ -257,8 +287,8 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
                 break;
             }
             if idx < tokens.len() {
-                let inner = tokens[idx..].join(" ");
-                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                let inner = raw_slice_from(idx);
+                let (s_segs, s_exc) = expand_shell_segments(inner, depth + 1);
                 expanded.extend(s_segs);
                 exceeded |= s_exc;
                 continue;
@@ -269,8 +299,8 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
                 idx += 1;
             }
             if idx < tokens.len() {
-                let inner = tokens[idx..].join(" ");
-                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                let inner = raw_slice_from(idx);
+                let (s_segs, s_exc) = expand_shell_segments(inner, depth + 1);
                 expanded.extend(s_segs);
                 exceeded |= s_exc;
             }
@@ -283,8 +313,8 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
                 idx += 1;
             }
             if idx < tokens.len() {
-                let inner = tokens[idx..].join(" ");
-                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                let inner = raw_slice_from(idx);
+                let (s_segs, s_exc) = expand_shell_segments(inner, depth + 1);
                 expanded.extend(s_segs);
                 exceeded |= s_exc;
                 continue;
@@ -306,8 +336,8 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
                 break;
             }
             if idx < tokens.len() {
-                let inner = tokens[idx..].join(" ");
-                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                let inner = raw_slice_from(idx);
+                let (s_segs, s_exc) = expand_shell_segments(inner, depth + 1);
                 expanded.extend(s_segs);
                 exceeded |= s_exc;
                 continue;
@@ -327,8 +357,8 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
                 break;
             }
             if idx < tokens.len() {
-                let inner = tokens[idx..].join(" ");
-                let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                let inner = raw_slice_from(idx);
+                let (s_segs, s_exc) = expand_shell_segments(inner, depth + 1);
                 expanded.extend(s_segs);
                 exceeded |= s_exc;
                 continue;
@@ -353,8 +383,8 @@ pub(super) fn expand_shell_segments(cmd: &str, depth: usize) -> (Vec<String>, bo
             for (i, t) in tokens.iter().enumerate().skip(1) {
                 if t.eq_ignore_ascii_case("/c") || t.eq_ignore_ascii_case("/k") {
                     if i + 1 < tokens.len() {
-                        let inner = tokens[i + 1..].join(" ");
-                        let (s_segs, s_exc) = expand_shell_segments(&inner, depth + 1);
+                        let inner = raw_slice_from(i + 1);
+                        let (s_segs, s_exc) = expand_shell_segments(inner, depth + 1);
                         expanded.extend(s_segs);
                         exceeded |= s_exc;
                     }
@@ -647,9 +677,13 @@ fn collect_copy_like_destinations(tokens: &[String], start_idx: usize) -> Vec<St
     out
 }
 
-fn is_perl_e_flag(tok: &str) -> bool {
+/// Returns `(is_e_flag, takes_next_arg)` for Perl `-e` / `-E` (both separate and attached `-e'...'` / `-pe'...'`).
+fn classify_perl_e_flag(tok: &str) -> (bool, bool) {
     if matches!(tok, "-e" | "-E") {
-        return true;
+        return (true, true);
+    }
+    if (tok.starts_with("-e") || tok.starts_with("-E")) && tok.len() > 2 {
+        return (true, false);
     }
     if tok.starts_with('-')
         && !tok.starts_with("--")
@@ -661,10 +695,45 @@ fn is_perl_e_flag(tok: &str) -> bool {
         && !tok.starts_with("-C")
         && !tok.starts_with("-x")
     {
-        // Only treat bundled short flags (e.g. `-pe`, `-pie`, `-ne`) where 'e'/'E' is the last char
-        return tok.ends_with('e') || tok.ends_with('E');
+        if tok.ends_with('e') || tok.ends_with('E') {
+            return (true, true);
+        }
+        if let Some(pos) = tok[1..].find(['e', 'E']) {
+            let prefix = &tok[1..1 + pos];
+            if !prefix.is_empty()
+                && prefix
+                    .chars()
+                    .all(|c| matches!(c, 'p' | 'n' | 'a' | 'l' | 'w' | 's' | '0' | 'i'))
+            {
+                return (true, false);
+            }
+        }
     }
-    false
+    (false, false)
+}
+
+fn is_perl_e_flag(tok: &str) -> bool {
+    classify_perl_e_flag(tok).0
+}
+
+/// Extracts output target for short flag `flag_ch` (e.g. `curl -o`/`-sLo`/`-orebut.toml`, `wget -O`/`-qO`/`-Orebut.toml`).
+fn extract_short_flag_arg(tokens: &[String], idx: usize, flag_ch: char) -> Option<(String, usize)> {
+    let tok = tokens.get(idx)?;
+    if !tok.starts_with('-') || tok.starts_with("--") || tok.len() < 2 {
+        return None;
+    }
+    let body = &tok[1..];
+    let pos = body.find(flag_ch)?;
+    let prefix = &body[..pos];
+    if !prefix.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let rest = &body[pos + flag_ch.len_utf8()..];
+    if !rest.is_empty() {
+        Some((rest.to_string(), 1))
+    } else {
+        tokens.get(idx + 1).map(|next| (next.clone(), 2))
+    }
 }
 
 pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
@@ -712,6 +781,7 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                 }
                 "mv" | "move" | "move-item" | "mi" | "rename-item" | "rni" | "ren" => {
                     targets.extend(collect_ps_paths(&tokens, 1, true));
+                    targets.extend(collect_copy_like_destinations(&tokens, 1));
                 }
                 "cp" | "copy" | "copy-item" | "cpi" | "ln" | "install" | "rsync" => {
                     targets.extend(collect_copy_like_destinations(&tokens, 1));
@@ -719,7 +789,7 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                 "curl" => {
                     let mut j = 1usize;
                     while j < tokens.len() {
-                        if matches!(tokens[j].as_str(), "-o" | "--output")
+                        if tokens[j] == "--output"
                             && let Some(next) = tokens.get(j + 1)
                         {
                             targets.push(next.clone());
@@ -728,6 +798,13 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                         }
                         if let Some(v) = tokens[j].strip_prefix("--output=") {
                             targets.push(v.to_string());
+                            j += 1;
+                            continue;
+                        }
+                        if let Some((out_path, adv)) = extract_short_flag_arg(&tokens, j, 'o') {
+                            targets.push(out_path);
+                            j += adv;
+                            continue;
                         }
                         j += 1;
                     }
@@ -735,7 +812,7 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                 "wget" => {
                     let mut j = 1usize;
                     while j < tokens.len() {
-                        if matches!(tokens[j].as_str(), "-O" | "--output-document")
+                        if tokens[j] == "--output-document"
                             && let Some(next) = tokens.get(j + 1)
                         {
                             targets.push(next.clone());
@@ -744,6 +821,13 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                         }
                         if let Some(v) = tokens[j].strip_prefix("--output-document=") {
                             targets.push(v.to_string());
+                            j += 1;
+                            continue;
+                        }
+                        if let Some((out_path, adv)) = extract_short_flag_arg(&tokens, j, 'O') {
+                            targets.push(out_path);
+                            j += adv;
+                            continue;
                         }
                         j += 1;
                     }
@@ -784,9 +868,17 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                             skip_next = false;
                             continue;
                         }
-                        if matches!(tok.as_str(), "-e" | "-f") {
+                        if matches!(tok.as_str(), "-e" | "-f" | "--expression" | "--file") {
                             has_explicit_expr = true;
                             skip_next = true;
+                            continue;
+                        }
+                        if tok.starts_with("-e")
+                            || tok.starts_with("-f")
+                            || tok.starts_with("--expression=")
+                            || tok.starts_with("--file=")
+                        {
+                            has_explicit_expr = true;
                             continue;
                         }
                         if tok.starts_with('-') {
@@ -818,9 +910,10 @@ pub(super) fn extract_shell_redirect_targets(seg: &str) -> Vec<String> {
                             skip_next = false;
                             continue;
                         }
-                        if is_perl_e_flag(tok) {
+                        let (is_e, takes_next) = classify_perl_e_flag(tok);
+                        if is_e {
                             has_e = true;
-                            skip_next = true;
+                            skip_next = takes_next;
                             continue;
                         }
                         if tok.starts_with('-') {
@@ -985,8 +1078,28 @@ fn inline_script_has_write_intent(lower_seg: &str) -> bool {
         "\"x\"",
         "'wb'",
         "\"wb\"",
+        "'wb+'",
+        "\"wb+\"",
         "'rb+'",
         "\"rb+\"",
+        "'r+b'",
+        "\"r+b\"",
+        "'w+b'",
+        "\"w+b\"",
+        "'a+b'",
+        "\"a+b\"",
+        "'ab'",
+        "\"ab\"",
+        "'ab+'",
+        "\"ab+\"",
+        "'xb'",
+        "\"xb\"",
+        "'wt'",
+        "\"wt\"",
+        "'at'",
+        "\"at\"",
+        "'xt'",
+        "\"xt\"",
         "mode=",
         "writealltext",
         "writeallbytes",
@@ -1016,13 +1129,86 @@ fn inline_script_mentions_registered_test(repo_path: &Path, lower_seg: &str) -> 
     None
 }
 
+fn extract_inline_script_body(cmd_base: &str, tokens: &[String]) -> String {
+    let mut parts = Vec::new();
+    let mut i = 1usize;
+    while i < tokens.len() {
+        let t = &tokens[i];
+        let tl = t.to_ascii_lowercase();
+        if cmd_base.starts_with("python") || cmd_base == "py" {
+            if t == "-c" {
+                if let Some(arg) = tokens.get(i + 1) {
+                    parts.push(arg.clone());
+                }
+                i += 2;
+                continue;
+            }
+            if let Some(rest) = t.strip_prefix("-c")
+                && !rest.is_empty()
+            {
+                parts.push(rest.to_string());
+                i += 1;
+                continue;
+            }
+        } else if matches!(cmd_base, "node" | "deno" | "bun" | "ruby" | "perl" | "php") {
+            let (is_perl_e, takes_next) = if cmd_base == "perl" {
+                classify_perl_e_flag(t)
+            } else {
+                (false, false)
+            };
+            if is_perl_e {
+                if takes_next {
+                    if let Some(arg) = tokens.get(i + 1) {
+                        parts.push(arg.clone());
+                    }
+                    i += 2;
+                } else {
+                    parts.push(t.clone());
+                    i += 1;
+                }
+                continue;
+            }
+            if matches!(tl.as_str(), "-e" | "--eval" | "-p" | "-r") {
+                if let Some(arg) = tokens.get(i + 1) {
+                    parts.push(arg.clone());
+                }
+                i += 2;
+                continue;
+            }
+            if let Some(rest) = t
+                .strip_prefix("--eval=")
+                .or_else(|| t.strip_prefix("-e"))
+                .or_else(|| t.strip_prefix("-p"))
+                && !rest.is_empty()
+                && !t.starts_with("--")
+            {
+                parts.push(rest.to_string());
+                i += 1;
+                continue;
+            }
+        } else if matches!(cmd_base, "pwsh" | "powershell")
+            && matches!(tl.as_str(), "-c" | "-command" | "/c")
+            && i + 1 < tokens.len()
+        {
+            parts.push(tokens[i + 1..].join(" "));
+            break;
+        }
+        i += 1;
+    }
+    if parts.is_empty() && tokens.len() > 1 {
+        tokens[1..].join(" ")
+    } else {
+        parts.join("\n")
+    }
+}
+
 fn extract_quoted_literals(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let chars: Vec<char> = s.chars().collect();
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        if c == '\'' || c == '"' {
+        if c == '\'' || c == '"' || c == '`' {
             let q = c;
             i += 1;
             let mut cur = String::new();
@@ -1158,9 +1344,25 @@ pub(super) fn enforce_always_on_shell_guard(
             }
         }
 
-        // 0c. Block destructive git commands that bypass governance/hooks/tests (`git config core.hooksPath`, `git reset --hard`, `git clean`, `git apply` on governance/tests)
+        // 0c. Block destructive git commands that bypass governance/hooks/tests (`git -c core.hooksPath`, `git config core.hooksPath`, `git reset --hard`, `git checkout -f`, `git clean`, opaque `git apply` / `patch`)
         if cmd_base == "git" {
             let sub_idx = git_subcommand_index(&tokens);
+            let global_flags = &tokens[1..sub_idx.min(tokens.len())];
+            if global_flags
+                .iter()
+                .any(|t| t.to_ascii_lowercase().contains("hookspath"))
+            {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "PROTECTED_GOVERNANCE_GIT_HOOKS",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    "REBUT GOVERNANCE GUARD: Overriding `core.hooksPath` via `git -c` disables git hooks and is human-only.".to_string(),
+                    "Do not override git hook configuration from an agent shell.",
+                ));
+            }
             let sub = tokens
                 .get(sub_idx)
                 .map(|s| s.to_ascii_lowercase())
@@ -1194,6 +1396,24 @@ pub(super) fn enforce_always_on_shell_guard(
                     "Use targeted file edits or ask a human operator to run `git reset --hard`.",
                 ));
             }
+            if sub == "checkout"
+                && rest.iter().any(|t| {
+                    t == "--force"
+                        || t == "-f"
+                        || (t.starts_with('-') && !t.starts_with("--") && t.contains('f'))
+                })
+            {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "DESTRUCTIVE_GIT_CHECKOUT_FORCE_BLOCK",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    "REBUT GOVERNANCE GUARD: `git checkout -f` can discard tracked governance/test files and is blocked.".to_string(),
+                    "Use targeted file edits instead of `git checkout -f`.",
+                ));
+            }
             if sub == "clean" && rest.iter().any(|t| t.starts_with('-') && t.contains('f')) {
                 return Some(HookOutcome::block(
                     repo_path,
@@ -1207,10 +1427,10 @@ pub(super) fn enforce_always_on_shell_guard(
                 ));
             }
             if sub == "apply" {
-                let lower_seg = seg.to_ascii_lowercase();
-                if inline_script_mentions_protected_governance(&lower_seg).is_some()
-                    || inline_script_mentions_registered_test(repo_path, &lower_seg).is_some()
-                {
+                let is_readonly_inspect = rest
+                    .iter()
+                    .any(|t| matches!(t.as_str(), "--stat" | "--numstat" | "--summary" | "--check"));
+                if !is_readonly_inspect {
                     return Some(HookOutcome::block(
                         repo_path,
                         "PROTECTED_GOVERNANCE_GIT_APPLY",
@@ -1218,18 +1438,19 @@ pub(super) fn enforce_always_on_shell_guard(
                         "PreToolUse",
                         role,
                         Some(seg),
-                        "REBUT GOVERNANCE GUARD: `git apply` targeting governance or certified test files is blocked.".to_string(),
-                        "Edit files via structured Write/Edit tools.",
+                        "REBUT GOVERNANCE GUARD: Opaque `git apply` in shell can mutate governance or certified test files via patch file/stdin and is blocked (fail-closed).".to_string(),
+                        "Edit files via structured Write/Edit tools so AST and governance hooks verify every target.",
                     ));
                 }
             }
         }
 
         if cmd_base == "patch" {
-            let lower_seg = seg.to_ascii_lowercase();
-            if inline_script_mentions_protected_governance(&lower_seg).is_some()
-                || inline_script_mentions_registered_test(repo_path, &lower_seg).is_some()
-            {
+            let is_dry_run = tokens
+                .iter()
+                .skip(1)
+                .any(|t| matches!(t.as_str(), "--dry-run" | "-C" | "--check"));
+            if !is_dry_run {
                 return Some(HookOutcome::block(
                     repo_path,
                     "PROTECTED_GOVERNANCE_PATCH_CMD",
@@ -1237,8 +1458,8 @@ pub(super) fn enforce_always_on_shell_guard(
                     "PreToolUse",
                     role,
                     Some(seg),
-                    "REBUT GOVERNANCE GUARD: `patch` targeting governance or certified test files is blocked.".to_string(),
-                    "Edit files via structured Write/Edit tools.",
+                    "REBUT GOVERNANCE GUARD: Opaque `patch` in shell can mutate governance or certified test files via patch file/stdin and is blocked (fail-closed).".to_string(),
+                    "Edit files via structured Write/Edit tools so AST and governance hooks verify every target.",
                 ));
             }
         }
@@ -1663,13 +1884,36 @@ pub(super) fn enforce_bash_role_firewall(
                 || lower_seg.contains("os.walk")
                 || lower_seg.contains("glob.")
                 || inline_script_has_write_intent(&lower_seg);
-            let quoted_lits = extract_quoted_literals(seg);
+            let script_body = extract_inline_script_body(&cmd_base, &tokens);
+            let quoted_lits = extract_quoted_literals(&script_body);
             let path_like_lits: Vec<&str> = quoted_lits
                 .iter()
                 .map(String::as_str)
                 .filter(|s| {
-                    !matches!(*s, "r" | "w" | "a" | "rb" | "wb" | "r+" | "w+" | "a+" | "x" | "utf-8" | "utf8")
-                        && (s.contains('/') || s.contains('\\') || s.contains('.'))
+                    !matches!(
+                        *s,
+                        "r" | "w"
+                            | "a"
+                            | "rb"
+                            | "wb"
+                            | "r+"
+                            | "w+"
+                            | "a+"
+                            | "r+b"
+                            | "w+b"
+                            | "a+b"
+                            | "rb+"
+                            | "wb+"
+                            | "ab"
+                            | "ab+"
+                            | "xb"
+                            | "wt"
+                            | "at"
+                            | "xt"
+                            | "x"
+                            | "utf-8"
+                            | "utf8"
+                    ) && (s.contains('/') || s.contains('\\') || s.contains('.'))
                 })
                 .collect();
 

@@ -1769,6 +1769,7 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                 node: Node<'_>,
                 src: &[u8],
                 lang: &str,
+                suite_prefix: Option<&str>,
                 suite_skips: &[String],
                 seen: &mut HashSet<String>,
                 res: &mut FileTestExtraction,
@@ -1795,15 +1796,51 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         res.only_calls.push((line, callee.to_string()));
                     }
 
-                    // Handle describe.skip / test.describe.skip / xdescribe
-                    if matches!(callee, "describe.skip" | "test.describe.skip" | "xdescribe") {
+                    // Handle describe suites (normal, .only, .skip, .concurrent, xdescribe, fdescribe)
+                    // and propagate enclosing suite titles so identically named tests in distinct `describe` blocks do not collide.
+                    if matches!(
+                        callee,
+                        "describe"
+                            | "describe.only"
+                            | "describe.skip"
+                            | "describe.concurrent"
+                            | "test.describe"
+                            | "test.describe.only"
+                            | "test.describe.skip"
+                            | "xdescribe"
+                            | "fdescribe"
+                    ) {
                         let mut next_skips = suite_skips.to_vec();
-                        next_skips.push(callee.to_string());
-                        res.module_disable_markers.push((line, callee.to_string()));
+                        if matches!(callee, "describe.skip" | "test.describe.skip" | "xdescribe") {
+                            next_skips.push(callee.to_string());
+                            res.module_disable_markers.push((line, callee.to_string()));
+                        }
+                        let mut suite_title = String::new();
                         if let Some(args) = node.child_by_field_name("arguments") {
                             let mut c = args.walk();
-                            for ch in args.named_children(&mut c) {
-                                walk_js(ch, src, lang, &next_skips, seen, res);
+                            let named: Vec<Node<'_>> = args.named_children(&mut c).collect();
+                            if let Some(first) = named.first() {
+                                suite_title = node_text(*first, src)
+                                    .trim()
+                                    .trim_matches(['"', '\'', '`'])
+                                    .trim()
+                                    .to_string();
+                            }
+                            let next_prefix = match (suite_prefix, suite_title.is_empty()) {
+                                (Some(p), false) => Some(format!("{} > {}", p, suite_title)),
+                                (None, false) => Some(suite_title),
+                                (p, true) => p.map(ToString::to_string),
+                            };
+                            for ch in named {
+                                walk_js(
+                                    ch,
+                                    src,
+                                    lang,
+                                    next_prefix.as_deref(),
+                                    &next_skips,
+                                    seen,
+                                    res,
+                                );
                             }
                         }
                         return;
@@ -1854,6 +1891,8 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         }
                         let case_name = if title.is_empty() {
                             format!("case:line_{}", line)
+                        } else if let Some(sp) = suite_prefix {
+                            format!("case:{} > {}", sp, title)
                         } else {
                             format!("case:{}", title)
                         };
@@ -1919,10 +1958,10 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                 }
                 let mut c = node.walk();
                 for ch in node.named_children(&mut c) {
-                    walk_js(ch, src, lang, suite_skips, seen, res);
+                    walk_js(ch, src, lang, suite_prefix, suite_skips, seen, res);
                 }
             }
-            walk_js(root, src, lang, &[], &mut seen_names, &mut res);
+            walk_js(root, src, lang, None, &[], &mut seen_names, &mut res);
         }
         "go" => {
             let mut c = root.walk();
