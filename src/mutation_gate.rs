@@ -306,6 +306,7 @@ impl MicroMutationGate {
             None,
             false,
             true,
+            false,
         )
     }
 
@@ -321,6 +322,7 @@ impl MicroMutationGate {
         shared_sandbox: Option<&MutationSandbox>,
         rust_sandbox_warmed: bool,
         entry_trap_passed: bool,
+        read_only: bool,
     ) -> MutationGateResult {
         let Some(safe_source_rel) = sanitize_repo_relative_path(repo_path, source_file) else {
             return MutationGateResult {
@@ -808,16 +810,18 @@ impl MicroMutationGate {
                 .map(|f| f.source.as_str())
                 .unwrap_or(original_code.as_str());
             let target_ast_sha = normalized_ast_sha256(fn_src_slice, lang);
-            let _lesson_lock = RepoMutationLockGuard::acquire(repo_path);
-            let _ = GraphMemoryManager::pin_lesson_with_metadata(
-                repo_path,
-                target_id,
-                &reflexion.actionable_directive,
-                &reflexion.failure_mode,
-                &first_survived.mutation,
-                Some(test_target),
-                Some(&target_ast_sha),
-            );
+            if !read_only {
+                let _lesson_lock = RepoMutationLockGuard::acquire(repo_path);
+                let _ = GraphMemoryManager::pin_lesson_with_metadata(
+                    repo_path,
+                    target_id,
+                    &reflexion.actionable_directive,
+                    &reflexion.failure_mode,
+                    &first_survived.mutation,
+                    Some(test_target),
+                    Some(&target_ast_sha),
+                );
+            }
             causal_reflexion = Some(reflexion);
             if killed == 0 && infra_timeouts == 0 {
                 (
@@ -900,6 +904,29 @@ impl MicroMutationGate {
         mutation_check: bool,
         max_mutants: usize,
         pytest_args: Option<&str>,
+    ) -> VerifyProofResult {
+        Self::verify_proof_with_read_only(
+            repo_path,
+            target_id,
+            test_target,
+            source_file,
+            mutation_check,
+            max_mutants,
+            pytest_args,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_proof_with_read_only(
+        repo_path: &Path,
+        target_id: &str,
+        test_target: &str,
+        source_file: Option<&str>,
+        mutation_check: bool,
+        max_mutants: usize,
+        pytest_args: Option<&str>,
+        read_only: bool,
     ) -> VerifyProofResult {
         if let Some(explicit_src) = source_file
             && !explicit_src.trim().is_empty()
@@ -998,17 +1025,19 @@ impl MicroMutationGate {
             } else {
                 Some(resolved_source.as_str())
             };
-            crate::audit::record_audit_event(
-                repo_path,
-                "BASELINE_BUG_CAUGHT",
-                audit_file,
-                Some(target_id),
-                &err_msg,
-                Some(json!({
-                    "test_target": test_target,
-                    "returncode": code,
-                })),
-            );
+            if !read_only {
+                crate::audit::record_audit_event(
+                    repo_path,
+                    "BASELINE_BUG_CAUGHT",
+                    audit_file,
+                    Some(target_id),
+                    &err_msg,
+                    Some(json!({
+                        "test_target": test_target,
+                        "returncode": code,
+                    })),
+                );
+            }
             return VerifyProofResult {
                 status: "error".to_string(),
                 track: "rust_native".to_string(),
@@ -1369,6 +1398,7 @@ impl MicroMutationGate {
                 shared_sandbox.as_ref(),
                 rust_sandbox_warmed,
                 target_invoked,
+                read_only,
             );
             proof_grade = m_res.proof_grade.clone();
             no_mutants_gate_status = Some(m_res.mutation_gate_status.clone());
@@ -1430,7 +1460,7 @@ impl MicroMutationGate {
         };
 
         let norm_src = crate::config::normalize_rel_path(&resolved_source);
-        if proof_status == "pass" {
+        if !read_only && proof_status == "pass" {
             let _ledger_lock = RepoMutationLockGuard::acquire(repo_path);
             let fn_src_slice = matched
                 .map(|f| f.source.as_str())
@@ -1513,21 +1543,23 @@ impl MicroMutationGate {
             .as_ref()
             .map(|m| (m.mutants_killed, m.mutants_total, m.mutation_score))
             .unwrap_or((0, 0, None));
-        crate::audit::record_audit_event(
-            repo_path,
-            "MUTATION_PROOF_RECORDED",
-            Some(&norm_src),
-            Some(target_id),
-            msg.lines().next().unwrap_or(&proof_grade),
-            Some(json!({
-                "proof_grade": proof_grade,
-                "proof_status": proof_status,
-                "mutants_killed": audit_killed,
-                "mutants_total": audit_total,
-                "mutation_score": audit_score,
-                "test_target": test_target,
-            })),
-        );
+        if !read_only {
+            crate::audit::record_audit_event(
+                repo_path,
+                "MUTATION_PROOF_RECORDED",
+                Some(&norm_src),
+                Some(target_id),
+                msg.lines().next().unwrap_or(&proof_grade),
+                Some(json!({
+                    "proof_grade": proof_grade,
+                    "proof_status": proof_status,
+                    "mutants_killed": audit_killed,
+                    "mutants_total": audit_total,
+                    "mutation_score": audit_score,
+                    "test_target": test_target,
+                })),
+            );
+        }
 
         VerifyProofResult {
             status: if proof_status == "pass" {

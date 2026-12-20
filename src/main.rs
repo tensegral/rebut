@@ -21,6 +21,9 @@ use rebut::hooks::{install_ci_workflow, install_hooks, run_hook_event};
 use rebut::mcp::serve_mcp_stdio;
 use rebut::memory_cls::GraphMemoryManager;
 use rebut::mutation_gate::MicroMutationGate;
+use rebut::pr_gate::{
+    PrGateOptions, format_github_annotations, run_pr_gate, write_pr_gate_outputs,
+};
 use rebut::skill_graph::{
     add_skill_to_graph, bind_skill_with_symbol, catalog_global_skills,
     create_micro_skill_with_symbol, inspect_skills_for_target, list_all_skills_json,
@@ -281,6 +284,43 @@ enum Commands {
         json: bool,
         #[command(subcommand)]
         sub: Option<DoctorSubcommands>,
+    },
+    /// Run Day-1 Zero-Config PR Gate (hunk-scoped anti-tamper + CodeGuard + optional Layer-2 mutation testing)
+    PrGate {
+        /// Base git ref to diff against (e.g. `main`, `origin/main`, or PR base SHA)
+        #[arg(long)]
+        base: String,
+        /// Head git ref to evaluate (defaults to `HEAD`)
+        #[arg(long, default_value = "HEAD")]
+        head: String,
+        #[arg(long, alias = "repo", default_value = ".")]
+        path: String,
+        /// Opt-in Layer-2 glob(s) of source paths eligible for hunk-scoped AST mutation testing
+        #[arg(long, value_delimiter = ',')]
+        mutate_paths: Vec<String>,
+        /// Max changed functions to mutate in Layer-2 mode
+        #[arg(long, default_value_t = 10)]
+        max_targets: usize,
+        /// Max viable AST mutants per target in Layer-2 mode
+        #[arg(long, default_value_t = 8)]
+        max_mutants: usize,
+        /// Wall-clock budget in seconds for Layer-2 mutation testing
+        #[arg(long, default_value_t = 180)]
+        mutation_budget_secs: u64,
+        /// Promote NO_MATCHING_TEST_FOUND from warning to error in Layer-2 mode
+        #[arg(long)]
+        require_tests: bool,
+        /// Write machine-readable JSON report to this path (written even on exit code 2)
+        #[arg(long)]
+        out_json: Option<String>,
+        /// Write idempotent Markdown PR comment / Job Summary to this path (written even on exit code 2)
+        #[arg(long)]
+        out_markdown: Option<String>,
+        /// Emit GitHub Actions `::error` / `::warning` workflow annotations (capped 10/10)
+        #[arg(long)]
+        github_annotations: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Query and report governance telemetry from audit_events.jsonl
     Audit {
@@ -1361,6 +1401,48 @@ fn execute_command(cmd: Commands) {
                         std::process::exit(1);
                     }
                 }
+            }
+        }
+        Commands::PrGate {
+            base,
+            head,
+            path,
+            mutate_paths,
+            max_targets,
+            max_mutants,
+            mutation_budget_secs,
+            require_tests,
+            out_json,
+            out_markdown,
+            github_annotations,
+            json: _,
+        } => {
+            let repo = Path::new(&path);
+            let opts = PrGateOptions {
+                base,
+                head,
+                mutate_paths,
+                max_targets,
+                max_mutants,
+                mutation_budget_secs,
+                require_tests,
+            };
+            let report = run_pr_gate(repo, &opts);
+            if let Err(err) =
+                write_pr_gate_outputs(&report, out_json.as_deref(), out_markdown.as_deref())
+            {
+                eprintln!("rebut pr-gate output error: {}", err);
+                print_json(&report);
+                std::process::exit(2);
+            }
+            if github_annotations {
+                for ann in format_github_annotations(&report) {
+                    println!("{}", ann);
+                }
+            }
+            print_json(&report);
+            if report.exit_code != 0 {
+                std::process::exit(report.exit_code);
             }
         }
         Commands::Audit { sub } => match sub {

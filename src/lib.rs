@@ -15,6 +15,7 @@ pub mod memory_cls;
 pub mod models;
 pub mod mutation_gate;
 pub mod oracle;
+pub mod pr_gate;
 pub mod skill_graph;
 pub mod spec_manager;
 pub mod test_graph;

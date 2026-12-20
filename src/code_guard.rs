@@ -16,7 +16,8 @@ use crate::oracle::{
 use crate::skill_graph::contains_word_ci;
 use crate::spec_manager::load_module_spec;
 use regex::Regex;
-use rules::{check_ast_rules, is_excluded_non_prod_file, is_line_suppressed};
+pub(crate) use rules::is_excluded_non_prod_file;
+use rules::{check_ast_rules, is_line_suppressed};
 use signature::{
     CallerRepoFile, check_caller_signature_breakages, check_signature_against_spec,
     collect_caller_repo_files,
