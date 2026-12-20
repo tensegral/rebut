@@ -75,18 +75,6 @@ jobs:
           sha256sum rebut-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Prune superseded GitHub Releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ACTIVE_TAGS=$(gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags" --paginate --jq '.[].ref | sub("^refs/tags/"; "")' || true)
-          for rel_tag in $(gh release list --limit 100 --json tagName --jq '.[].tagName'); do
-            if [ "$rel_tag" = "${GITHUB_REF_NAME}" ] || ! printf '%s\n' "$ACTIVE_TAGS" | grep -Fxq "$rel_tag"; then
-              echo "Removing superseded release: $rel_tag"
-              gh release delete "$rel_tag" --yes || true
-            fi
-          done
-
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
