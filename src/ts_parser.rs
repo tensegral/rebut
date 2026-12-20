@@ -1,11 +1,158 @@
 use crate::ast_graph::{
-    ParsedFileSummary, extract_brace_docstring, is_brace_language_source,
-    strip_python_string_prefix,
+    ParsedFileSummary, is_brace_language_source, strip_python_string_prefix,
 };
 use crate::models::FunctionSpan;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
 use tree_sitter::{Language, Node, Parser};
+
+thread_local! {
+    static TS_PARSER: RefCell<Parser> = RefCell::new(Parser::new());
+}
+
+struct ParserResetGuard<'a>(&'a mut Parser);
+
+impl Drop for ParserResetGuard<'_> {
+    fn drop(&mut self) {
+        self.0.reset();
+        let _ = self.0.set_included_ranges(&[]);
+    }
+}
+
+/// Runs `f` with a reusable thread-local Tree-sitter [`Parser`] configured for `language`.
+///
+/// The parser's state and included ranges are reset on entry and exit (including on panic)
+/// so switching languages or recovering from halted parses never leaks stale state across calls.
+/// If invoked re-entrantly on the same thread, falls back to a temporary [`Parser`].
+pub fn with_ts_parser<F, R>(language: &Language, f: F) -> Option<R>
+where
+    F: FnOnce(&mut Parser) -> R,
+{
+    TS_PARSER.with(|cell| {
+        if let Ok(mut parser) = cell.try_borrow_mut() {
+            parser.reset();
+            let _ = parser.set_included_ranges(&[]);
+            parser.set_language(language).ok()?;
+            let guard = ParserResetGuard(&mut parser);
+            Some(f(guard.0))
+        } else {
+            let mut parser = Parser::new();
+            parser.set_language(language).ok()?;
+            Some(f(&mut parser))
+        }
+    })
+}
+
+/// Extracts contiguous doc comments (`///`, `//!`, `//`, `/** ... */`, `/* ... */`) immediately
+/// preceding `sig_start_idx` in brace-delimited languages, skipping intermediate attributes/annotations.
+pub fn extract_brace_docstring(lines: &[&str], sig_start_idx: usize) -> String {
+    let mut cursor = sig_start_idx;
+
+    // Skip single-line or multi-line attributes/decorators (`#[...]`, `@...`, `[[...]]`, `[...]`)
+    while cursor > 0 {
+        let prev = lines[cursor - 1].trim();
+        if prev.starts_with("#[")
+            || prev.starts_with('@')
+            || prev.starts_with("[[")
+            || (prev.starts_with('[') && prev.ends_with(']') && !prev.starts_with("/*"))
+        {
+            cursor -= 1;
+            continue;
+        }
+        if (prev.ends_with(")]") || prev.ends_with(']'))
+            && !prev.starts_with("//")
+            && !prev.ends_with("*/")
+        {
+            let min_attr = cursor.saturating_sub(10);
+            let mut probe = cursor - 1;
+            let mut attr_start = None;
+            while probe >= min_attr {
+                let pt = lines[probe].trim();
+                if pt.starts_with("#[") || pt.starts_with("[[") || pt.starts_with('[') {
+                    attr_start = Some(probe);
+                    break;
+                }
+                if pt.ends_with(';') || pt.ends_with('{') || pt.ends_with('}') || probe == 0 {
+                    break;
+                }
+                probe -= 1;
+            }
+            if let Some(a_start) = attr_start {
+                cursor = a_start;
+                continue;
+            }
+        }
+        break;
+    }
+
+    if cursor == 0 {
+        return String::new();
+    }
+
+    let top_prev = lines[cursor - 1].trim();
+    if top_prev.starts_with("//") {
+        let mut rev_lines = Vec::new();
+        let mut i = cursor;
+        while i > 0 {
+            let t = lines[i - 1].trim();
+            if let Some(rest) = t
+                .strip_prefix("///")
+                .or_else(|| t.strip_prefix("//!"))
+                .or_else(|| t.strip_prefix("//"))
+            {
+                let cleaned = rest
+                    .trim()
+                    .replace("<summary>", "")
+                    .replace("</summary>", "");
+                let cleaned_trim = cleaned.trim();
+                if !cleaned_trim.is_empty() {
+                    rev_lines.push(cleaned_trim.to_string());
+                }
+                i -= 1;
+            } else {
+                break;
+            }
+        }
+        rev_lines.reverse();
+        return rev_lines.join(" ");
+    }
+
+    if top_prev.ends_with("*/") {
+        let min_i = cursor.saturating_sub(60);
+        let mut i = cursor;
+        let mut block_start = None;
+        while i > min_i {
+            i -= 1;
+            if lines[i].contains("/*") {
+                block_start = Some(i);
+                break;
+            }
+        }
+        if let Some(b_start) = block_start
+            && lines[b_start].trim().starts_with("/*")
+        {
+            let mut parts = Vec::new();
+            for &b_line in &lines[b_start..cursor] {
+                let mut s = b_line.trim();
+                if let Some(pos) = s.find("/*") {
+                    s = &s[pos + 2..];
+                    s = s.trim_start_matches('*');
+                }
+                if let Some(end_pos) = s.rfind("*/") {
+                    s = &s[..end_pos];
+                }
+                s = s.trim().trim_start_matches('*').trim();
+                if !s.is_empty() {
+                    parts.push(s.to_string());
+                }
+            }
+            return parts.join(" ");
+        }
+    }
+
+    String::new()
+}
 
 /// Selects the matching Tree-sitter grammar and canonical grammar tag for a file path or language hint.
 pub fn select_ts_language(rel_path: &str, lang: &str) -> Option<(Language, &'static str)> {
@@ -20,7 +167,12 @@ pub fn select_ts_language(rel_path: &str, lang: &str) -> Option<(Language, &'sta
             "rs" => return Some((tree_sitter_rust::LANGUAGE.into(), "rust")),
             "go" => return Some((tree_sitter_go::LANGUAGE.into(), "go")),
             "tsx" => return Some((tree_sitter_typescript::LANGUAGE_TSX.into(), "tsx")),
-            "ts" => return Some((tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), "typescript")),
+            "ts" | "mts" | "cts" => {
+                return Some((
+                    tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
+                    "typescript",
+                ));
+            }
             "js" | "jsx" | "mjs" | "cjs" => {
                 return Some((tree_sitter_javascript::LANGUAGE.into(), "javascript"));
             }
@@ -39,14 +191,14 @@ pub fn select_ts_language(rel_path: &str, lang: &str) -> Option<(Language, &'sta
         "rust" | "rs" => Some((tree_sitter_rust::LANGUAGE.into(), "rust")),
         "go" => Some((tree_sitter_go::LANGUAGE.into(), "go")),
         "tsx" => Some((tree_sitter_typescript::LANGUAGE_TSX.into(), "tsx")),
-        "typescript" | "ts" => {
+        "typescript" | "ts" | "mts" | "cts" => {
             Some((tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(), "typescript"))
         }
         "javascript" | "js" | "jsx" | "mjs" | "cjs" => {
             Some((tree_sitter_javascript::LANGUAGE.into(), "javascript"))
         }
         "c" => Some((tree_sitter_c::LANGUAGE.into(), "c")),
-        "cpp" | "cc" | "c++" => Some((tree_sitter_cpp::LANGUAGE.into(), "cpp")),
+        "cpp" | "cc" | "cxx" | "c++" => Some((tree_sitter_cpp::LANGUAGE.into(), "cpp")),
         "java" => Some((tree_sitter_java::LANGUAGE.into(), "java")),
         "csharp" | "cs" | "c#" => Some((tree_sitter_c_sharp::LANGUAGE.into(), "csharp")),
         _ => None,
@@ -2211,9 +2363,7 @@ pub fn parse_file_with_treesitter(
     lang: &str,
 ) -> Option<ParsedFileSummary> {
     let (ts_lang, grammar_tag) = select_ts_language(rel_path, lang)?;
-    let mut parser = Parser::new();
-    parser.set_language(&ts_lang).ok()?;
-    let tree = parser.parse(content, None)?;
+    let tree = with_ts_parser(&ts_lang, |parser| parser.parse(content, None)).flatten()?;
     let lines: Vec<&str> = content.lines().collect();
     let line_starts = compute_line_starts(content);
 
@@ -2374,9 +2524,7 @@ pub fn build_ast_masked_byte_flags(
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| infer_brace_ts_language_from_source(content));
     let (ts_lang, _) = select_ts_language(rel_path.unwrap_or(""), inferred_lang)?;
-    let mut parser = Parser::new();
-    parser.set_language(&ts_lang).ok()?;
-    let tree = parser.parse(content, None)?;
+    let tree = with_ts_parser(&ts_lang, |parser| parser.parse(content, None)).flatten()?;
     let mut flags = vec![false; content.len()];
     mark_non_executable_ast_nodes(tree.root_node(), &mut flags);
     Some(flags)
