@@ -433,6 +433,7 @@ def test_titanium_transfer():
     assert execute_transfer(100, 30) == 70
     assert execute_transfer(50, 50) == 0
     assert execute_transfer(50, 51) == -1
+    assert execute_transfer(50, 60) == -1
     with pytest.raises(ValueError):
         execute_transfer(None, 10)
     with pytest.raises(ValueError):
@@ -672,12 +673,11 @@ fn test_dos_oversized_file_and_comment_string_mutation_immunity() {
     return "ERR"
 "#;
     let mutants = MicroMutationGate::collect_mutants_for_target(tricky_code, 1, 6, 10);
-    assert_eq!(
-        mutants.len(),
-        1,
-        "Only the real `if code == 200:` line should be mutated, never string literals or comments"
+    assert!(
+        !mutants.is_empty() && mutants.iter().all(|m| m.line == 3),
+        "Only the real `if code == 200:` line should be mutated, never string literals or comments: {:?}",
+        mutants
     );
-    assert_eq!(mutants[0].line, 3);
 
     // 3. Test file that only mentions target inside a comment or in `def test_<target>` must get grade NONE
     fs::write(repo_root.join("src/status.py"), tricky_code).unwrap();
@@ -757,7 +757,7 @@ score <= 0
         !mutants.iter().any(|m| m.line == 8),
         "`True` inside identifier `isTrueCandidate` or `assertTrueHelper` must never be mutated"
     );
-    assert!(mutants.iter().any(|m| m.line == 9 && m.mutation.contains("GtE -> Lt")));
+    assert!(mutants.iter().any(|m| m.line == 9 && m.mutation.contains("GtE -> Gt")));
     assert!(mutants.iter().any(|m| m.line == 11 && m.mutation.contains("False -> True")));
 }
 
@@ -905,13 +905,11 @@ pub fn authorize_charge(amount: i32) -> bool {
 
     let mutants =
         MicroMutationGate::collect_mutants_for_target(rs_code, fn_span.start, fn_span.end, 10);
-    assert_eq!(
-        mutants.len(),
-        2,
-        "Operators inside multi-line `/* ... */` comments must never be mutated (only executable lines 11 and 12)"
+    assert!(
+        mutants.len() >= 2 && mutants.iter().all(|m| m.line == 11 || m.line == 12),
+        "Operators inside multi-line `/* ... */` comments must never be mutated (only executable lines 11 and 12): {:?}",
+        mutants
     );
-    assert_eq!(mutants[0].line, 11);
-    assert_eq!(mutants[1].line, 12);
 }
 
 #[test]
@@ -994,12 +992,11 @@ def after_oneliner(y: int) -> int:
         parse_tag_fn.end,
         10,
     );
-    assert_eq!(
-        mutants.len(),
-        1,
-        "Inner one-liner `def inner_identity` must not block mutation of subsequent lines, and triple-quoted strings with inner quotes must not be mutated"
+    assert!(
+        !mutants.is_empty() && mutants.iter().all(|m| m.line == 5),
+        "Inner one-liner `def inner_identity` must not block mutation of subsequent lines, and triple-quoted strings with inner quotes must not be mutated: {:?}",
+        mutants
     );
-    assert_eq!(mutants[0].line, 5);
 
     let clamp_fn = parsed
         .functions
@@ -2571,6 +2568,7 @@ def test_end_to_end_checkout_slice():
         api_checkout(conn, json.dumps({"user_id": "u_42", "subtotal_cents": 1500, "fee_cents": 250}))
     )
     assert resp == {"order_id": 1, "status": "created"}
+    assert not conn.in_transaction
     row = conn.execute("SELECT user_id, total_cents FROM orders WHERE id = 1").fetchone()
     assert row == ("u_42", 1750)
 
@@ -3534,7 +3532,7 @@ fn test_java_flat_src_slice_sourcepath_and_context_config_audit() {
         if (points < 100) {
             return 0;
         }
-        int raw = (points / 100) * 125;
+        int raw = (points * 125) / 100;
         int cap = (subtotalCents * 30) / 100;
         return raw > cap ? cap : raw;
     }
@@ -4397,7 +4395,7 @@ fn test_lifecycle_hooks_cold_bounce_spec_before_code_auto_skill_edge_and_stop_ga
     // Pre-existing sibling function on disk before editing calc_payout
     fs::write(
         root.join("src/billing/payout.py"),
-        "def format_label(x: int) -> str:\n    return str(x)\n",
+        "def format_label(x: int) -> str:\n    return str(abs(x))\n",
     )
     .unwrap();
 
@@ -4407,7 +4405,7 @@ fn test_lifecycle_hooks_cold_bounce_spec_before_code_auto_skill_edge_and_stop_ga
     assert_eq!(r1.exit_code, 0);
 
     // 2. Cold Write to src/billing/payout.py -> blocked once with ColdWriteBounce
-    let code_body = "def format_label(x: int) -> str:\n    return str(x)\n\ndef calc_payout(x: int) -> int:\n    if x >= 10:\n        return x * 2\n    return 0\n";
+    let code_body = "def format_label(x: int) -> str:\n    return str(abs(x))\n\ndef calc_payout(x: int) -> int:\n    if x >= 10:\n        return x * 2\n    return 0\n";
     let write_code_payload = serde_json::json!({
         "tool_name": "Write",
         "tool_input": { "file_path": "src/billing/payout.py", "content": code_body }
@@ -4536,7 +4534,7 @@ fn test_lifecycle_hooks_cold_bounce_spec_before_code_auto_skill_edge_and_stop_ga
 
     fs::write(
         root.join("tests/test_payout.py"),
-        "from src.billing.payout import format_label, calc_payout\n\ndef test_calc():\n    assert format_label(5) == '5'\n    assert calc_payout(10) == 20\n    assert calc_payout(9) == 0\n",
+        "from src.billing.payout import format_label, calc_payout\n\ndef test_calc():\n    assert format_label(-5) == '5'\n    assert format_label(5) == '5'\n    assert calc_payout(10) == 20\n    assert calc_payout(9) == 0\n",
     )
     .unwrap();
     let proof_fmt = MicroMutationGate::verify_proof(
@@ -5085,6 +5083,7 @@ def test_calc_rebate():
     assert calc_rebate(20000, "gold") == 3000
     assert calc_rebate(10000, "gold") == 1500
     assert calc_rebate(9999, "gold") == 0
+    assert calc_rebate(0, "gold") == 0
     assert calc_rebate(20000, "silver") == 0
     with pytest.raises(ValueError):
         calc_rebate(-1, "gold")
@@ -6388,7 +6387,7 @@ fn test_p0_1_role_gated_stop_hook_and_architect_allowlist() {
     fs::write(root.join("src/billing/pay.py"), src_code).unwrap();
     fs::write(
         root.join("tests/test_pay.py"),
-        "from src.billing.pay import charge\n\ndef test_charge():\n    assert charge(0) == 0\n    assert charge(5) == 10\n",
+        "from src.billing.pay import charge\n\ndef test_charge():\n    assert charge(-1) == 0\n    assert charge(0) == 0\n    assert charge(5) == 10\n",
     )
     .unwrap();
 
@@ -6525,7 +6524,7 @@ fn test_p0_1_role_gated_stop_hook_and_architect_allowlist() {
     // Restore real test
     fs::write(
         root.join("tests/test_pay.py"),
-        "from src.billing.pay import charge\n\ndef test_charge():\n    assert charge(0) == 0\n    assert charge(5) == 10\n",
+        "from src.billing.pay import charge\n\ndef test_charge():\n    assert charge(-1) == 0\n    assert charge(0) == 0\n    assert charge(5) == 10\n",
     )
     .unwrap();
 
@@ -6700,6 +6699,9 @@ def test_create_item_endpoint():
     good = client.post("/items", json={"price": 10})
     assert good["status"] == 201
     assert good["ok"] is True
+    edge = client.post("/items", json={"price": 1})
+    assert edge["status"] == 201
+    assert edge["ok"] is True
 "#,
     )
     .unwrap();
@@ -6759,6 +6761,7 @@ def test_calc_discount():
     assert calc_discount(99) == 99
 
 def test_calc_tax():
+    assert calc_tax(-10) == 0
     assert calc_tax(0) == 0
     assert calc_tax(100) == 10
 "#;
@@ -6886,6 +6889,7 @@ def test_calc_discount():
     assert calc_discount(99) == 99
 
 def test_calc_tax():
+    assert calc_tax(-10) == 0
     assert calc_tax(0) == 0
     assert calc_tax(100) == 10
 "#;
@@ -7004,7 +7008,7 @@ fn test_p0_4_rebut_state_dir_isolation_per_seat_and_locking() {
     .unwrap();
     fs::write(
         repo.join("tests/test_math.py"),
-        "from src.math import double_pos\n\ndef test_double_pos():\n    assert double_pos(0) == 0\n    assert double_pos(4) == 8\n",
+        "from src.math import double_pos\n\ndef test_double_pos():\n    assert double_pos(-1) == 0\n    assert double_pos(0) == 0\n    assert double_pos(4) == 8\n",
     )
     .unwrap();
 
@@ -7259,7 +7263,7 @@ def multi_op(x: int) -> int:
     assert_eq!(up_s["status"], "success", "{}", up_s);
     fs::write(
         root.join("tests/test_partial_silver.py"),
-        "from src.billing.silver_one import calc_silver\n\ndef test_partial():\n    assert calc_silver(5, 2) == 2\n",
+        "from src.billing.silver_one import calc_silver\n\ndef test_partial():\n    assert calc_silver(12, 2) == 17\n    assert calc_silver(5, 2) == 2\n",
     )
     .unwrap();
     let s1 = MicroMutationGate::verify_proof(
@@ -7360,7 +7364,7 @@ def multi_op(x: int) -> int:
     assert_eq!(up_s80["status"], "success", "{}", up_s80);
     fs::write(
         root2.join("tests/test_high_silver.py"),
-        "from src.billing.high_silver import score_tier\n\ndef test_high_silver():\n    assert score_tier(11) == 12\n    assert score_tier(5) == 7\n",
+        "from src.billing.high_silver import score_tier\n\ndef test_high_silver():\n    assert score_tier(11) == 12\n    assert score_tier(5) == 7\n    assert score_tier(0) == 0\n",
     )
     .unwrap();
     let s80 = MicroMutationGate::verify_proof(
