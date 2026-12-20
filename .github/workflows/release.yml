@@ -16,7 +16,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify tag matches Cargo.toml, .skills.json, SKILL.md, and _rust_bridge.py
+      - name: Verify tag matches Cargo.toml, plugin manifests, .skills.json, SKILL.md, and _rust_bridge.py
         env:
           TAG_NAME: ${{ github.ref_name }}
         run: |
@@ -38,6 +38,13 @@ jobs:
           skills_json = json.loads(Path(".skills.json").read_text(encoding="utf-8"))
           skills_ver = skills_json["skills"][0]["version"]
 
+          plugin_ver = json.loads(Path("plugin.json").read_text(encoding="utf-8"))["version"]
+          claude_plugin_ver = json.loads(Path(".claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+          claude_mkt = json.loads(Path(".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+          claude_mkt_ver = claude_mkt["version"]
+          claude_mkt_entry_ver = claude_mkt["plugins"][0]["version"]
+          cursor_plugin_ver = json.loads(Path(".cursor-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+
           skill_md = Path("skills/rebut/SKILL.md").read_text(encoding="utf-8")
           m_md = re.search(r"(?m)^version:\s*([^\s#]+)\s*$", skill_md)
           skill_md_ver = m_md.group(1).strip("'\"") if m_md else ""
@@ -50,6 +57,11 @@ jobs:
               "tag": expected,
               "Cargo.toml": cargo_ver,
               ".skills.json": skills_ver,
+              "plugin.json": plugin_ver,
+              ".claude-plugin/plugin.json": claude_plugin_ver,
+              ".claude-plugin/marketplace.json": claude_mkt_ver,
+              ".claude-plugin/marketplace.json[0]": claude_mkt_entry_ver,
+              ".cursor-plugin/plugin.json": cursor_plugin_ver,
               "skills/rebut/SKILL.md": skill_md_ver,
               "skills/rebut/scripts/_rust_bridge.py": bridge_ver,
           }

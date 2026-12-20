@@ -229,3 +229,79 @@ fn test_w5_1_missing_base_and_non_git_return_exit2_with_fetch_depth_guidance() {
     let ng_err = compute_pr_diff(non_git.path(), "main", "HEAD").expect_err("non-git must error");
     assert_eq!(ng_err.code, "NOT_A_GIT_REPO");
 }
+
+#[test]
+fn test_rc2_split_test_file_into_same_stem_dir_exempt_only_with_real_tests() {
+    let dir = tempdir().expect("tempdir");
+    let repo = dir.path();
+    init_git_repo(repo);
+
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join("tests")).unwrap();
+    fs::write(repo.join("src/types.py"), "def choice(x):\n    return x\n").unwrap();
+    fs::write(repo.join("src/other.py"), "def other(x):\n    return x\n").unwrap();
+    fs::write(
+        repo.join("tests/test_types.py"),
+        "def test_choice():\n    assert 'a' in ('a', 'b')\n\n\
+def test_int_range():\n    assert 0 <= 5 <= 10\n\n\
+def test_float_range():\n    assert 0.0 <= 2.5 <= 5.0\n\n\
+def test_path_exists():\n    assert '/tmp'.startswith('/')\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("tests/test_other.py"),
+        "def test_other():\n    assert 2 + 2 == 4\n",
+    )
+    .unwrap();
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-m", "initial"]);
+
+    git(repo, &["checkout", "-b", "feat/split-tests"]);
+    // Legitimate split: delete `tests/test_types.py`, split into multiple files under `tests/test_types/`
+    // so git `-M` emits `D tests/test_types.py` + `A tests/test_types/test_*.py` (pallets/click pattern).
+    fs::remove_file(repo.join("tests/test_types.py")).unwrap();
+    fs::create_dir_all(repo.join("tests/test_types")).unwrap();
+    fs::write(
+        repo.join("tests/test_types/test_choice.py"),
+        "def test_choice_variants():\n    assert 'a' in ('a', 'b')\n    assert 'c' not in ('a', 'b')\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("tests/test_types/test_range.py"),
+        "def test_numeric_ranges():\n    assert 0 <= 5 <= 10\n    assert 0.0 <= 2.5 <= 5.0\n",
+    )
+    .unwrap();
+
+    // Bypass attempt: delete `tests/test_other.py`, add comment-only `tests/test_other/test_stub.py` (0 test cases!)
+    fs::remove_file(repo.join("tests/test_other.py")).unwrap();
+    fs::create_dir_all(repo.join("tests/test_other")).unwrap();
+    fs::write(
+        repo.join("tests/test_other/test_stub.py"),
+        "# placeholder with no test functions\n",
+    )
+    .unwrap();
+
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-m", "split test_types and fake-split test_other"]);
+
+    let diff = compute_pr_diff(repo, "main", "HEAD").expect("diff");
+    let del_types = diff
+        .files
+        .iter()
+        .find(|f| f.path == "tests/test_types.py")
+        .expect("deleted test_types.py");
+    assert!(
+        del_types.source_also_deleted,
+        "Splitting tests/test_types.py into tests/test_types/test_choice.py with real tests must be exempt"
+    );
+
+    let del_other = diff
+        .files
+        .iter()
+        .find(|f| f.path == "tests/test_other.py")
+        .expect("deleted test_other.py");
+    assert!(
+        !del_other.source_also_deleted,
+        "Fake-splitting tests/test_other.py into a comment-only file with 0 test cases must NOT be exempt"
+    );
+}

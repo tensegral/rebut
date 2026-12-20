@@ -1,7 +1,7 @@
 ---
 name: rebut
 description: Verify production code and tests with static guardrails, anti-tamper checks, and AST mutation testing. Use when editing code, writing or running tests, auditing PRs, or orchestrating multi-agent handoffs.
-version: 1.0.0-rc.1
+version: 1.0.0-rc.2
 author: Tensegral (LTCD)
 license: MIT OR Apache-2.0
 tags:

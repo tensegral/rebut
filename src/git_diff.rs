@@ -573,6 +573,7 @@ pub fn compute_pr_diff(
     };
     let mut deleted_source_paths: HashSet<String> = HashSet::new();
     let mut deleted_source_stems: HashSet<(&'static str, String)> = HashSet::new();
+    let mut added_nonempty_test_paths: Vec<String> = Vec::new();
     for (st, p, _) in &status_records {
         if st == "D" && is_supported_code_file(p) {
             deleted_source_paths.insert(p.clone());
@@ -580,6 +581,14 @@ pub fn compute_pr_diff(
             if !s.is_empty() {
                 deleted_source_stems.insert((lang_family(p), s));
             }
+        }
+        if st == "A"
+            && is_discoverable_test_file(p)
+            && numstat_map
+                .get(p)
+                .is_some_and(|(is_bin, added, _)| !is_bin && *added > 0)
+        {
+            added_nonempty_test_paths.push(p.clone());
         }
     }
     let test_graph_store = crate::test_graph::load_test_graph_store(repo_path);
@@ -626,7 +635,24 @@ pub fn compute_pr_diff(
                 normalize_rel_path(&b.test_file) == path
                     && deleted_source_paths.contains(&normalize_rel_path(&b.source_file))
             });
-            stem_match || binding_match
+            // Exempt splitting a test file `<dir>/<stem>.<ext>` into a same-stem test directory
+            // `<dir>/<stem>/*` in the same PR, ONLY when at least one added file under `<dir>/<stem>/`
+            // contains at least one real AST-parsed test case (blocks empty/comment-only bypasses).
+            let split_dir_prefix = path
+                .to_ascii_lowercase()
+                .rsplit_once('.')
+                .map(|(stem, _)| format!("{}/", stem))
+                .unwrap_or_default();
+            let split_into_dir_match = !split_dir_prefix.is_empty()
+                && added_nonempty_test_paths.iter().any(|ap| {
+                    if !ap.to_ascii_lowercase().starts_with(&split_dir_prefix) {
+                        return false;
+                    }
+                    git_show_file_at_ref(repo_path, &head_sha, ap).is_some_and(|content| {
+                        !crate::test_integrity::extract_test_cases(&content, ap).is_empty()
+                    })
+                });
+            stem_match || binding_match || split_into_dir_match
         } else {
             false
         };

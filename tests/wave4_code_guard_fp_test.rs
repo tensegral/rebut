@@ -620,3 +620,89 @@ fn test_w4_4_audit_round1_m6_m7_m8_hardening() {
         scoped_call.violations
     );
 }
+
+#[test]
+fn test_rc2_named_function_expression_not_flagged_as_caller_signature_breakage() {
+    let dir = tempdir().expect("tempdir");
+    let repo = dir.path();
+    fs::create_dir_all(repo.join("src")).unwrap();
+
+    // Callee exports 1-arg `_parse` and `_parseAsync` (colinhacks/zod pattern)
+    fs::write(
+        repo.join("src/parse_core.ts"),
+        "export function _parse(ctx: unknown) { return ctx; }\nexport async function _parseAsync(ctx: unknown) { return ctx; }\n",
+    )
+    .unwrap();
+
+    // Caller imports them and defines named function expressions `parse: function _parse(data, params)`
+    // AND `parseAsync: async function _parseAsync(data, params)` — NOT calls!
+    fs::write(
+        repo.join("src/schemas.ts"),
+        "import { _parse, _parseAsync } from './parse_core';\n\
+export const api = {\n\
+  parse: function _parse(data: unknown, params: unknown) {\n\
+    return [data, params];\n\
+  },\n\
+  parseAsync: async function _parseAsync(data: unknown, params: unknown) {\n\
+    return [data, params];\n\
+  },\n\
+  ok(x: unknown) {\n\
+    return _parse(x);\n\
+  },\n\
+};\n",
+    )
+    .unwrap();
+
+    let clean_rep = check_code_files_with_options(
+        repo,
+        &["src/parse_core.ts".into()],
+        &CheckCodeOptions {
+            read_only: true,
+            changed_lines: None,
+        },
+    );
+    assert!(
+        !clean_rep
+            .violations
+            .iter()
+            .any(|v| v.rule_id == "CALLER_SIGNATURE_BREAKAGE"),
+        "Named function expressions must NOT trigger CALLER_SIGNATURE_BREAKAGE: {:?}",
+        clean_rep.violations
+    );
+
+    // An actual mismatched call `_parse(a, b)` MUST still trigger CALLER_SIGNATURE_BREAKAGE!
+    fs::write(
+        repo.join("src/schemas.ts"),
+        "import { _parse } from './parse_core';\n\
+export const api = {\n\
+  parse: function _parse(data: unknown, params: unknown) {\n\
+    return [data, params];\n\
+  },\n\
+  broken(a: unknown, b: unknown) {\n\
+    return _parse(a, b);\n\
+  },\n\
+};\n",
+    )
+    .unwrap();
+
+    let broken_rep = check_code_files_with_options(
+        repo,
+        &["src/parse_core.ts".into()],
+        &CheckCodeOptions {
+            read_only: true,
+            changed_lines: None,
+        },
+    );
+    let broken_lines: Vec<Option<usize>> = broken_rep
+        .violations
+        .iter()
+        .filter(|v| v.rule_id == "CALLER_SIGNATURE_BREAKAGE")
+        .map(|v| v.line)
+        .collect();
+    assert_eq!(
+        broken_lines,
+        vec![Some(7)],
+        "Only the real broken call on line 7 (not line 3 named function expression) must fire: {:?}",
+        broken_rep.violations
+    );
+}

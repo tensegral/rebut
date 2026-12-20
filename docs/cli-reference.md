@@ -1,4 +1,4 @@
-# Rebut CLI Reference (`rebut` v1.0.0-rc.1)
+# Rebut CLI Reference (`rebut` v1.0.0-rc.2)
 
 `rebut` provides AST/call-graph indexing, 8-field Spec snapshots, function-level Skill-in-Graph routing, static guardrails (`<50ms`), lifecycle hooks, stdio MCP tools, isolated AST mutation verification, and failure-rule consolidation through a single CLI binary.
 

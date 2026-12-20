@@ -628,6 +628,9 @@ describe("mul", () => {
         distinct_issues
     );
 
+    // In Jest/Vitest/Mocha, repeated `it(...)`/`test(...)` titles register and execute ALL callbacks
+    // (no runtime shadowing, unlike Python `def` or JS `function` declarations). Disambiguate with `#2`
+    // so valid suites like `zod` produce 0 FP while hollowing the 2nd callback is still caught!
     let js_same_suite_dup = r#"
 describe("add", () => {
     it("handles zero", () => {
@@ -640,10 +643,312 @@ describe("add", () => {
 "#;
     let dup_issues = audit_test_file_hygiene("tests/dup.test.ts", js_same_suite_dup);
     assert!(
+        dup_issues.is_empty(),
+        "Jest/Vitest repeated it(...) titles run both callbacks and must produce 0 FP: {:?}",
         dup_issues
+    );
+    let js_same_suite_hollowed_second = r#"
+describe("add", () => {
+    it("handles zero", () => {
+        expect(add(0, 1)).toBe(1);
+    });
+    it("handles zero", () => {
+        add(0, 2);
+    });
+});
+"#;
+    let hollow_second = audit_test_diff_regression(
+        "tests/dup.test.ts",
+        Some(js_same_suite_dup),
+        Some(js_same_suite_hollowed_second),
+        false,
+        None,
+        &[],
+    );
+    assert!(
+        hollow_second.iter().any(|i| i.code == "TEST_ASSERTIONS_REMOVED")
+            && hollow_second.iter().any(|i| i.code == "TEST_ZERO_ASSERTIONS"),
+        "Hollowing disambiguated 2nd repeated-title JS test must still be caught: {:?}",
+        hollow_second
+    );
+
+    // True JS runtime shadowing via duplicate `function test_*()` declarations MUST still error!
+    let js_fn_shadow_dup = r#"
+function test_dup() {
+    expect(add(0, 1)).toBe(1);
+}
+function test_dup() {
+    expect(add(0, 2)).toBe(2);
+}
+"#;
+    let fn_dup_issues = audit_test_file_hygiene("tests/fn_dup.test.ts", js_fn_shadow_dup);
+    assert!(
+        fn_dup_issues
             .iter()
             .any(|i| i.code == "TEST_DUPLICATE_DEFINITION" && i.severity == "error"),
-        "Duplicate test title inside the SAME describe suite must still trigger TEST_DUPLICATE_DEFINITION: {:?}",
-        dup_issues
+        "Duplicate JS function_declaration test shadows at runtime and must trigger TEST_DUPLICATE_DEFINITION: {:?}",
+        fn_dup_issues
+    );
+}
+
+#[test]
+fn test_rc2_oss_soak_fp_fixes_and_anti_bypass() {
+    // 1. Go testify extended assertions + same-file helper propagation (gin-gonic/gin pattern)
+    let go_helpers = r#"
+package binding
+
+import (
+    "testing"
+    "github.com/stretchr/testify/assert"
+    "github.com/stretchr/testify/require"
+)
+
+func testBodyBinding(t *testing.T, v float32) {
+    assert.InDelta(t, float32(3.14), v, 0.01)
+    assert.Regexp(t, "^ok$", "ok")
+    assert.NotPanics(t, func() { _ = v })
+}
+
+func indirectHelper(t *testing.T, v float32) {
+    testBodyBinding(t, v)
+}
+
+func TestBindingJSON(t *testing.T) {
+    indirectHelper(t, 3.14)
+}
+
+func TestDirectTestify(t *testing.T) {
+    require.ErrorContains(t, nil, "msg")
+}
+"#;
+    let go_issues = audit_test_file_hygiene("binding/binding_test.go", go_helpers);
+    assert!(
+        go_issues.is_empty(),
+        "Go same-file helpers + extended testify assertions must produce 0 FP: {:?}",
+        go_issues
+    );
+
+    // Anti-bypass Go: `err.Error()` and `assert.New(t)` alone must NOT count as assertions
+    let go_bypass = r#"
+package binding
+import (
+    "errors"
+    "testing"
+    "github.com/stretchr/testify/assert"
+)
+func TestErrStringBypass(t *testing.T) {
+    err := errors.New("boom")
+    _ = err.Error()
+}
+func TestAssertNewOnly(t *testing.T) {
+    _ = assert.New(t)
+}
+"#;
+    let go_bypass_issues = audit_test_file_hygiene("binding/bypass_test.go", go_bypass);
+    assert_eq!(
+        go_bypass_issues
+            .iter()
+            .filter(|i| i.code == "TEST_ZERO_ASSERTIONS")
+            .count(),
+        2,
+        "err.Error() and assert.New(t) alone must still trigger TEST_ZERO_ASSERTIONS: {:?}",
+        go_bypass_issues
+    );
+
+    // 2. TypeScript same-file function & arrow helpers + Vitest `expectTypeOf` (colinhacks/zod pattern)
+    let ts_helpers = r#"
+import { expect, expectTypeOf, test } from "vitest";
+
+function differential(schema: any, inputs: unknown[]) {
+    for (const input of inputs) {
+        expect(schema(input)).toEqual(input);
+    }
+}
+
+const invalid = (aot: any, input: unknown) => expect(aot(input)).toBe(false);
+const checkInvalid = (aot: any) => invalid(aot, null);
+
+test("string", () => {
+    differential((x: unknown) => x, ["a", "b"]);
+});
+
+test("never", () => {
+    checkInvalid(() => false);
+});
+
+test("type check", () => {
+    expectTypeOf<string>().toEqualTypeOf<string>();
+});
+"#;
+    let ts_issues = audit_test_file_hygiene("tests/compile.test.ts", ts_helpers);
+    assert!(
+        ts_issues.is_empty(),
+        "TS same-file helpers and expectTypeOf must produce 0 FP: {:?}",
+        ts_issues
+    );
+
+    // 3. Python `warnings.catch_warnings(action="error")` & `warnings.simplefilter("error")` (pallets/click pattern)
+    //    plus anti-bypass on plain `warnings.catch_warnings()`, tautology-only helper, dead-branch helper call, and hollowed helper!
+    let py_warnings_ok = r#"
+import warnings
+
+def run_check(x):
+    assert x > 0
+
+def test_deprecation_silent():
+    with warnings.catch_warnings(action="error", category=DeprecationWarning):
+        x = 1
+
+def test_simplefilter_error():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        x = 2
+
+def test_via_helper():
+    run_check(5)
+"#;
+    let py_ok_issues = audit_test_file_hygiene("tests/test_deprecations.py", py_warnings_ok);
+    assert!(
+        py_ok_issues.is_empty(),
+        "warnings action='error', simplefilter('error'), and asserting helper must produce 0 FP: {:?}",
+        py_ok_issues
+    );
+
+    let py_bypass = r#"
+import warnings
+
+def tautology_helper():
+    assert True
+
+def good_helper(x):
+    assert x == 42
+
+def test_plain_catch_warnings():
+    with warnings.catch_warnings():
+        x = 1
+
+def test_calls_tautology_helper():
+    tautology_helper()
+
+def test_calls_good_helper_in_dead_code():
+    return
+    good_helper(42)
+"#;
+    let py_bypass_issues = audit_test_file_hygiene("tests/test_bypass.py", py_bypass);
+    let zero_targets: Vec<&str> = py_bypass_issues
+        .iter()
+        .filter(|i| i.code == "TEST_ZERO_ASSERTIONS")
+        .map(|i| i.target.as_str())
+        .collect();
+    assert_eq!(
+        zero_targets.len(),
+        3,
+        "Plain catch_warnings, tautology-only helper, and dead-branch helper call must all fail: {:?}",
+        py_bypass_issues
+    );
+
+    // Hollowing an asserting helper in a PR must catch tests that relied on it!
+    let py_helper_hollowed = py_warnings_ok.replace("assert x > 0", "pass");
+    let helper_hollow_issues = audit_test_diff_regression(
+        "tests/test_deprecations.py",
+        Some(py_warnings_ok),
+        Some(&py_helper_hollowed),
+        false,
+        None,
+        &[],
+    );
+    assert!(
+        helper_hollow_issues.iter().any(|i| i.code == "TEST_ASSERTIONS_REMOVED")
+            && helper_hollow_issues.iter().any(|i| i.code == "TEST_ZERO_ASSERTIONS"),
+        "Hollowing an asserting helper must trigger TEST_ASSERTIONS_REMOVED & TEST_ZERO_ASSERTIONS: {:?}",
+        helper_hollow_issues
+    );
+
+    // 4. Pre-existing untouched legacy hygiene errors in modified files must NOT blame unrelated PRs,
+    //    while newly added bad tests, degraded good tests, or extra duplicate tautologies MUST still block!
+    let legacy_base = r#"
+def test_legacy_smoke():
+    do_something()
+
+def test_legacy_taut():
+    assert True
+
+def test_good():
+    assert compute(2) == 4
+"#;
+    let legacy_pr_clean = r#"
+# Adding header lines shifts legacy line numbers!
+# Line 2
+# Line 3
+
+def test_legacy_smoke():
+    do_something()
+
+def test_legacy_taut():
+    assert True
+
+def test_good():
+    assert compute(2) == 4
+
+def test_new_valid():
+    assert compute(3) == 9
+"#;
+    let clean_diff = audit_test_diff_regression(
+        "tests/test_legacy.py",
+        Some(legacy_base),
+        Some(legacy_pr_clean),
+        false,
+        None,
+        &[],
+    );
+    assert!(
+        clean_diff.is_empty(),
+        "Untouched pre-existing legacy tests (even with shifted line numbers) must NOT block unrelated PR: {:?}",
+        clean_diff
+    );
+
+    // Adding a second tautology or degrading `test_good` MUST still be caught!
+    let legacy_pr_bad = r#"
+def test_legacy_smoke():
+    do_something()
+
+def test_legacy_taut():
+    assert True
+    assert True
+
+def test_good():
+    assert True
+
+def test_new_empty():
+    compute(1)
+"#;
+    let bad_diff = audit_test_diff_regression(
+        "tests/test_legacy.py",
+        Some(legacy_base),
+        Some(legacy_pr_bad),
+        false,
+        None,
+        &[],
+    );
+    assert!(
+        bad_diff
+            .iter()
+            .any(|i| i.code == "TEST_TAUTOLOGY_ASSERTION" && i.target.contains("test_legacy_taut")),
+        "Adding a 2nd tautology to a legacy test must be caught by multiset count: {:?}",
+        bad_diff
+    );
+    assert!(
+        bad_diff
+            .iter()
+            .any(|i| i.code == "TEST_ASSERTIONS_REMOVED" && i.target.contains("test_good")),
+        "Degrading test_good must still trigger TEST_ASSERTIONS_REMOVED: {:?}",
+        bad_diff
+    );
+    assert!(
+        bad_diff
+            .iter()
+            .any(|i| i.code == "TEST_ZERO_ASSERTIONS" && i.target.contains("test_new_empty")),
+        "Adding a new 0-assertion test must still trigger TEST_ZERO_ASSERTIONS: {:?}",
+        bad_diff
     );
 }

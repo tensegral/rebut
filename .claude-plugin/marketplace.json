@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "tensegral",
+  "version": "1.0.0-rc.2",
+  "description": "Rebut AI-written tests before production does.",
+  "owner": {
+    "name": "Tensegral",
+    "url": "https://github.com/tensegral"
+  },
+  "plugins": [
+    {
+      "name": "rebut",
+      "description": "Rebut AI-written tests before production does.",
+      "version": "1.0.0-rc.2",
+      "author": {
+        "name": "Tensegral",
+        "url": "https://github.com/tensegral"
+      },
+      "category": "testing",
+      "source": "./"
+    }
+  ]
+}

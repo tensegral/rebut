@@ -32,6 +32,23 @@ struct BodyAudit {
     swallowed_assertions: Vec<(usize, String)>,
     has_debug_assert: bool,
     unconditional_skips: Vec<(usize, String)>,
+    called_fns: HashSet<String>,
+}
+
+fn record_called_fn(raw_callee: &str, audit: &mut BodyAudit) {
+    let trimmed = raw_callee.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let no_generics = trimmed.split('<').next().unwrap_or(trimmed).trim();
+    let leaf = no_generics
+        .rsplit(['.', ':', '>'])
+        .next()
+        .unwrap_or(no_generics)
+        .trim();
+    if !leaf.is_empty() {
+        audit.called_fns.insert(leaf.to_string());
+    }
 }
 
 fn canonical_lang(rel_file: &str, content: &str) -> &'static str {
@@ -519,6 +536,8 @@ fn check_js_ts_expect_chain(
         .map(|n| node_text(n, src).trim())
         .unwrap_or("");
     if !(obj_txt.starts_with("expect(")
+        || obj_txt.starts_with("expectTypeOf(")
+        || obj_txt.starts_with("expectTypeOf<")
         || obj_txt.starts_with("assert.")
         || prop == "toMatchSnapshot"
         || prop == "toMatchInlineSnapshot"
@@ -818,6 +837,33 @@ fn walk_body_node(
                     .map(|n| node_text(n, src).trim())
                     .unwrap_or("");
                 let line = node.start_position().row + 1;
+                let args_txt = node
+                    .child_by_field_name("arguments")
+                    .map(|a| {
+                        let t = node_text(a, src).trim();
+                        t.strip_prefix('(')
+                            .and_then(|s| s.strip_suffix(')'))
+                            .unwrap_or(t)
+                    })
+                    .unwrap_or("");
+                let is_python_warning_error_assert = if func_txt == "warnings.catch_warnings"
+                    || func_txt == "catch_warnings"
+                {
+                    let compact_args: String =
+                        args_txt.chars().filter(|c| !c.is_whitespace()).collect();
+                    compact_args.contains("action=\"error\"")
+                        || compact_args.contains("action='error'")
+                } else if func_txt == "warnings.simplefilter"
+                    || func_txt == "simplefilter"
+                    || func_txt == "warnings.filterwarnings"
+                    || func_txt == "filterwarnings"
+                {
+                    split_top_level_comma_args(args_txt)
+                        .first()
+                        .is_some_and(|a| a.trim().trim_matches(['"', '\'']) == "error")
+                } else {
+                    false
+                };
                 if (func_txt == "pytest.skip"
                     || func_txt == "pytest.xfail"
                     || func_txt == "unittest.SkipTest"
@@ -828,7 +874,8 @@ fn walk_body_node(
                     audit
                         .unconditional_skips
                         .push((line, node_text(node, src).trim().to_string()));
-                } else if func_txt.ends_with(".raises")
+                } else if is_python_warning_error_assert
+                    || func_txt.ends_with(".raises")
                     || func_txt == "pytest.raises"
                     || func_txt == "pytest.fail"
                     || func_txt == "pytest.warns"
@@ -844,15 +891,6 @@ fn walk_body_node(
                             .push((line, node_text(node, src).trim().to_string()));
                     } else {
                         // Check unittest self.assertTrue(True) / self.assertEqual(x, x)
-                        let args_txt = node
-                            .child_by_field_name("arguments")
-                            .map(|a| {
-                                let t = node_text(a, src).trim();
-                                t.strip_prefix('(')
-                                    .and_then(|s| s.strip_suffix(')'))
-                                    .unwrap_or(t)
-                            })
-                            .unwrap_or("");
                         let args = split_top_level_comma_args(args_txt);
                         let leaf = func_txt.rsplit('.').next().unwrap_or(func_txt);
                         let is_taut = match leaf {
@@ -877,6 +915,8 @@ fn walk_body_node(
                         }
                     }
                     return;
+                } else if !in_dead_branch {
+                    record_called_fn(func_txt, audit);
                 }
             }
         }
@@ -927,6 +967,8 @@ fn walk_body_node(
                         audit.has_real_assertions = true;
                     }
                     return;
+                } else if !in_dead_branch {
+                    record_called_fn(func_txt, audit);
                 }
             }
         }
@@ -979,6 +1021,8 @@ fn walk_body_node(
                         }
                     }
                     return;
+                } else if !in_dead_branch {
+                    record_called_fn(func_txt, audit);
                 }
             }
         }
@@ -999,31 +1043,19 @@ fn walk_body_node(
                         .push((line, node_text(node, src).trim().to_string()));
                     return;
                 }
-                let is_go_assert = matches!(
-                    leaf,
-                    "Fatal"
-                        | "Fatalf"
-                        | "Fail"
-                        | "FailNow"
-                        | "Error"
-                        | "Errorf"
-                        | "Equal"
-                        | "NotEqual"
-                        | "NoError"
-                        | "ErrorIs"
-                        | "ErrorAs"
-                        | "True"
-                        | "False"
-                        | "Nil"
-                        | "NotNil"
-                        | "Len"
-                        | "Contains"
-                        | "Panics"
-                        | "Diff"
-                ) && (func_txt.starts_with("t.")
-                    || func_txt.starts_with("require.")
-                    || func_txt.starts_with("assert.")
-                    || func_txt.starts_with("cmp."))
+                let is_testify_call = (func_txt.starts_with("assert.")
+                    || func_txt.starts_with("require."))
+                    && leaf != "New"
+                    && leaf.starts_with(|c: char| c.is_ascii_uppercase());
+                let is_testing_t_assert = (func_txt.starts_with("t.")
+                    || func_txt.starts_with("tb."))
+                    && matches!(
+                        leaf,
+                        "Fatal" | "Fatalf" | "Fail" | "FailNow" | "Error" | "Errorf"
+                    );
+                let is_go_assert = is_testify_call
+                    || is_testing_t_assert
+                    || (func_txt.starts_with("cmp.") && matches!(leaf, "Diff" | "Equal"))
                     || is_assert_helper_name(func_txt);
                 if is_go_assert {
                     if in_dead_branch {
@@ -1068,6 +1100,8 @@ fn walk_body_node(
                         }
                     }
                     return;
+                } else if !in_dead_branch {
+                    record_called_fn(func_txt, audit);
                 }
             }
         }
@@ -1116,6 +1150,8 @@ fn walk_body_node(
                         }
                     }
                     return;
+                } else if !in_dead_branch {
+                    record_called_fn(name, audit);
                 }
             }
         }
@@ -1166,6 +1202,8 @@ fn walk_body_node(
                         }
                     }
                     return;
+                } else if !in_dead_branch {
+                    record_called_fn(func_txt, audit);
                 }
             }
         }
@@ -1210,6 +1248,8 @@ fn walk_body_node(
                     }
                 }
                 return;
+            } else if !in_dead_branch {
+                record_called_fn(func_txt, audit);
             }
         }
         _ => {}
@@ -1408,12 +1448,44 @@ fn analyze_extracted_case(
 }
 
 #[derive(Debug, Default)]
+struct HelperAudit {
+    has_real_assertions: bool,
+    called_fns: HashSet<String>,
+}
+
+fn record_helper_body(
+    name: &str,
+    fn_node: Node<'_>,
+    body_node: Option<Node<'_>>,
+    src: &[u8],
+    lang: &str,
+    helpers: &mut HashMap<String, HelperAudit>,
+) {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return;
+    }
+    let Some(body) = body_node else {
+        return;
+    };
+    let mut audit = BodyAudit::default();
+    walk_body_node(body, src, lang, false, false, &mut audit);
+    if lang == "rust" && rust_fn_has_result_try(fn_node, src) {
+        audit.has_real_assertions = true;
+    }
+    let entry = helpers.entry(trimmed.to_string()).or_default();
+    entry.has_real_assertions |= audit.has_real_assertions;
+    entry.called_fns.extend(audit.called_fns);
+}
+
+#[derive(Debug, Default)]
 struct FileTestExtraction {
     cases: Vec<(ExtractedTestCase, BodyAudit)>,
     only_calls: Vec<(usize, String)>,
     module_disable_markers: Vec<(usize, String)>,
     duplicate_test_names: Vec<(usize, String)>,
     all_fn_names: HashSet<String>,
+    helpers: HashMap<String, HelperAudit>,
 }
 
 fn is_python_dunder_test_false(node: Node<'_>, src: &[u8]) -> bool {
@@ -1584,6 +1656,15 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                                 false,
                             );
                             res.cases.push(pair);
+                        } else {
+                            record_helper_body(
+                                raw_name,
+                                fn_node,
+                                fn_node.child_by_field_name("body"),
+                                src,
+                                "python",
+                                &mut res.helpers,
+                            );
                         }
                         return;
                     }
@@ -1619,6 +1700,15 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             false,
                         );
                         res.cases.push(pair);
+                    } else {
+                        record_helper_body(
+                            raw_name,
+                            node,
+                            node.child_by_field_name("body"),
+                            src,
+                            "python",
+                            &mut res.helpers,
+                        );
                     }
                     return;
                 }
@@ -1754,6 +1844,15 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             has_should_panic,
                         );
                         res.cases.push(pair);
+                    } else if !has_test_attr {
+                        record_helper_body(
+                            raw_name,
+                            node,
+                            node.child_by_field_name("body"),
+                            src,
+                            "rust",
+                            &mut res.helpers,
+                        );
                     }
                     return;
                 }
@@ -1889,7 +1988,7 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                                 }
                             }
                         }
-                        let case_name = if title.is_empty() {
+                        let base_case_name = if title.is_empty() {
                             format!("case:line_{}", line)
                         } else if let Some(sp) = suite_prefix {
                             format!("case:{} > {}", sp, title)
@@ -1910,9 +2009,22 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         ) {
                             skips.push(callee.to_string());
                         }
-                        if !seen.insert(case_name.clone()) {
-                            res.duplicate_test_names.push((line, case_name.clone()));
-                        }
+                        // Jest/Vitest/Mocha register and execute every `test()`/`it()` callback
+                        // even when titles repeat (no runtime shadowing, unlike Python `def` or JS
+                        // `function` declarations). Disambiguate with `#2`, `#3`, ... so each case
+                        // remains independently tracked in diff/drift checks without false duplicates.
+                        let case_name = if seen.insert(base_case_name.clone()) {
+                            base_case_name
+                        } else {
+                            let mut suffix = 2usize;
+                            loop {
+                                let candidate = format!("{}#{}", base_case_name, suffix);
+                                if seen.insert(candidate.clone()) {
+                                    break candidate;
+                                }
+                                suffix += 1;
+                            }
+                        };
                         let body = callback.and_then(|cb| cb.child_by_field_name("body"));
                         let pair = analyze_extracted_case(
                             case_name,
@@ -1954,7 +2066,48 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         );
                         res.cases.push(pair);
                         return;
+                    } else {
+                        record_helper_body(
+                            raw_name,
+                            node,
+                            node.child_by_field_name("body"),
+                            src,
+                            lang,
+                            &mut res.helpers,
+                        );
                     }
+                } else if k == "variable_declarator" {
+                    if let Some(name_node) = node.child_by_field_name("name")
+                        && name_node.kind() == "identifier"
+                        && let Some(val_node) = node.child_by_field_name("value")
+                        && matches!(
+                            val_node.kind(),
+                            "arrow_function" | "function_expression" | "function"
+                        )
+                    {
+                        let var_name = node_text(name_node, src).trim();
+                        record_helper_body(
+                            var_name,
+                            val_node,
+                            val_node.child_by_field_name("body"),
+                            src,
+                            lang,
+                            &mut res.helpers,
+                        );
+                    }
+                } else if k == "method_definition" {
+                    let mname = node
+                        .child_by_field_name("name")
+                        .map(|n| node_text(n, src).trim())
+                        .unwrap_or("");
+                    record_helper_body(
+                        mname,
+                        node,
+                        node.child_by_field_name("body"),
+                        src,
+                        lang,
+                        &mut res.helpers,
+                    );
                 }
                 let mut c = node.walk();
                 for ch in node.named_children(&mut c) {
@@ -1995,7 +2148,29 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             false,
                         );
                         res.cases.push(pair);
+                    } else if raw_name != "TestMain" {
+                        record_helper_body(
+                            raw_name,
+                            ch,
+                            ch.child_by_field_name("body"),
+                            src,
+                            "go",
+                            &mut res.helpers,
+                        );
                     }
+                } else if ch.kind() == "method_declaration" {
+                    let raw_name = ch
+                        .child_by_field_name("name")
+                        .map(|n| node_text(n, src).trim())
+                        .unwrap_or("");
+                    record_helper_body(
+                        raw_name,
+                        ch,
+                        ch.child_by_field_name("body"),
+                        src,
+                        "go",
+                        &mut res.helpers,
+                    );
                 }
             }
         }
@@ -2086,6 +2261,15 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             has_expected,
                         );
                         res.cases.push(pair);
+                    } else if !(has_test_ann || raw_name.starts_with("test")) {
+                        record_helper_body(
+                            raw_name,
+                            node,
+                            node.child_by_field_name("body"),
+                            src,
+                            "java",
+                            &mut res.helpers,
+                        );
                     }
                     return;
                 }
@@ -2175,6 +2359,15 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             has_expected_ex,
                         );
                         res.cases.push(pair);
+                    } else if !(has_test_attr || raw_name.starts_with("Test")) {
+                        record_helper_body(
+                            raw_name,
+                            node,
+                            node.child_by_field_name("body"),
+                            src,
+                            "csharp",
+                            &mut res.helpers,
+                        );
                     }
                     return;
                 }
@@ -2262,6 +2455,15 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             false,
                         );
                         res.cases.push(pair);
+                    } else if !is_test && !fn_name.is_empty() {
+                        record_helper_body(
+                            fn_name,
+                            node,
+                            node.child_by_field_name("body"),
+                            src,
+                            lang,
+                            &mut res.helpers,
+                        );
                     }
                     return;
                 }
@@ -2273,6 +2475,52 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
             walk_cpp(root, src, lang, false, &mut seen_names, &mut res);
         }
         _ => {}
+    }
+
+    // Propagate `has_real_assertions` from same-file non-test helpers (bounded fixpoint for
+    // helper-calls-helper chains). Tautology-only or dead-only helpers never become asserting,
+    // and calls inside dead branches are never recorded in `called_fns`.
+    if !res.helpers.is_empty() && !res.cases.is_empty() {
+        let mut asserting_helpers: HashSet<String> = res
+            .helpers
+            .iter()
+            .filter(|(_, v)| v.has_real_assertions)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for _ in 0..8 {
+            let mut added = false;
+            for (name, info) in &res.helpers {
+                if !asserting_helpers.contains(name)
+                    && info
+                        .called_fns
+                        .iter()
+                        .any(|callee| asserting_helpers.contains(callee))
+                {
+                    asserting_helpers.insert(name.clone());
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        if !asserting_helpers.is_empty() {
+            for (case, audit) in &mut res.cases {
+                if !case.has_real_assertions
+                    && audit
+                        .called_fns
+                        .iter()
+                        .any(|callee| asserting_helpers.contains(callee))
+                {
+                    audit.has_real_assertions = true;
+                    if audit.assertion_count == 0 {
+                        audit.assertion_count = 1;
+                    }
+                    case.has_real_assertions = true;
+                    case.assertion_count = audit.assertion_count;
+                }
+            }
+        }
     }
 
     res
@@ -2635,23 +2883,48 @@ pub fn audit_test_diff_regression(
 
     let prop_ext = extract_file_tests_internal(prop_str, &norm_rel);
 
-    // Always run Tier-1 hygiene on proposed content (errors + light warnings)
-    let base_hygiene_keys: HashSet<String> = baseline_content
-        .map(|b| {
-            audit_test_file_hygiene(&norm_rel, b)
-                .into_iter()
-                .map(|i| format!("{}::{}", i.code, i.target))
-                .collect()
-        })
-        .unwrap_or_default();
+    // Always run Tier-1 hygiene on proposed content.
+    // For brand-new test files report everything; for modified files use a line-number-agnostic
+    // multiset diff against baseline so untouched pre-existing legacy tests are never blamed on an
+    // unrelated PR hunk (while any newly added/degraded test or `.only` focus lock always blocks).
+    let hygiene_diff_key = |issue: &DoctorIssue| -> String {
+        let norm_target = match issue.target.rsplit_once(':') {
+            Some((prefix, maybe_line))
+                if !maybe_line.is_empty() && maybe_line.bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                prefix
+            }
+            _ => issue.target.as_str(),
+        };
+        let norm_excerpt = issue
+            .excerpt
+            .as_deref()
+            .map(|e| e.split_whitespace().collect::<Vec<_>>().join(" "))
+            .unwrap_or_default();
+        format!("{}::{}::{}", issue.code, norm_target, norm_excerpt)
+    };
+    let mut base_hygiene_counts: HashMap<String, usize> = HashMap::new();
+    if let Some(b) = baseline_content {
+        for base_issue in audit_test_file_hygiene(&norm_rel, b) {
+            *base_hygiene_counts
+                .entry(hygiene_diff_key(&base_issue))
+                .or_insert(0) += 1;
+        }
+    }
 
     for h in audit_test_file_hygiene(&norm_rel, prop_str) {
-        // For new files report everything; for modified files report all errors (or newly introduced warnings)
-        let key = format!("{}::{}", h.code, h.target);
-        if baseline_content.is_none() || h.severity == "error" || !base_hygiene_keys.contains(&key)
-        {
+        if baseline_content.is_none() || h.code == "TEST_ONLY_FOCUS_LOCK" {
             issues.push(h);
+            continue;
         }
+        let key = hygiene_diff_key(&h);
+        if let Some(cnt) = base_hygiene_counts.get_mut(&key)
+            && *cnt > 0
+        {
+            *cnt -= 1;
+            continue;
+        }
+        issues.push(h);
     }
 
     // Compare against baseline when available

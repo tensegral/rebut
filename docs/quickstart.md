@@ -1,4 +1,4 @@
-# Quickstart Guide (`rebut` v1.0.0-rc.1)
+# Quickstart Guide (`rebut` v1.0.0-rc.2)
 
 ## Option A: Day-1 Zero-Config GitHub Action (Recommended for Teams)
 Drop `.github/workflows/rebut-gate.yml` into any repository (or generate it via `rebut init --ci`):

@@ -1,4 +1,4 @@
-# Agent Integration Guide (v1.0.0-rc.1)
+# Agent Integration Guide (v1.0.0-rc.2)
 
 This guide explains how autonomous coding agents (Claude Code, Cursor, Codex, Windsurf, OpenClaw) integrate with **Rebut (`rebut`)** for AST context extraction and TITANIUM runtime proof verification.
 

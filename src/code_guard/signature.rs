@@ -822,6 +822,16 @@ pub(super) fn check_caller_signature_breakages(
                 if prev_ch.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_') {
                     continue;
                 }
+                // Skip inline named function expressions / declarations (`parse: function _parse(...)`, `function* _gen(...)`, etc.)
+                let before = masked[..pos].trim_end();
+                let before_no_star = before.strip_suffix('*').unwrap_or(before).trim_end();
+                let prev_word = before_no_star
+                    .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                    .next()
+                    .unwrap_or("");
+                if matches!(prev_word, "function" | "fn" | "def" | "func") {
+                    continue;
+                }
                 // Free functions are never method calls via `.` (except module-qualified calls in Python/Go/JS)
                 if prev_ch == Some('.') {
                     if matches!(caller_lang, "rust" | "java" | "csharp" | "c" | "cpp") {

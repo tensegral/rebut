@@ -8,7 +8,7 @@ A zero-dependency verification gate by [Tensegral](https://github.com/tensegral)
 
 9 languages · Single binary · `< 6 s` on PRs
 
-[Quick Start](#quick-start) · [GitHub Action](#1-day-1-zero-config-github-action-10s-0-runtime-deps) · [CLI Reference](docs/cli-reference.md) · [Dogfood](#dogfood-results-on-tensegralrebut-v100-rc1)
+[Quick Start](#quick-start) · [GitHub Action](#1-day-1-zero-config-github-action-10s-0-runtime-deps) · [CLI Reference](docs/cli-reference.md) · [Dogfood](#dogfood-results-on-tensegralrebut-v100-rc2)
 
 </div>
 
@@ -62,20 +62,25 @@ jobs:
         #   max-targets: "10"
         #   max-mutants: "8"
 ```
-Downloads the SHA-256 verified prebuilt binary (`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), checks only changed hunks and test diffs strictly read-only, emits GitHub Annotations, and upserts one idempotent PR comment (`<!-- rebut-pr-gate -->`).
+- **Layer 1 (default, `<10s`, 0 runtime deps):** downloads the SHA-256 verified binary, runs anti-tamper on test diffs + zero-FP `CodeGuard` on added lines only, emits GitHub Annotations, and upserts one idempotent PR comment (`<!-- rebut-pr-gate -->`).
+- **Layer 2 (opt-in via `mutate-paths`):** runs isolated AST mutation testing on changed functions in critical paths to catch weak assertions, off-by-one bugs, and mocked SUTs *(requires your repo's test runner installed in the job)*.
 
 > **Security Note:** Never trigger `action.yml` on `pull_request_target` with `mutate-paths` enabled.
 
-### 2. Install the Agent Skill / Plugin
+### 2. Install the Agent Plugin / Skill
 ```bash
+# Codex, Cursor, Windsurf, OpenClaw (Agent Skill):
 npx skills add tensegral/rebut
-# Or install globally:
-npx skills add tensegral/rebut -g
+
+# Claude Code (Plugin Marketplace):
+/plugin marketplace add tensegral/rebut
+/plugin install rebut@tensegral
 ```
+Also ships native `plugin.json` (Antigravity) and `.cursor-plugin/plugin.json` (Cursor) manifests wrapping `skills/rebut/`. Catches hidden bugs while the agent is coding — pre-edit Spec Lock, lifecycle hooks (`rebut init --hooks all`), blind testing, failure memory, and mandatory mutation verification via CLI or `rebut mcp serve`.
 
 ### 3. Standalone CLI
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.0-rc.1
+cargo install --git https://github.com/tensegral/rebut --tag v1.0.0-rc.2
 # Initialize config, hooks, and optional CI workflow:
 rebut init --path . --hooks all --ci --json
 
@@ -89,9 +94,9 @@ rebut verify-proof --target "FUNC:calculate_order_total" --test "tests/test_pric
 
 ---
 
-## Dogfood Results on `tensegral/rebut` (`v1.0.0-rc.1`)
+## Dogfood Results on `tensegral/rebut` (`v1.0.0-rc.2`)
 
-Measured directly with the release binary (`rebut 1.0.0-rc.1`) against the `tensegral/rebut` codebase itself:
+Measured directly with the release binary (`rebut 1.0.0-rc.2`) against the `tensegral/rebut` codebase itself:
 
 | Check | Scope | Result | Errors (FP) | Warnings | Wall Time |
 | :--- | :--- | :--- | :---: | :---: | :---: |
