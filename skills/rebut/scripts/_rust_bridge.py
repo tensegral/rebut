@@ -25,7 +25,8 @@ if hasattr(sys.stdout, "reconfigure"):
     try:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
+    except (OSError, ValueError, AttributeError):
+        # Non-TTY or custom stream wrappers may not support reconfigure(); keep default streams.
         pass
 
 
@@ -49,8 +50,9 @@ def _is_linux_musl() -> bool:
                 combined = f"{proc.stdout}\n{proc.stderr}".lower()
                 if "musl" in combined:
                     return True
-    except Exception:
-        pass
+    except (OSError, subprocess.SubprocessError, ValueError):
+        # Fall back to glibc asset detection when ldd/libc probing is unavailable.
+        return False
     return False
 
 
@@ -91,8 +93,9 @@ def _cache_global_binary(src_bin: Path, exe_name: str) -> None:
         global_bin = global_dir / exe_name
         if src_bin.resolve() != global_bin.resolve() and not global_bin.is_file():
             shutil.copy2(src_bin, global_bin)
-    except Exception:
-        pass
+    except OSError:
+        # Global binary cache is best-effort; bundled binary remains usable.
+        return None
 
 
 def _download_prebuilt_binary(dest_bin: Path) -> bool:

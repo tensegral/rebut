@@ -22,20 +22,25 @@ Rebut verifies:
 ## Stage 2: AST Mutation Gate (`--mutation-check`)
 When `--mutation-check` is enabled:
 ```bash
-rebut verify-proof --target "FUNC:calculate_total" --test "tests/test_billing.py" --mutation-check --max-mutants 6 --json
+rebut verify-proof --target "FUNC:calculate_total" --test "tests/test_billing.py" --mutation-check --max-mutants 8 --json
 ```
-Rebut's AST mutator generates up to `--max-mutants` (clamped to `>= 1`) targeted mutants sampled evenly across the target function body (plus secondary operators on compound conditions when budget allows) across three operator groups:
-- **`Red1_BoundaryHunter`**: Flips boundary and comparison operators (`>=` <-> `<`, `<=` <-> `>`, `>` <-> `<=`, `<` <-> `>=`, `==` <-> `!=`, `===` <-> `!==`), arithmetic operators (`+` <-> `-`, `*` <-> `//` in Python, `*` <-> `/` in brace languages), and bitwise shifts (`<<` <-> `>>`, `>>> 0` -> `>>> 1`).
-- **`Red2_SideEffectNullifier`**: Mutates augmented assignments (`+=` <-> `-=`, `*=` <-> `/=`, `//=` -> `*=`, `|=` <-> `&=`, `<<=` <-> `>>=`), boolean assignments/literals (`= True` <-> `= False`, `= true` <-> `= false`), and scalar sentinel returns (`return 0` -> `return 1`, `return -1` -> `return 1`).
-- **`Red3_ChaosPoisoner`**: Mutates logical connectors (`and` <-> `or`, `&&` <-> `||`), membership and null guards (`in` <-> `not in`, `is None` <-> `is not None`), and negated branch guards (`if not ` -> `if `, `if (!` -> `if (`).
+Rebut's Tree-sitter AST mutator generates up to `--max-mutants` (default `8`, clamped to `>= 1`) compile-safe, deterministic `1-per-line` round-robin mutants across 6 Google-ordered operator families (with compile-error `UNVIABLE` classification and automatic backfill):
+1. **`ROR` Boundary & Equality**: `<`↔`<=`, `>`↔`>=`, Rust `a..b`↔`a..=b`, `==`↔`!=`, `===`↔`!==`, Python `is`/`in`, Rust `.is_some()`↔`.is_none()` / `.is_ok()`↔`.is_err()`, TS `??`→`||`.
+2. **`LCR` Guard-Bypass & Clause Subsumption**: early-exit guard → `false && (cond)`, positive allow-block → `true || (cond)`, `RemExpCond` (`&&`/`||` clause reduction), compile-safe on Rust `if let`, Go `if init; cond`, Python `:=`, and TS narrowing predicates.
+3. **`SBR/SDL` Void Side-Effect & Branch Deletion**: removes void calls/field mutations, Python `raise`→`pass`, safe `else`/Rust `match` arm removal.
+4. **Type-Safe Return & Same-Type Chaining Omission**: safe empty/zero returns and strict same-type chaining omission allowlists.
+5. **`AOR` Arithmetic, Bitwise & Self-Assign**: `+`↔`-`, `*`↔`/`/`//`, `%`→`*`, `+=`↔`-=`/`=`, `&`↔`|`, `^`→`&`, `<<`↔`>>`.
+6. **`UOI` Unary, Boolean & Loop-Safe Control**: `!`/`not` removal, `-x`→`x`, `true`↔`false`, ternary branch selection, safe `continue`↔`break`.
 
-### Crash-Safe & Thread-Safe Atomic Restoration (`FileRestoreGuard` + `RepoMutationLockGuard`)
-Before mutating a source file on disk, `RepoMutationLockGuard` serializes concurrent mutation checks across threads and processes (`.rebut/.mutation.lock`), and `FileRestoreGuard` captures the exact original bytes in memory and guarantees restoration in its `Drop` implementation—even if the test runner times out or panics. If the source file is read-only and cannot be written, the mutant is safely skipped rather than falsely counted as survived.
+### Crash-Safe Isolated Sandboxing (`MutationSandbox` + `FileRestoreGuard`)
+By default (`[runners].sandbox = true`), Rebut runs Entry-Trap and AST mutation trials inside an isolated temporary sandbox (linking `node_modules`/`.venv` and isolating Cargo targets under `.rebut/mut_target`) so the working tree is never modified in-place. When running in non-sandbox mode, `RepoMutationLockGuard` + `FileRestoreGuard` guarantee atomic restoration on panic or timeout.
 
 ---
 
 ## Understanding Proof Grades
-- **`TITANIUM`** (`proof_status: "pass"`): Tests pass, target is invoked, and **100% of tested AST mutants are killed** with zero infrastructure timeouts (or `0` mutable operators exist with real assertions). Always passes `Stop`.
-- **`SILVER`** (`proof_status: "pass"`): Tests pass and target is invoked, with partial mutant kills (`> 0` killed and `> 0` survived, or `0`-mutant function with assertions when `--mutation-check` was omitted). Survived mutants are diagnosed (`causal_reflexion`) and recorded in `memory.json`. Passes `Stop` only when qualifying (`mutation_score >= 0.80`, or `<= 1` surviving equivalent mutant after `>= 2` runs); sub-threshold `SILVER` blocks at `Stop`.
-- **`BRONZE`** (`proof_status: "fail"`): `0` mutants killed when `mutants_total > 0`, `--mutation-check` omitted on a function with mutable AST operators, or `0` mutants with zero assertions. Never sealed as verified and always blocks at `Stop` when `enforce_on_stop = true`.
-- **`NONE` / `FAILED`** (`proof_status: "fail"`): `FAILED` when baseline tests fail; `NONE` when baseline passes but the target is never reached (even after 6-hop traversal and sandboxed entry-trap probe).
+- **`TITANIUM`** (`proof_status: "pass"`): Tests pass, target execution is confirmed by Entry-Trap/invocation, and **100% of viable AST mutants are killed** with zero infrastructure timeouts. Always passes `Stop`.
+- **`SILVER`** (`proof_status: "pass"`): Tests pass with partial mutant kills (`> 0` killed and `> 0` survived). Survived mutants are diagnosed (`causal_reflexion`) and recorded in `memory.json`. Passes `Stop` **only when `mutation_score >= 0.80`** (sub-80% `SILVER` blocks at `Stop`).
+- **`NO_MUTANTS`**: Target has 0 mutable AST operators. Qualifies only when `risk_tier != HIGH`, real assertions exist, and runtime Entry-Trap confirmed invocation.
+- **`INCONCLUSIVE`** (`proof_status: "fail"`): All generated mutants hit compile errors (`UNVIABLE`) even after backfill; never sealed as passing.
+- **`BRONZE`** (`proof_status: "fail"`): `0` mutants killed when `mutants_total > 0`, `--mutation-check` omitted on a mutatable function, or `0` assertions. Never sealed; always blocks `Stop`.
+- **`NONE` / `FAILED`** (`proof_status: "fail"`): `FAILED` on baseline test failure; `NONE` when baseline passes without invoking the target (including mocked-out SUT caught by Entry-Trap).

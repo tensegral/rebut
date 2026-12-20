@@ -1,4 +1,4 @@
-# Rebut CLI Reference (`rebut` v0.1.0)
+# Rebut CLI Reference (`rebut` v1.0.0-rc.1)
 
 `rebut` provides AST/call-graph indexing, 8-field Spec snapshots, function-level Skill-in-Graph routing, static guardrails (`<50ms`), lifecycle hooks, stdio MCP tools, isolated AST mutation verification, and failure-rule consolidation through a single CLI binary.
 
@@ -58,14 +58,22 @@ rebut skill sync --path . --json
 
 ---
 
-## 4. Pre-Code Blueprint & Static Guard (`rebut blueprint`, `rebut check-code`)
+## 4. Pre-Code Blueprint, Static Guard & Day-1 PR Gate (`rebut blueprint`, `rebut check-code`, `rebut pr-gate`)
 
 ```bash
 rebut blueprint --file "src/pricing.py" [--symbol "FUNC:calculate_order_total"] --intent edit --path . --json
-rebut check-code --files "src/pricing.py" --path . --json
+rebut check-code --files "src/pricing.py" --path . [--strict] --json
+rebut check-code --base main [--head HEAD] --path . [--strict] --json
+rebut pr-gate --base main [--head HEAD] [--mutate-paths "src/auth/**"] [--max-targets 10] [--max-mutants 8] [--mutation-budget-secs 180] [--require-tests] [--out-json report.json] [--out-markdown summary.md] [--github-annotations] --path . --json
 ```
 
-Checks `SPEC_SIGNATURE_MISMATCH`, `UNVERIFIED_BUSINESS_RULE`, `MISSING_GUARD`, `LAYER_VIOLATION`, `CALLER_SIGNATURE_BREAKAGE`, `ENV_CONFIG_DRIFT`, `UNLOADED_BOUND_SKILL_ADVISORY`, and `AI_SHORTCUT_ANTIPATTERN`.
+**Exit Code v1 Contract (`pr-gate` / standalone CI):**
+- `0`: Pass (0 error findings; warnings allowed)
+- `1`: Gate violation (`summary.errors > 0`)
+- `2`: Config, git (e.g., shallow clone missing merge-base), CLI, or runtime error (`--out-json` and `--out-markdown` are still written with remediation guidance)
+- *(Lifecycle hooks via `rebut hook run` keep the `0`/`2` Claude Code / Cursor hook protocol.)*
+
+Checks `SPEC_SIGNATURE_MISMATCH`, `UNVERIFIED_BUSINESS_RULE`, `MISSING_GUARD`, `LAYER_VIOLATION`, `CALLER_SIGNATURE_BREAKAGE`, `ENV_CONFIG_DRIFT`, `UNLOADED_BOUND_SKILL_ADVISORY`, `AI_SHORTCUT_ANTIPATTERN`, `PY_MUTABLE_DEFAULT`, `GO_EMPTY_ERR_CHECK`, `TS_NOCHECK_DIRECTIVE`, and Tree-sitter test anti-tamper rules (`TEST_TAUTOLOGY_ASSERTION`, `TEST_DEAD_ASSERTION`, `TEST_SWALLOWED_ASSERTION`, `TEST_ONLY_FOCUS_LOCK`, `TEST_ZERO_ASSERTIONS`, `TEST_DUPLICATE_DEFINITION`, `TEST_ATTRIBUTE_REMOVED`, `TEST_DISABLED_OR_SKIPPED`, `TEST_FILE_DISABLED_BY_RENAME`, `TEST_DRIFT_AFTER_VERIFY`).
 
 ---
 
@@ -96,11 +104,11 @@ rebut doctor archive --target "src/old.py::FUNC:dead_fn" --path . --json
 rebut scan --path . --base main --head HEAD [--fan-out] [--json]
 rebut refresh --path . [--base main] [--head HEAD] [--json]
 rebut context --target "FUNC:calculate_order_total" [--file "src/pricing.py"] [--blind] [--spec "<spec>"] --path . [--json]
-rebut verify-proof --target "FUNC:calculate_order_total" --test "tests/test_pricing.py" [--file "src/pricing.py"] [--mutation-check] [--max-mutants 6] --path . [--json]
+rebut verify-proof --target "FUNC:calculate_order_total" --test "tests/test_pricing.py" [--file "src/pricing.py"] [--mutation-check] [--max-mutants 8] --path . [--json]
 rebut test list --path . --json
 rebut test show "FUNC:calculate_order_total" --path . --json
-rebut test bind --symbol "src/pricing.py::FUNC:calculate_order_total" --test "tests/test_pricing.py" --path . --json
-rebut test unbind --symbol "src/pricing.py::FUNC:calculate_order_total" --test "tests/test_pricing.py" --path . --json
+rebut test bind --target "src/pricing.py::FUNC:calculate_order_total" --test "tests/test_pricing.py" [--max-mutants 8] --path . --json
+rebut test unbind --target "src/pricing.py::FUNC:calculate_order_total" --test "tests/test_pricing.py" --path . --json
 rebut arena --target "FUNC:calculate_order_total" --test "tests/test_pricing.py" --round 1 --path . [--json]
 ```
 

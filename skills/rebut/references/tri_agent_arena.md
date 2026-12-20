@@ -19,7 +19,8 @@ Under the hood, the Referee executes:
 3. The 3-Persona Red Team AST Mutation Gate (`Red1_BoundaryHunter`, `Red2_SideEffectNullifier`, `Red3_ChaosPoisoner`).
 
 ### Step 3: Outcome & Automatic Memory Pinning
-- **`TITANIUM_IMMUNITY`**: All tests pass and 100% of Red Team AST mutants are killed (`mutation_score == 1.0`). The loop terminates in 1 round!
-- **`ROUND_FAILED`** (or **`MAX_ROUNDS_EXCEEDED`** when `round >= 3`): One or more Red Team mutants survived (`mutation_score < 1.0`), or the test suite failed.
+- **`TITANIUM_VICTORY`**: All tests pass and 100% of viable Red Team AST mutants are killed (`mutation_score == 1.0`). The loop terminates in 1 round!
+- **`SILVER_ACCEPTED`**: Tests pass with `mutation_score >= 0.80` (sub-80% `SILVER` is never auto-accepted on any round).
+- **`CONTINUE_ARENA`** (or **`MAX_ROUNDS_EXCEEDED_VULNERABILITY`** when `round >= 3`): Surviving Red Team mutants remain below threshold, or baseline tests failed.
   - Every survived mutant is automatically diagnosed by `CausalReflexionEngine` (`UNCHECKED_SIDE_EFFECT`, `MISSING_EXCEPTION_CONTRACT`, or `WEAK_ASSERTION`) and pinned into `.rebut/memory.json` (Hippocampus Tier 1).
-  - `rebut arena` generates a ready-to-use `reflexion_prompt` and `causal_diagnoses` listing the exact survived mutants so the Blue Team can immediately add the missing boundary, side-effect, or exception assertions in Round 2.
+  - `rebut arena` generates a ready-to-use `reflexion_prompt` and `red_swarm_summary` listing the exact survived mutants so the Blue Team can immediately add the missing boundary, side-effect, or exception assertions in the next round.

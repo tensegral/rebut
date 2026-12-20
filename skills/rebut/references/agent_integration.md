@@ -13,11 +13,11 @@ python skills/rebut/scripts/install_skill.py --target all
 ```
 
 Supported `--target` options:
-- `claude`: Installs to `~/.claude/skills/rebut`
+- `claude` / `claude-code`: Installs to `~/.claude/skills/rebut`
 - `openclaw`: Installs to `~/.openclaw/skills/rebut`
 - `cursor` / `codex`: Installs to `.agents/skills/rebut`
 - `windsurf`: Installs to `.windsurf/skills/rebut`
-- `all`: Installs to all targets above (skipping self-copy if already running from `.agents/skills/rebut`)
+- `all`: Installs to all targets above (skipping self-copy and excluding `bin/` so binaries are fetched cleanly for the host platform)
 
 ---
 

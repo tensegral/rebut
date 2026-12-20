@@ -1,16 +1,38 @@
-# Quickstart Guide (`rebut` v0.1.0)
+# Quickstart Guide (`rebut` v1.0.0-rc.1)
 
-## Option A: Install as an Agent Skill via `npx`
+## Option A: Day-1 Zero-Config GitHub Action (Recommended for Teams)
+Drop `.github/workflows/rebut-gate.yml` into any repository (or generate it via `rebut init --ci`):
+```yaml
+name: Rebut PR Gate
+on:
+  pull_request:
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  rebut-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: tensegral/rebut@v1
+```
+Downloads the SHA-256 verified prebuilt binary in `<3s` and runs hunk-scoped anti-tamper + zero-FP `CodeGuard` with zero runtime dependencies (add `mutate-paths: "src/auth/**"` for opt-in Layer-2 AST mutation testing).
+
+---
+
+## Option B: Install as an Agent Skill via `npx`
 ```bash
 npx skills add tensegral/rebut
 # Or globally:
 npx skills add tensegral/rebut -g
 ```
-On first invocation, the skill wrapper downloads the prebuilt `rebut` release binary for your OS/CPU (Windows x64, Linux x64, macOS arm64/x64) or builds via `cargo` if available.
+On first invocation, the skill wrapper downloads the SHA-256 verified prebuilt `rebut` release binary for your OS/CPU (`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`) or falls back to `cargo` if offline.
 
 ---
 
-## Option B: Build or Install the Standalone CLI
+## Option C: Build or Install the Standalone CLI
 - **Rust Toolchain** (`cargo` / `rustc` 1.85+)
 
 ```bash

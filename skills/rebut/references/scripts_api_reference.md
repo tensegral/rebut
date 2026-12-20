@@ -21,24 +21,26 @@ python skills/rebut/scripts/get_target_context.py --target "FUNC:my_func" [--fil
 - **Key Output Fields** (`TargetContext`): `status`, `track`, `target_id`, `language`, `source_file`, `module_path`, `signature`, `docstring`, `source_code` (empty when `--blind`), `imports`, `functions`, `callers`, `callees`, `suggested_test_file`, `existing_test_file_exists`, `existing_test_preview`, `repo_memory`, `graph_rag_prompt`, `pinned_lessons`, `blind_mode`, `discovered_specs`, `inferred_invariants`, `missing_sibling_guards`, `unverified_literals`, `integration_slice`, `concurrency_risk`.
 
 ### `verify_runtime_proof.py` -> `rebut verify-proof`
-Executes the test suite (supporting direct target invocation, up to 6-hop transitive call-graph traversal, and a 1-shot sandboxed runtime entry-trap probe for indirect/web handlers, plus Go `GOMAXPROCS=4` / `-race`) and runs the 3-Persona Red Team AST Mutation Gate.
+Executes the test suite (supporting direct target invocation, up to 6-hop transitive call-graph traversal, and unconditional sandboxed runtime Entry-Trap probing, plus Go `GOMAXPROCS=4` / `-race`) and runs the 6-family compile-safe AST Mutation Gate (`--max-mutants 8` default).
 ```bash
-python skills/rebut/scripts/verify_runtime_proof.py --target "FUNC:my_func" --test "tests/test_mod.py" --mutation-check [--max-mutants 6] [--pytest-args "-race"] [--strict] --json
+python skills/rebut/scripts/verify_runtime_proof.py --target "FUNC:my_func" --test "tests/test_mod.py" --mutation-check [--max-mutants 8] [--pytest-args "-race"] [--strict] --json
 ```
 - **Flags**: `--strict` (alias `--fail-on-error`) exits with code `1` whenever `proof_status != "pass"`.
-- **Key Output Fields** (`VerifyProofResult`): `status` (`success` | `error`), `track`, `proof_status` (`pass` | `fail`), `proof_grade` (`TITANIUM` | `SILVER` | `BRONZE` | `NONE` | `FAILED`), `target_id`, `test_target`, `pytest_passed`, `pytest_returncode`, `message`, `covered_fraction`, `covered_lines`, `covered_line_count`, `function_line_count`, `mutation_proof` (`MutationGateResult`).
+- **Key Output Fields** (`VerifyProofResult`): `status` (`success` | `error`), `track`, `proof_status` (`pass` | `fail`), `proof_grade` (`TITANIUM` | `SILVER` | `NO_MUTANTS` | `INCONCLUSIVE` | `BRONZE` | `NONE` | `FAILED`), `target_id`, `test_target`, `pytest_passed`, `pytest_returncode`, `message`, `covered_fraction`, `covered_lines`, `covered_line_count`, `function_line_count`, `mutation_proof` (`MutationGateResult`).
 - **Grade Rules**:
-  - `TITANIUM` (`pass`): `100%` mutants killed with zero timeouts, or `0`-mutant target with real assertions. Always passes `Stop`.
-  - `SILVER` (`pass`): Partial mutant kills (`> 0` killed, `> 0` survived), or `0`-mutant target with assertions when `--mutation-check` was skipped. Passes `Stop` only when qualifying (`>= 80%` mutation score, or `<= 1` surviving equivalent mutant after `>= 2` runs).
-  - `BRONZE` (`fail`): `0` mutants killed when `mutants_total > 0`, `--mutation-check` omitted on a mutatable function, or `0`-mutant target with zero assertions. Never sealed; always blocks `Stop`.
+  - `TITANIUM` (`pass`): `100%` viable mutants killed with zero timeouts. Always passes `Stop`.
+  - `SILVER` (`pass`): Partial mutant kills (`> 0` killed, `> 0` survived). Passes `Stop` **only when `mutation_score >= 80%`** (and certified test AST has not drifted).
+  - `NO_MUTANTS`: `0` mutable AST operators; qualifies only when `risk_tier != HIGH`, real assertions exist, and Entry-Trap confirmed execution.
+  - `INCONCLUSIVE` (`fail`): All mutants were compile-error stillborns (`UNVIABLE`) even after backfill.
+  - `BRONZE` (`fail`): `0` mutants killed when `mutants_total > 0`, `--mutation-check` omitted on a mutatable function, or `0` assertions. Never sealed; always blocks `Stop`.
   - `NONE` / `FAILED` (`fail`): `FAILED` on baseline test failure; `NONE` when target is never invoked.
 
 ### `run_arena.py` -> `rebut arena`
-Referees a single adversarial round between Blue Team (Test Author) and Red Team (3-Persona AST Mutator).
+Referees a single adversarial round between Blue Team (Test Author) and Red Team (AST Mutator).
 ```bash
 python skills/rebut/scripts/run_arena.py --target "FUNC:my_func" --test "tests/test_mod.py" --round 1 --json
 ```
-- **Key Output Fields** (`ArenaRoundResult`): `target_id`, `test_target`, `round`, `max_rounds`, `stop_condition` (`TITANIUM_VICTORY` | `SILVER_ACCEPTED` | `CONTINUE_ARENA` | `MAX_ROUNDS_EXCEEDED_VULNERABILITY`), `is_titanium`, `proof_grade`, `mutation_score`, `message`, `reflexion_prompt`, `red_swarm_summary`.
+- **Key Output Fields** (`ArenaRoundResult`): `target_id`, `test_target`, `round`, `max_rounds`, `stop_condition` (`TITANIUM_VICTORY` | `SILVER_ACCEPTED` | `CONTINUE_ARENA` | `MAX_ROUNDS_EXCEEDED_VULNERABILITY`), `is_titanium`, `proof_grade`, `mutation_score`, `message`, `reflexion_prompt`, `red_swarm_summary`. Note: `SILVER_ACCEPTED` requires `mutation_score >= 0.80` (regardless of round number).
 
 ---
 
@@ -96,11 +98,19 @@ python skills/rebut/scripts/blueprint.py --file "src/mod.py" [--symbol "FUNC:my_
 ```
 
 ### `check_code.py` -> `rebut check-code`
-Runs the `<50ms` static code guard checking Spec Signature, Spec Lock literals, guards, layer boundaries, callers, `.env` drift, and AI shortcuts.
+Runs the `<50ms` static code guard checking Spec Signature, Spec Lock literals, guards, layer boundaries, callers, `.env` drift, and zero-FP Tree-sitter AST rules (`--files` or diff-hunk scoped read-only `--base <ref>`).
 ```bash
 python skills/rebut/scripts/check_code.py --files "src/mod.py" --path . [--strict] --json
+python skills/rebut/scripts/check_code.py --base main [--head HEAD] --path . [--strict] --json
 ```
-- **Flags**: `--strict` (alias `--fail-on-error`) exits with code `1` when `!report.passed`.
+- **Flags**: `--strict` (alias `--fail-on-error`) exits with code `1` when `!report.passed`; missing files or unresolved git refs exit `2`.
+
+### `pr_gate.py` -> `rebut pr-gate`
+Runs the Day-1 Zero-Config PR Gate (hunk-scoped test anti-tamper + zero-FP `CodeGuard` + optional Layer-2 `--mutate-paths` AST mutation testing, strictly read-only).
+```bash
+python skills/rebut/scripts/pr_gate.py --base main [--head HEAD] [--mutate-paths "src/auth/**"] [--max-targets 10] [--max-mutants 8] [--mutation-budget-secs 180] [--require-tests] [--out-json report.json] [--out-markdown summary.md] [--github-annotations] --path . --json
+```
+- **Exit Code v1**: `0` = pass, `1` = gate violation, `2` = config/git/CLI error (still writes `--out-json` and `--out-markdown`).
 
 ### `manage_spec.py` -> `rebut spec`
 Manages 8-field function contracts, snapshots, diffs, bootstrapping, and validation (`show|search|history|diff|upsert|bootstrap|validate`).

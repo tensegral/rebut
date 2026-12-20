@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Thin CLI wrapper -> `rebut check-code`."""
+"""Thin CLI wrapper -> `rebut check-code` (supports `--files` or diff-hunk scoped `--base`)."""
 import argparse
 import json
 import sys
@@ -11,6 +11,8 @@ def main() -> int:
         description="Run static code guard (<50ms) via Rebut CLI"
     )
     parser.add_argument("--files", nargs="+", default=None)
+    parser.add_argument("--base", default=None, help="Git base ref for hunk-scoped read-only check")
+    parser.add_argument("--head", default="HEAD", help="Git head ref when --base is set")
     parser.add_argument("--path", "--repo", dest="path", default=".")
     parser.add_argument("--strict", "--fail-on-error", dest="strict", action="store_true")
     parser.add_argument("--json", action="store_true")
@@ -23,17 +25,29 @@ def main() -> int:
                 {
                     "tool": "check_code",
                     "engine": "rebut",
-                    "args": ["--files", "--path", "--strict", "--fail-on-error", "--json"],
+                    "args": [
+                        "--files",
+                        "--base",
+                        "--head",
+                        "--path",
+                        "--strict",
+                        "--fail-on-error",
+                        "--json",
+                    ],
                 },
                 indent=2,
             )
         )
         return 0
 
-    if not args.files:
-        parser.error("--files is required unless --schema is specified")
+    if not args.files and not args.base:
+        parser.error("either --files or --base is required unless --schema is specified")
 
-    cmd = ["check-code", "--files", *args.files, "--path", args.path]
+    cmd = ["check-code", "--path", args.path]
+    if args.base:
+        cmd.extend(["--base", args.base, "--head", args.head])
+    if args.files:
+        cmd.extend(["--files", *args.files])
     if args.strict:
         cmd.append("--strict")
     if args.json:

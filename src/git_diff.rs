@@ -398,10 +398,11 @@ pub fn is_discoverable_test_file(rel_path: &str) -> bool {
     let in_dunder_tests =
         lower.starts_with("__tests__/") || lower.contains("/__tests__/");
 
+    let in_src_dir = lower.starts_with("src/") || lower.contains("/src/");
     match lang {
         "python" => fname.starts_with("test_") || fname.ends_with("_test.py"),
         "go" => fname.ends_with("_test.go"),
-        "rust" => in_tests_dir || fname.ends_with("_test.rs") || fname.starts_with("test_"),
+        "rust" => in_tests_dir || (!in_src_dir && fname.ends_with("_test.rs")),
         "typescript" | "javascript" => {
             in_dunder_tests
                 || fname.contains(".test.")
@@ -439,7 +440,7 @@ pub fn is_discoverable_test_file(rel_path: &str) -> bool {
 }
 
 fn is_supported_code_file(rel_path: &str) -> bool {
-    if is_declaration_file(rel_path) || is_test_file_path(rel_path) {
+    if is_declaration_file(rel_path) || is_discoverable_test_file(rel_path) {
         return false;
     }
     Path::new(rel_path)

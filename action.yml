@@ -5,7 +5,7 @@
 # Always use the standard `pull_request` trigger (which safely sandboxes fork PRs).
 
 name: "Rebut — Day-1 Zero-Config PR Gate"
-description: "Hunk-scoped AI test anti-tamper, zero-FP static CodeGuard, and opt-in AST mutation testing across 9 languages."
+description: "Rebut AI-written tests before production does."
 author: "Tensegral"
 branding:
   icon: "shield"

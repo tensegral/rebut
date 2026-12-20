@@ -15,6 +15,7 @@ SKILL_NAME = "rebut"
 
 AGENT_TARGETS = {
     "claude": Path.home() / ".claude" / "skills" / SKILL_NAME,
+    "claude-code": Path.home() / ".claude" / "skills" / SKILL_NAME,
     "openclaw": Path.home() / ".openclaw" / "skills" / SKILL_NAME,
     "cursor": Path.cwd() / ".agents" / "skills" / SKILL_NAME,
     "codex": Path.cwd() / ".agents" / "skills" / SKILL_NAME,
@@ -70,7 +71,7 @@ def install_to_target(skill_source: Path, target: str, use_symlink: bool = False
         shutil.copytree(
             skill_source,
             dest,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store"),
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", "bin"),
         )
         print(f"[{name}] Installed skill -> {dest}")
 
@@ -81,7 +82,7 @@ def main():
     )
     parser.add_argument(
         "--target",
-        choices=["claude", "openclaw", "cursor", "codex", "windsurf", "all"],
+        choices=["claude", "claude-code", "openclaw", "cursor", "codex", "windsurf", "all"],
         default="all",
         help="Target agent platform to install the skill into (default: all)",
     )

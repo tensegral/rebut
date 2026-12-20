@@ -1,7 +1,6 @@
 ---
 name: rebut
-description: |
-  Mandatory Coding Agent Governance, 8-field Spec-in-Graph, function-level Skill routing, <50ms static CodeGuard, and sandboxed AST mutation verification across 9 languages. Use whenever you create, modify, debug, refactor, or fix production logic, and whenever you write, update, or run tests (pytest, vitest, jest, cargo test, go test, dotnet test, etc.) — including tests written as a follow-up step to a bug fix or feature — or when orchestrating multi-agent Architect/Coder/Verifier handoffs.
+description: Verify production code and tests with static guardrails, anti-tamper checks, and AST mutation testing. Use when editing code, writing or running tests, auditing PRs, or orchestrating multi-agent handoffs.
 version: 1.0.0-rc.1
 author: Tensegral (LTCD)
 license: MIT OR Apache-2.0
@@ -23,14 +22,16 @@ tags:
 
 ---
 
-## Proof Grades (`BRONZE` / `SILVER` / `TITANIUM`)
+## Proof Grades (`BRONZE` / `SILVER` / `TITANIUM` / `NO_MUTANTS` / `INCONCLUSIVE`)
 
 | Grade | Status | Criteria | `Stop` Gate Behavior (`enforce_on_stop = true`) |
 | :--- | :--- | :--- | :--- |
-| **`TITANIUM`** | `pass` | `100%` of mutants killed with zero infrastructure timeouts, OR `0` mutable AST operators with real assertions. | **Passes** and seals verification in the Test Graph, Spec snapshots, and Session State. |
-| **`SILVER`** | `pass` | Partial mutant kills (`> 0` killed and `> 0` survived), OR `0`-mutant target with assertions when `--mutation-check` was skipped. | **Passes only when qualifying**: `mutation_score >= 80%`, OR `<= 1` surviving equivalent mutant after `>= 2` verification runs. Sub-threshold `SILVER` **blocks** at `Stop`. |
+| **`TITANIUM`** | `pass` | `100%` of viable mutants killed with zero infrastructure timeouts. | **Passes** and seals verification in the Test Graph, Spec snapshots, and Session State. |
+| **`SILVER`** | `pass` | Partial mutant kills (`> 0` killed and `> 0` survived). | **Passes only when `mutation_score >= 80%`** (and registered test AST has not drifted). Sub-80% `SILVER` **blocks** at `Stop`. |
+| **`NO_MUTANTS`** | `pass` / `fail` | `0` mutable AST operators in the target function. | **Passes only when `risk_tier != HIGH`**, real assertions exist, and runtime Entry-Trap confirmed execution. Rejected on `HIGH`-risk targets. |
+| **`INCONCLUSIVE`** | `fail` | All generated mutants were compile-error stillborns (`UNVIABLE`) even after backfill. | **Never sealed** as passing; inspect runner/build setup. |
 | **`BRONZE`** | `fail` | `0` mutants killed when `mutants_total > 0`, `--mutation-check` omitted on a function with mutable operators, or `0` mutants with zero assertions. | **Never sealed** as verified; **always blocks** at `Stop`. |
-| **`NONE` / `FAILED`** | `fail` | `FAILED` when baseline tests fail; `NONE` when baseline passes but the target is never reached (direct call, `<= 6` transitive hops, or sandboxed entry-trap probe). | **Blocks** at `Stop`. |
+| **`NONE` / `FAILED`** | `fail` | `FAILED` when baseline tests fail; `NONE` when baseline passes but the target is never reached (direct call, `<= 6` transitive hops, or sandboxed Entry-Trap probe). | **Blocks** at `Stop`. |
 
 ---
 
@@ -64,7 +65,7 @@ Use this track whenever you are fixing a bug, refactoring, or adding a feature *
      --path . \
      --json
    ```
-   - Strengthen assertions for any survived mutants in `mutation_proof.details` until `proof_grade == "TITANIUM"` (or qualifying `SILVER`: `>= 80%`, or `<= 1` equivalent mutant across `>= 2` runs).
+   - Strengthen assertions for any survived mutants in `mutation_proof.details` until `proof_grade == "TITANIUM"` (or qualifying `SILVER`: `mutation_score >= 80%`). Note: modifying any certified test function body invalidates its binding (`TEST_DRIFT_AFTER_VERIFY`) and requires re-running `verify_runtime_proof.py`.
 
 ---
 
@@ -86,7 +87,7 @@ Use this track in decoupled multi-agent pipelines (*"An agent never grades its o
 
 1. **Spec Architect (`REBUT_AGENT_ROLE=architect` or `planner`)**:
    - Runs `blueprint.py` + `route_skills.py inspect|show` and locks the 8-field contract (`manage_spec.py upsert`), or runs `doctor.py migrate|archive`.
-   - File & shell firewalls limit writes to `.spec.md` contracts, `docs/**`, `rebut.toml`, `.env.example`, `.agents/skills/**`, `FACTORY.md`, and `README.md`; production source and tests are blocked. `Stop` validates all `.spec.md` contracts.
+   - File & shell firewalls limit writes to `.spec.md` contracts, `docs/**`, `.env.example`, `.agents/skills/**`, `FACTORY.md`, and `README.md`; **`rebut.toml` is strictly human-only** (blocked for all agent roles), and production source/tests are blocked. `Stop` validates all `.spec.md` contracts.
 2. **Implementation Worker (`REBUT_AGENT_ROLE=coder` or `worker`)**:
    - Implements production code conforming to the Spec Lock and passes `check_code.py` (`<50ms`).
    - File, shell, CLI, and MCP firewalls block editing `.spec.md` specs, `tests/**`, `manage_spec.py upsert`, `rebut test unbind`, and `doctor.py migrate|archive`. `Stop` checks `check_code` without blocking on `verify-proof`.
