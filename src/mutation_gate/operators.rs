@@ -374,7 +374,28 @@ fn build_arid_node_set(root: Node<'_>, src: &str, tag: &str) -> HashSet<usize> {
             return;
         }
 
-        // 5. Type annotations, generics, match patterns
+        // 5. Type annotations, generics, match patterns, switch case labels
+        if k == "match_pattern" {
+            let cond_id = node.child_by_field_name("condition").map(|c| c.id());
+            let mut cursor = node.walk();
+            for ch in node.children(&mut cursor) {
+                if Some(ch.id()) == cond_id {
+                    pass1_top_down(ch, src, tag, arid);
+                } else {
+                    mark_subtree_arid(ch, arid);
+                }
+            }
+            return;
+        }
+        if k == "match_arm"
+            && let Some(pat) = node.child_by_field_name("pattern")
+        {
+            if pat.kind() == "match_pattern" {
+                pass1_top_down(pat, src, tag, arid);
+            } else {
+                mark_subtree_arid(pat, arid);
+            }
+        }
         if matches!(
             k,
             "type_arguments"
@@ -384,10 +405,18 @@ fn build_arid_node_set(root: Node<'_>, src: &str, tag: &str) -> HashSet<usize> {
                 | "generic_type"
                 | "case_pattern"
                 | "pattern"
+                | "switch_label"
+                | "case_switch_label"
+                | "case_pattern_switch_label"
                 | "explicit_constructor_invocation"
         ) {
             mark_subtree_arid(node, arid);
             return;
+        }
+        if matches!(k, "switch_case" | "case_statement" | "expression_case")
+            && let Some(val) = node.child_by_field_name("value")
+        {
+            mark_subtree_arid(val, arid);
         }
         for field in ["type", "return_type", "result"] {
             if let Some(ty) = node.child_by_field_name(field) {
@@ -916,14 +945,41 @@ fn block_has_early_exit(body: Node<'_>, src: &str) -> bool {
     false
 }
 
-fn is_statement_position_if(node: Node<'_>) -> bool {
+fn is_statement_position_if(node: Node<'_>, src: &str, tag: &str) -> bool {
     let Some(parent) = node.parent() else {
         return true;
     };
+    if tag == "rust" {
+        let in_stmt_slot = parent.kind() == "expression_statement"
+            || (parent.kind() == "block" && node.next_named_sibling().is_some());
+        if !in_stmt_slot {
+            return false;
+        }
+        // In Rust, deleting `else` requires the `if` consequence to evaluate to `()`.
+        let Some(cons) = node.child_by_field_name("consequence") else {
+            return false;
+        };
+        let mut cur = cons.walk();
+        let stmts: Vec<Node<'_>> = cons.named_children(&mut cur).collect();
+        let Some(last) = stmts.last() else {
+            return true;
+        };
+        let lt = node_text(*last, src).trim();
+        return lt.ends_with(';')
+            || matches!(
+                last.kind(),
+                "expression_statement"
+                    | "let_declaration"
+                    | "return_expression"
+                    | "break_expression"
+                    | "continue_expression"
+            );
+    }
     matches!(
         parent.kind(),
         "block"
             | "statement_block"
+            | "statement_list"
             | "compound_statement"
             | "expression_statement"
             | "module"
@@ -933,6 +989,56 @@ fn is_statement_position_if(node: Node<'_>) -> bool {
             | "case_clause"
             | "match_arm"
     )
+}
+
+/// Returns `true` when a Rust expression (`Some(...)`, `vec![...]`, `&[...]`) is in a position
+/// with a concrete expected type (return / tail-return expression or explicitly typed `let`),
+/// preventing `E0282: type annotations needed` on untyped `let` bindings.
+fn is_rust_typed_or_return_position(node: Node<'_>) -> bool {
+    let mut cur = node;
+    while let Some(parent) = cur.parent() {
+        match parent.kind() {
+            "return_expression" => return true,
+            "let_declaration" => {
+                return parent.child_by_field_name("type").is_some();
+            }
+            "parenthesized_expression" | "arguments" => {
+                cur = parent;
+            }
+            "call_expression" => {
+                // Allow `vec![x]` inside `Some(vec![x])` when `Some(...)` itself is in a typed/return position
+                if let Some(f) = parent.child_by_field_name("function")
+                    && f.kind() == "identifier"
+                {
+                    cur = parent;
+                } else {
+                    return false;
+                }
+            }
+            "block" => {
+                // Must be the tail (last named) expression of the block, not followed by `;` or more stmts
+                if cur.next_named_sibling().is_some() {
+                    return false;
+                }
+                let Some(grand) = parent.parent() else {
+                    return false;
+                };
+                if grand.kind() == "function_item" {
+                    return true;
+                }
+                if matches!(grand.kind(), "if_expression" | "else_clause" | "match_arm") {
+                    cur = grand;
+                } else {
+                    return false;
+                }
+            }
+            "if_expression" | "else_clause" | "match_arm" | "match_block" | "match_expression" => {
+                cur = parent;
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn find_operator_token_child<'a>(node: Node<'a>, src: &'a str, ops: &[&str]) -> Option<Node<'a>> {
@@ -1009,8 +1115,12 @@ fn is_finite_for_loop(loop_node: Node<'_>, src: &str, tag: &str) -> bool {
             if tag == "python" {
                 true
             } else if tag == "go" {
-                // Only finite Go `for ... := range ...`, never `for { ... }` or `for i < n`
-                subtree_contains_kind(loop_node, &["range_clause"])
+                // Only finite Go `for ... := range ...` (check direct children ONLY so nested
+                // `for range` loops inside an outer infinite `for {}` do not misclassify it!)
+                let mut cur = loop_node.walk();
+                loop_node
+                    .children(&mut cur)
+                    .any(|ch| ch.kind() == "range_clause")
             } else {
                 false
             }
@@ -1036,7 +1146,7 @@ fn is_labeled_or_valued_jump(node: Node<'_>, src: &str, tag: &str) -> bool {
     for ch in node.named_children(&mut cursor) {
         if matches!(
             ch.kind(),
-            "label" | "loop_label" | "statement_identifier" | "identifier"
+            "label" | "loop_label" | "label_name" | "statement_identifier" | "identifier"
         ) {
             return true;
         }
@@ -1046,7 +1156,9 @@ fn is_labeled_or_valued_jump(node: Node<'_>, src: &str, tag: &str) -> bool {
         }
     }
     let t = node_text(node, src).trim();
-    t.contains('\'') || (t.starts_with("break ") && t != "break;")
+    t.contains('\'')
+        || (t.starts_with("break ") && t != "break;")
+        || (t.starts_with("continue ") && t != "continue;")
 }
 
 // ============================================================================
@@ -1257,6 +1369,9 @@ fn collect_candidates_from_ast(
                                 "instanceof_expression",
                             ],
                         ))
+                    // C / C++ `if (int x = ...)` init-declarations in condition
+                    || (matches!(tag, "c" | "cpp")
+                        && subtree_contains_kind(cond_node, &["declaration", "init_declarator"]))
                     // TS narrowing predicates
                     || (matches!(tag, "typescript" | "tsx") && is_ts_narrowing_condition(raw_cond));
 
@@ -1416,20 +1531,31 @@ fn collect_candidates_from_ast(
         // GROUP 3: SBR / SDL — Void Side-Effect & Branch Deletion (82.7%)
         // --------------------------------------------------------------------
         // 3a. Void call / field assignment statement deletion
-        if kind == "expression_statement" {
+        let is_go_direct_sdl = tag == "go"
+            && node.parent().is_some_and(|p| p.kind() == "statement_list")
+            && (kind == "call_expression"
+                || (kind == "assignment_statement"
+                    && find_operator_token_child(node, src, &["="]).is_some()
+                    && node.child_by_field_name("left").is_some_and(|l| {
+                        subtree_contains_kind(l, &["selector_expression", "index_expression"])
+                    })));
+        if kind == "expression_statement" || is_go_direct_sdl {
             let stmt_txt = node_text(node, src).trim();
             let rust_has_semi = tag != "rust" || stmt_txt.ends_with(';');
-            let inner = node.named_child(0);
-            let is_deletable_side_effect = inner.is_some_and(|ch| {
-                let ck = ch.kind();
-                let is_void_call = matches!(
-                    ck,
-                    "call" | "call_expression" | "method_invocation" | "invocation_expression"
-                );
-                let is_field_assign = matches!(ck, "assignment" | "assignment_expression")
-                    && ch
-                        .child_by_field_name("left")
-                        .is_some_and(|l| {
+            let inner = if is_go_direct_sdl {
+                Some(node)
+            } else {
+                node.named_child(0)
+            };
+            let is_deletable_side_effect = is_go_direct_sdl
+                || inner.is_some_and(|ch| {
+                    let ck = ch.kind();
+                    let is_void_call = matches!(
+                        ck,
+                        "call" | "call_expression" | "method_invocation" | "invocation_expression"
+                    );
+                    let is_field_assign = matches!(ck, "assignment" | "assignment_expression")
+                        && ch.child_by_field_name("left").is_some_and(|l| {
                             matches!(
                                 l.kind(),
                                 "attribute"
@@ -1443,8 +1569,8 @@ fn collect_candidates_from_ast(
                                     | "index_expression"
                             )
                         });
-                is_void_call || is_field_assign
-            });
+                    is_void_call || is_field_assign
+                });
             // Skip standalone Python `a >> b` DSL statements
             let is_py_dsl_shift = tag == "python"
                 && inner.is_some_and(|ch| ch.kind() == "binary_operator");
@@ -1503,7 +1629,7 @@ fn collect_candidates_from_ast(
         // 3c. `else` branch deletion (Python/JS or statement-position if/else without mandatory return)
         if kind == "else_clause" {
             let parent_if = node.parent();
-            let stmt_pos = parent_if.is_some_and(is_statement_position_if);
+            let stmt_pos = parent_if.is_some_and(|p| is_statement_position_if(p, src, tag));
             let else_has_return = subtree_contains_kind(
                 node,
                 &["return_statement", "return_expression", "throw_statement", "raise_statement"],
@@ -1700,8 +1826,8 @@ fn collect_candidates_from_ast(
             }
         }
 
-        // Rust type-safe return/value mutations: `Some(x)` -> `None`, `vec![...]` -> `vec![]`, `&[...]` -> `&[]`
-        if tag == "rust" {
+        // Rust type-safe return/typed-let mutations: `Some(x)` -> `None`, `vec![...]` -> `vec![]`, `&[...]` -> `&[]`
+        if tag == "rust" && is_rust_typed_or_return_position(node) {
             if kind == "call_expression"
                 && let Some(func) = node.child_by_field_name("function")
                 && node_text(func, src).trim() == "Some"

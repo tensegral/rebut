@@ -318,6 +318,65 @@ func Process(s string) string {
         go_muts
     );
 
+    // 1b. Positive Go SDL test: when local var has >= 2 remaining uses (decl + return),
+    // void call & field assignment ARE deleted; and nested `for range` inside infinite `for {}`
+    // must NOT turn outer `break` into `continue` (nor mutate labeled `continue outer`)!
+    let go_pos = r#"package demo
+func ProcessSafe(s string, xs []int) string {
+	v := s
+	notify(v)
+outer:
+	for {
+		for _, x := range xs {
+			if x == 1 {
+				continue outer
+			}
+			if x == 2 {
+				break
+			}
+		}
+		break
+	}
+	return v
+}
+"#;
+    let go_pos_muts = MicroMutationGate::collect_mutants_for_target_with_context(
+        go_pos,
+        Some("proc_safe.go"),
+        Some("go"),
+        2,
+        18,
+        30,
+    );
+    assert!(
+        go_pos_muts
+            .iter()
+            .any(|m| m.line == 4 && m.mutation == "SDL -> DeleteSideEffect"),
+        "Go void call `notify(v)` with >= 2 remaining uses MUST be deleted by SDL: {:?}",
+        go_pos_muts
+    );
+    assert!(
+        !go_pos_muts
+            .iter()
+            .any(|m| m.line == 9 && m.mutation == "Continue -> Break"),
+        "Labeled Go `continue outer` MUST NOT be mutated: {:?}",
+        go_pos_muts
+    );
+    assert!(
+        go_pos_muts
+            .iter()
+            .any(|m| m.line == 12 && m.mutation == "Break -> Continue"),
+        "Inner finite `for range` `break` MUST mutate to `continue`: {:?}",
+        go_pos_muts
+    );
+    assert!(
+        !go_pos_muts
+            .iter()
+            .any(|m| m.line == 15 && m.mutation == "Break -> Continue"),
+        "Outer infinite `for {{}}` `break` MUST NOT mutate to `continue` despite nested `for range`: {:?}",
+        go_pos_muts
+    );
+
     // 2. Python `raise` -> `pass` in except/multi-stmt if, NOT duplicated on single-stmt if
     let py = r#"def handle(x: int) -> int:
     if x < 0:
@@ -394,10 +453,12 @@ func Process(s string) string {
 #[test]
 fn test_w3_3_type_safe_returns_chaining_omission_and_lib_pairs() {
     // Rust: Some(x)->None, vec![...]->vec![], &[...]->&[], `.trim()` ONLY when chained, starts_with<->ends_with
+    // Untyped `let _s = &[1, 2, 3];` must NOT mutate to `&[]` (E0282), while typed/return `&[1, 2, 3]` DOES!
     let rs = r#"pub fn norm(owned: String, xs: &[i32]) -> Option<Vec<i32>> {
     let bare_ref: &str = owned.trim();
     if owned.trim().starts_with("ok") && !bare_ref.is_empty() {
-        let _s = &[1, 2, 3];
+        let _untyped = &[1, 2, 3];
+        let _typed: &[i32] = &[1, 2, 3];
         return Some(vec![xs[0]]);
     }
     None
@@ -408,7 +469,7 @@ fn test_w3_3_type_safe_returns_chaining_omission_and_lib_pairs() {
         Some("norm.rs"),
         Some("rust"),
         1,
-        8,
+        9,
         30,
     );
     assert!(
@@ -425,8 +486,15 @@ fn test_w3_3_type_safe_returns_chaining_omission_and_lib_pairs() {
         "Chained `owned.trim().starts_with(...)` MUST omit `.trim()`: {:?}",
         rs_muts
     );
+    assert!(
+        !rs_muts
+            .iter()
+            .any(|m| m.line == 4 && m.mutation == "SliceLiteral -> EmptySlice"),
+        "Untyped `let _untyped = &[1, 2, 3];` must NOT mutate to `&[]` (E0282): {:?}",
+        rs_muts
+    );
     assert!(rs_muts.iter().any(|m| m.mutation == "StartsWith -> EndsWith"));
-    assert!(rs_muts.iter().any(|m| m.mutation == "SliceLiteral -> EmptySlice"));
+    assert!(rs_muts.iter().any(|m| m.line == 5 && m.mutation == "SliceLiteral -> EmptySlice"));
     assert!(rs_muts.iter().any(|m| m.mutation == "VecLiteral -> EmptyVec" && m.mutated_line.contains("vec![]")));
     assert!(rs_muts.iter().any(|m| m.mutation == "Some -> None"));
 }
@@ -578,7 +646,9 @@ fn test_w3_3_deterministic_1_per_line_round_robin_ordering() {
 #[test]
 fn test_w3_3_rust_dogfood_zero_stillborn_on_if_let_and_trim() {
     // Compile EVERY generated mutant with real `rustc --crate-type lib --emit=metadata`
-    // to prove 0% stillborn compile errors on idiomatic Rust (`if let`, `.trim()`, `vec![]`, `0..n`, `fn new`).
+    // to prove 0% stillborn compile errors on idiomatic Rust (`if let`, `.trim()`, `vec![]`, `0..n`,
+    // `fn new`, `match b { true => 1, false => 0 }`, tail `if flag { 1 } else { 2 }`,
+    // untyped `let _s = &[1, 2, 3];`, and return `&[1, 2, 3]`).
     let dir = tempdir().unwrap();
     let root = dir.path();
     let rust_src = r#"pub struct Engine {
@@ -588,6 +658,22 @@ fn test_w3_3_rust_dogfood_zero_stillborn_on_if_let_and_trim() {
 impl Engine {
     pub fn new(limit: usize) -> Self {
         Self { limit: limit + 1 }
+    }
+
+    pub fn choose(flag: bool) -> i32 {
+        if flag { 1 } else { 2 }
+    }
+
+    pub fn flip(b: bool) -> i32 {
+        match b {
+            true => 1,
+            false => 0,
+        }
+    }
+
+    pub fn default_slice() -> &'static [i32] {
+        let _s = &[1, 2, 3];
+        &[1, 2, 3]
     }
 
     pub fn inspect(&self, raw: String, opt: Option<usize>, items: &[i32]) -> Option<Vec<i32>> {
@@ -612,13 +698,34 @@ impl Engine {
         Some("src/engine.rs"),
         Some("rust"),
         1,
-        25,
-        16,
+        42,
+        40,
     );
     assert!(
-        mutants.len() >= 6,
-        "Expected >= 6 viable Rust mutants, got {}",
+        mutants.len() >= 10,
+        "Expected >= 10 viable Rust mutants, got {}",
         mutants.len()
+    );
+    assert!(
+        !mutants
+            .iter()
+            .any(|m| m.line == 11 && m.mutation == "SBR -> DeleteElse"),
+        "Tail expression `if flag {{ 1 }} else {{ 2 }}` must NOT delete else (E0317): {:?}",
+        mutants
+    );
+    assert!(
+        !mutants
+            .iter()
+            .any(|m| (16..=17).contains(&m.line) && m.mutation.contains("bool:")),
+        "Rust match pattern `true`/`false` must NOT be mutated (E0004): {:?}",
+        mutants
+    );
+    assert!(
+        mutants
+            .iter()
+            .any(|m| m.line == 23 && m.mutation == "SliceLiteral -> EmptySlice"),
+        "Tail-return `&[1, 2, 3]` MUST mutate to `&[]`: {:?}",
+        mutants
     );
 
     let mut stillborn_errors = Vec::new();
@@ -653,13 +760,13 @@ impl Engine {
     }
     assert!(
         stillborn_errors.is_empty(),
-        "Rust dogfood MUST produce 0 stillborn mutants on `if let` / `.trim()` / `vec![]` / `0..n`:\n{}",
+        "Rust dogfood MUST produce 0 stillborn mutants on `if let` / `.trim()` / `match` / tail `if/else` / `&[]`:\n{}",
         stillborn_errors.join("\n\n")
     );
 }
 
 #[test]
-fn test_w3_3_entry_trap_c_cpp_pragma_once_and_mocked_sut_and_http500() {
+fn test_w3_3_entry_trap_c_cpp_pragma_once_and_cpp_if_init_guard() {
     // 1. C++ `#pragma once` include injection safety
     let cpp = "#pragma once\nint sum(int a, int b) {\n    return a + b;\n}\n";
     let span = FunctionSpan {
@@ -678,4 +785,22 @@ fn test_w3_3_entry_trap_c_cpp_pragma_once_and_mocked_sut_and_http500() {
     assert_eq!(tag, "cpp");
     assert!(trapped.starts_with("#pragma once\n#include <stdio.h>\n#include <stdlib.h>\n"));
     assert!(trapped.contains("fputs(\"__REBUT_PROBE__\\n\", stderr);"));
+
+    // 2. C++ `if (int x = get())` init-declaration must skip GuardBypass
+    let cpp_init = "int run() {\n    if (int x = compute()) {\n        return x + 1;\n    }\n    return 0;\n}\n";
+    let cpp_muts = MicroMutationGate::collect_mutants_for_target_with_context(
+        cpp_init,
+        Some("run.cpp"),
+        Some("cpp"),
+        1,
+        6,
+        15,
+    );
+    assert!(
+        !cpp_muts
+            .iter()
+            .any(|m| m.line == 2 && m.mutation.contains("Guard")),
+        "C++ `if (int x = compute())` must skip GuardBypass: {:?}",
+        cpp_muts
+    );
 }

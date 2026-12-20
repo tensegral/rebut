@@ -341,10 +341,14 @@ rec = {{
 }}
 with open(log_path, "a", encoding="utf-8") as f:
     f.write(json.dumps(rec) + "\n")
-# Fail when mutated (x - x) so mutants are killed; pass on original (x + x)
+# Fail on Entry-Trap probe (`__REBUT_PROBE__`) or mutated (`x - x`); pass on original (`x + x`)
 lib_path = os.path.join(os.getcwd(), "src", "lib.rs")
 src = open(lib_path, encoding="utf-8").read() if os.path.exists(lib_path) else ""
-if "x + x" in src:
+if "__REBUT_PROBE__" in src:
+    sys.stderr.write("__REBUT_PROBE__\n")
+    print("running 1 test\ntest tests::test_double ... FAILED\ntest result: FAILED. 0 passed; 1 failed;")
+    sys.exit(101)
+elif "x + x" in src:
     print("running 1 test\ntest tests::test_double ... ok\ntest result: ok. 1 passed; 0 failed;")
     sys.exit(0)
 else:
@@ -640,6 +644,11 @@ fn test_ts_js_monorepo_upward_node_bin_selector_and_mts_cts_cjs() {
 rec = {{"cwd": os.getcwd(), "args": sys.argv[1:]}}
 with open(r"{}", "a", encoding="utf-8") as f:
     f.write(json.dumps(rec) + "\n")
+math_path = os.path.join(os.getcwd(), "src", "math.mts")
+src = open(math_path, encoding="utf-8").read() if os.path.exists(math_path) else ""
+if "__REBUT_PROBE__" in src:
+    sys.stderr.write("__REBUT_PROBE__\n")
+    sys.exit(1)
 print("PASS")
 sys.exit(0)
 "#,
@@ -688,8 +697,8 @@ sys.exit(0)
     let recs = read_jsonl_records(&log_file);
     assert_eq!(
         recs.len(),
-        3,
-        "All 3 extensions (.mts, .cts, .cjs) must invoke upward pkg-a vitest bin"
+        6,
+        "All 3 extensions (.mts, .cts, .cjs) must invoke upward pkg-a vitest bin (baseline + unconditional Entry-Trap probe each)"
     );
 
     let expected_cwd = pkg_a.canonicalize().unwrap();
@@ -711,7 +720,7 @@ sys.exit(0)
         vec!["run", "tests/math.test.mts", "-t", "adds numbers"]
     );
 
-    let cts_args: Vec<&str> = recs[1]["args"]
+    let cts_args: Vec<&str> = recs[2]["args"]
         .as_array()
         .unwrap()
         .iter()
@@ -719,7 +728,7 @@ sys.exit(0)
         .collect();
     assert_eq!(cts_args, vec!["run", "tests/math.test.cts"]);
 
-    let cjs_args: Vec<&str> = recs[2]["args"]
+    let cjs_args: Vec<&str> = recs[4]["args"]
         .as_array()
         .unwrap()
         .iter()
@@ -803,7 +812,11 @@ for p in calc_candidates:
     if os.path.exists(p):
         src = open(p, encoding="utf-8").read()
         break
-if "a + b" in src:
+if "__REBUT_PROBE__" in src:
+    sys.stderr.write("__REBUT_PROBE__\n")
+    print("--- FAIL: TestAdd (0.00s)\nFAIL\texample.com/billing/pkg/calc\t0.002s")
+    sys.exit(1)
+elif "a + b" in src:
     print("ok  \texample.com/billing/pkg/calc\t0.002s")
     sys.exit(0)
 else:
