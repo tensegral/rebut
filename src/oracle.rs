@@ -11,7 +11,6 @@ use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 use std::sync::OnceLock;
 use walkdir::WalkDir;
 
@@ -281,38 +280,68 @@ pub fn discover_target_specs(
     // 3. Repository documentation (`README*`, `SPEC*`, `PRD*`, `docs/**`, `openapi.*`)
     if short_sym.len() >= 2 && specs.len() < MAX_SPEC_SNIPPETS {
         let mut doc_files = Vec::new();
-        let walker = WalkDir::new(repo_path)
-            .max_depth(4)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| {
-                if e.file_type().is_dir() {
-                    if e.depth() == 0 {
-                        return true;
-                    }
-                    let name = e.file_name().to_string_lossy();
-                    let rel = e
-                        .path()
-                        .strip_prefix(repo_path)
-                        .unwrap_or(e.path())
-                        .to_string_lossy();
-                    return !is_noisy_dir(&name, &rel);
+        if let Ok(root_entries) = fs::read_dir(repo_path) {
+            let mut doc_subdirs = Vec::new();
+            for entry in root_entries.flatten() {
+                let path = entry.path();
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
                 }
-                true
-            });
-
-        for entry in walker.flatten() {
-            if entry.file_type().is_file() {
-                let rel = entry
-                    .path()
-                    .strip_prefix(repo_path)
-                    .unwrap_or(entry.path())
-                    .to_string_lossy()
-                    .replace('\\', "/");
-                if is_candidate_repo_doc(&rel) {
-                    doc_files.push((rel, entry.path().to_path_buf()));
-                    if doc_files.len() >= 40 {
-                        break;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if ft.is_file() {
+                    if is_candidate_repo_doc(&name) {
+                        doc_files.push((name, path));
+                        if doc_files.len() >= 40 {
+                            break;
+                        }
+                    }
+                } else if ft.is_dir()
+                    && matches!(
+                        name.to_ascii_lowercase().as_str(),
+                        "docs" | "doc" | "specs" | "spec"
+                    )
+                {
+                    doc_subdirs.push(path);
+                }
+            }
+            doc_subdirs.sort();
+            for sub_dir in doc_subdirs {
+                if doc_files.len() >= 40 {
+                    break;
+                }
+                let walker = WalkDir::new(&sub_dir)
+                    .max_depth(3)
+                    .follow_links(false)
+                    .into_iter()
+                    .filter_entry(|e| {
+                        if e.file_type().is_dir() {
+                            let name = e.file_name().to_string_lossy();
+                            let rel = e
+                                .path()
+                                .strip_prefix(repo_path)
+                                .unwrap_or(e.path())
+                                .to_string_lossy();
+                            return !is_noisy_dir(&name, &rel);
+                        }
+                        true
+                    });
+                for entry in walker.flatten() {
+                    if entry.file_type().is_file() {
+                        let rel = entry
+                            .path()
+                            .strip_prefix(repo_path)
+                            .unwrap_or(entry.path())
+                            .to_string_lossy()
+                            .replace('\\', "/");
+                        if is_candidate_repo_doc(&rel) {
+                            doc_files.push((rel, entry.path().to_path_buf()));
+                            if doc_files.len() >= 40 {
+                                break;
+                            }
+                        }
                     }
                 }
             }
@@ -340,45 +369,20 @@ pub fn discover_target_specs(
         }
     }
 
-    // 4. Git commit history for the target source file (only when `.git` exists)
-    if specs.len() < MAX_SPEC_SNIPPETS
-        && !resolved_rel.is_empty()
-        && repo_path.join(".git").exists()
-    {
-        let git_out = Command::new("git")
-            .args([
-                "log",
-                "-n",
-                "3",
-                "--pretty=format:%h|%s",
-                "--",
-                resolved_rel,
-            ])
-            .current_dir(repo_path)
-            .output();
-        if let Ok(out) = git_out
-            && out.status.success()
-        {
-            let stdout = String::from_utf8_lossy(&out.stdout);
-            let mut commit_added = 0usize;
-            for line in stdout.lines() {
-                if specs.len() >= MAX_SPEC_SNIPPETS || commit_added >= 2 {
-                    break;
-                }
-                let mut parts = line.splitn(2, '|');
-                let hash = parts.next().unwrap_or("").trim();
-                let subject = parts.next().unwrap_or("").trim();
-                if !hash.is_empty() && !subject.is_empty() {
-                    push_unique_spec(
-                        &mut specs,
-                        &mut seen,
-                        "git_commit",
-                        format!("git:{}", hash),
-                        subject,
-                    );
-                    commit_added += 1;
-                }
+    // 4. Git commit history for the target source file (HEAD-keyed cache; skips when `.git` absent)
+    if specs.len() < MAX_SPEC_SNIPPETS && !resolved_rel.is_empty() {
+        let commits = crate::graph_cache::recent_git_commits_for_file(repo_path, resolved_rel, 3);
+        for (hash, subject) in commits.into_iter().take(2) {
+            if specs.len() >= MAX_SPEC_SNIPPETS {
+                break;
             }
+            push_unique_spec(
+                &mut specs,
+                &mut seen,
+                "git_commit",
+                format!("git:{}", hash),
+                &subject,
+            );
         }
     }
 
@@ -2362,6 +2366,15 @@ pub fn audit_changed_files_env_keys(
         }
     }
     declared_env_example_keys.sort();
+
+    if changed_files.is_empty() {
+        return ConfigAuditReport {
+            env_example_files,
+            referenced_env_keys: Vec::new(),
+            declared_env_example_keys,
+            missing_env_example_keys: Vec::new(),
+        };
+    }
 
     let regexes = env_read_regexes();
     let mut referenced_env_keys = Vec::new();

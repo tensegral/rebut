@@ -560,3 +560,161 @@ pub fn load_or_update_graph_inputs(
         stats,
     }
 }
+
+const FILE_GIT_LOG_CACHE_CAP: usize = 2048;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FileGitLogCacheFile {
+    schema_version: u32,
+    git_head: String,
+    #[serde(default)]
+    files: BTreeMap<String, Vec<(String, String)>>,
+}
+
+/// Returns the isolated per-file git log cache path (`rebut_dot_dir(repo_path).join("file_git_log_cache.json")`).
+pub fn file_git_log_cache_path(repo_path: &Path) -> PathBuf {
+    rebut_dot_dir(repo_path).join("file_git_log_cache.json")
+}
+
+fn load_file_git_log_cache(repo_path: &Path, head_key: &str) -> FileGitLogCacheFile {
+    let path = file_git_log_cache_path(repo_path);
+    if !path.is_file() {
+        return FileGitLogCacheFile {
+            schema_version: GRAPH_CACHE_SCHEMA_VERSION,
+            git_head: head_key.to_string(),
+            files: BTreeMap::new(),
+        };
+    }
+
+    let raw = match fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) => {
+            diag::warn(
+                "state",
+                format!(
+                    "Failed to read file git log cache {}: {}; rebuilding",
+                    path.display(),
+                    e
+                ),
+            );
+            return FileGitLogCacheFile {
+                schema_version: GRAPH_CACHE_SCHEMA_VERSION,
+                git_head: head_key.to_string(),
+                files: BTreeMap::new(),
+            };
+        }
+    };
+
+    match serde_json::from_str::<FileGitLogCacheFile>(&raw) {
+        Ok(parsed)
+            if parsed.schema_version == GRAPH_CACHE_SCHEMA_VERSION
+                && parsed.git_head == head_key =>
+        {
+            parsed
+        }
+        Ok(_) => FileGitLogCacheFile {
+            schema_version: GRAPH_CACHE_SCHEMA_VERSION,
+            git_head: head_key.to_string(),
+            files: BTreeMap::new(),
+        },
+        Err(e) => {
+            diag::warn(
+                "state",
+                format!(
+                    "Corrupt file git log cache JSON at {} ({}); rebuilding",
+                    path.display(),
+                    e
+                ),
+            );
+            FileGitLogCacheFile {
+                schema_version: GRAPH_CACHE_SCHEMA_VERSION,
+                git_head: head_key.to_string(),
+                files: BTreeMap::new(),
+            }
+        }
+    }
+}
+
+/// Returns up to `limit` recent `(short_hash, subject)` commits for `rel_path`, backed by a
+/// `.git/HEAD`-keyed cache in `rebut_dot_dir(repo_path)` so warm `blueprint` / `context` calls
+/// avoid spawning `git log` repeatedly.
+pub fn recent_git_commits_for_file(
+    repo_path: &Path,
+    rel_path: &str,
+    limit: usize,
+) -> Vec<(String, String)> {
+    if limit == 0 || rel_path.trim().is_empty() {
+        return Vec::new();
+    }
+    let Some(head_key) = resolve_git_head_key(repo_path) else {
+        return Vec::new();
+    };
+
+    let norm_rel = rel_path.replace('\\', "/");
+    let fetch_limit = limit.max(3);
+    let mut cache = load_file_git_log_cache(repo_path, &head_key);
+
+    if let Some(cached) = cache.files.get(&norm_rel)
+        && (cached.len() >= limit || limit <= 3)
+    {
+        return cached.iter().take(limit).cloned().collect();
+    }
+
+    let limit_str = fetch_limit.to_string();
+    let git_out = Command::new("git")
+        .args([
+            "log",
+            "-n",
+            &limit_str,
+            "--pretty=format:%h|%s",
+            "--",
+            &norm_rel,
+        ])
+        .current_dir(repo_path)
+        .output();
+
+    let mut commits: Vec<(String, String)> = Vec::new();
+    let mut git_ok = false;
+    if let Ok(out) = git_out
+        && out.status.success()
+    {
+        git_ok = true;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for line in stdout.lines() {
+            let mut parts = line.splitn(2, '|');
+            let hash = parts.next().unwrap_or("").trim();
+            let subject = parts.next().unwrap_or("").trim();
+            if !hash.is_empty() && !subject.is_empty() {
+                commits.push((hash.to_string(), subject.to_string()));
+            }
+        }
+    }
+
+    if git_ok {
+        if cache.files.len() >= FILE_GIT_LOG_CACHE_CAP {
+            cache.files.clear();
+        }
+        cache.files.insert(norm_rel, commits.clone());
+        ensure_rebut_gitignore(repo_path);
+        let cache_path = file_git_log_cache_path(repo_path);
+        if let Ok(serialized) = serde_json::to_string(&cache)
+            && let Err(e) = atomic_write_locked(
+                repo_path,
+                ".file_git_log_cache.lock",
+                &cache_path,
+                &serialized,
+            )
+        {
+            diag::debug(
+                "cache",
+                format!(
+                    "Best-effort file git log cache write failed for {}: {}",
+                    cache_path.display(),
+                    e
+                ),
+            );
+        }
+    }
+
+    commits.into_iter().take(limit).collect()
+}

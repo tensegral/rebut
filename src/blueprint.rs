@@ -18,6 +18,7 @@ use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub fn is_non_code_or_doc_path(rel_path: &str) -> bool {
     let norm = normalize_rel_path(rel_path);
@@ -52,6 +53,69 @@ pub fn is_non_code_or_doc_path(rel_path: &str) -> bool {
         || lower.starts_with(".agents/")
 }
 
+fn assess_file_risk_tier_with_parsed(
+    cfg: &RebutConfig,
+    norm: &str,
+    content_opt: Option<&str>,
+    parsed_functions: Option<&[FunctionSpan]>,
+    caller_count_hint: usize,
+) -> String {
+    if norm.is_empty() || is_non_code_or_doc_path(norm) {
+        return "LOW".to_string();
+    }
+
+    for pat in &cfg.gate.high_risk_paths {
+        if glob_matches(pat, norm) {
+            return "HIGH".to_string();
+        }
+    }
+
+    let ext = Path::new(norm)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let Some(lang) = detect_language_for_ext(ext) else {
+        return "LOW".to_string();
+    };
+
+    let Some(content) = content_opt else {
+        // Brand new source file in a non-trivial path defaults to MEDIUM until inspected
+        return "MEDIUM".to_string();
+    };
+
+    if detect_concurrency_risk("", content, lang).is_some()
+        || detect_integration_slice(norm, content, lang, &[], &[], &HashMap::new()).is_some()
+        || caller_count_hint >= 3
+    {
+        return "HIGH".to_string();
+    }
+
+    let owned_fns;
+    let fns = if let Some(pre) = parsed_functions {
+        pre
+    } else {
+        owned_fns = parse_source_content(content, norm, lang).functions;
+        &owned_fns
+    };
+    let has_substantial_fn = fns.iter().any(|f| {
+        let len = f.end.saturating_sub(f.start) + 1;
+        let has_branch = f.source.contains("if ")
+            || f.source.contains("if(")
+            || f.source.contains("match ")
+            || f.source.contains("switch ")
+            || f.source.contains("raise ")
+            || f.source.contains("throw ")
+            || f.source.contains("return Err");
+        len >= 4 && has_branch
+    });
+
+    if has_substantial_fn || caller_count_hint >= 1 || !fns.is_empty() && content.lines().count() >= 10 {
+        "MEDIUM".to_string()
+    } else {
+        "LOW".to_string()
+    }
+}
+
 /// Computes `LOW` | `MEDIUM` | `HIGH` risk tier for a source file (using optional proposed content).
 pub fn assess_file_risk_tier(
     repo_path: &Path,
@@ -65,58 +129,36 @@ pub fn assess_file_risk_tier(
     }
 
     let cfg = RebutConfig::load(repo_path);
-    for pat in &cfg.gate.high_risk_paths {
-        if glob_matches(pat, &norm) {
-            return "HIGH".to_string();
-        }
-    }
-
-    let ext = Path::new(&norm)
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
-    let Some(lang) = detect_language_for_ext(ext) else {
-        return "LOW".to_string();
-    };
-
     let owned_content;
     let content = if let Some(ov) = content_override {
-        ov
+        Some(ov)
     } else if let Some(safe) = sanitize_repo_relative_path(repo_path, &norm)
         && let Some(disk) = read_bounded_source_file(&repo_path.join(safe))
     {
         owned_content = disk;
-        &owned_content
+        Some(owned_content.as_str())
     } else {
-        // Brand new source file in a non-trivial path defaults to MEDIUM until inspected
-        return "MEDIUM".to_string();
+        None
     };
 
-    if detect_concurrency_risk("", content, lang).is_some()
-        || detect_integration_slice(&norm, content, lang, &[], &[], &HashMap::new()).is_some()
-        || caller_count_hint >= 3
-    {
-        return "HIGH".to_string();
-    }
+    assess_file_risk_tier_with_parsed(&cfg, &norm, content, None, caller_count_hint)
+}
 
-    let parsed = parse_source_content(content, &norm, lang);
-    let has_substantial_fn = parsed.functions.iter().any(|f| {
-        let len = f.end.saturating_sub(f.start) + 1;
-        let has_branch = f.source.contains("if ")
-            || f.source.contains("if(")
-            || f.source.contains("match ")
-            || f.source.contains("switch ")
-            || f.source.contains("raise ")
-            || f.source.contains("throw ")
-            || f.source.contains("return Err");
-        len >= 4 && has_branch
-    });
+fn sibling_guard_helper_regex() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"\b((?:ensure|verify|require|check|validate|assert)_[A-Za-z0-9_]+|(?:is_locked|kyc_verified|has_permission|is_active))\b",
+        )
+        .ok()
+    })
+    .as_ref()
+}
 
-    if has_substantial_fn || caller_count_hint >= 1 || !parsed.functions.is_empty() && content.lines().count() >= 10 {
-        "MEDIUM".to_string()
-    } else {
-        "LOW".to_string()
-    }
+fn lock_number_regex() -> Option<&'static Regex> {
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\b(\d+(?:_\d+)*(?:\.\d+)?%?)\b").ok())
+        .as_ref()
 }
 
 fn extract_sibling_archetype(
@@ -180,10 +222,7 @@ fn extract_sibling_archetype(
     let mut return_styles: HashMap<String, usize> = HashMap::new();
     let mut guard_counts: HashMap<String, usize> = HashMap::new();
 
-    let helper_re = Regex::new(
-        r"\b((?:ensure|verify|require|check|validate|assert)_[A-Za-z0-9_]+|(?:is_locked|kyc_verified|has_permission|is_active))\b",
-    )
-    .ok();
+    let helper_re = sibling_guard_helper_regex();
 
     let mut candidate_fns = 0usize;
     for (_src, f, lang) in &all_fns {
@@ -220,7 +259,7 @@ fn extract_sibling_archetype(
             } else {
                 mask_python_line(line)
             };
-            if let Some(ref re) = helper_re {
+            if let Some(re) = helper_re {
                 for cap in re.captures_iter(&masked) {
                     if let Some(m) = cap.get(1) {
                         let tok = m.as_str().to_string();
@@ -254,7 +293,7 @@ fn extract_sibling_archetype(
 }
 
 fn extract_numbers_for_lock(text: &str) -> Vec<String> {
-    let Ok(re) = Regex::new(r"\b(\d+(?:_\d+)*(?:\.\d+)?%?)\b") else {
+    let Some(re) = lock_number_regex() else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -337,11 +376,19 @@ pub fn generate_blueprint(
 
     let env_audit = audit_changed_files_env_keys(repo_path, &[]);
     let allowed_env_keys = env_audit.declared_env_example_keys;
-    let risk_tier = assess_file_risk_tier(repo_path, &norm_file, local_content.as_deref(), 0);
+    let risk_tier = assess_file_risk_tier_with_parsed(
+        &cfg,
+        &norm_file,
+        local_content.as_deref(),
+        Some(&local_functions),
+        0,
+    );
 
     // Record blueprint visit + Spec Lock in SessionState
     let mut state = SessionState::load(repo_path);
+    let prev_blueprinted_len = state.blueprinted_files.len();
     SessionState::push_unique(&mut state.blueprinted_files, &norm_file);
+    let mut state_dirty = state.blueprinted_files.len() != prev_blueprinted_len;
     let mut spec_lock_recorded = false;
 
     for fc in &structured_specs {
@@ -387,7 +434,12 @@ pub fn generate_blueprint(
         spec_lock_recorded = true;
     }
 
-    let _ = state.save(repo_path);
+    if spec_lock_recorded {
+        state_dirty = true;
+    }
+    if state_dirty {
+        let _ = state.save(repo_path);
+    }
 
     CodeBlueprint {
         status: "success".to_string(),
