@@ -623,9 +623,10 @@ impl MicroMutationGate {
             );
             (t0.elapsed().as_millis() as u64).max(1)
         };
+        let effective_min_ms = probe::effective_min_timeout_for_lang(lang, &cfg.runners);
         let mutant_timeout_ms = baseline_ms
             .saturating_mul(cfg.runners.timeout_multiplier)
-            .clamp(cfg.runners.min_timeout_ms, cfg.runners.max_timeout_ms);
+            .clamp(effective_min_ms, cfg.runners.max_timeout_ms);
 
         let mut details = Vec::new();
         let mut killed = 0usize;
@@ -2070,5 +2071,22 @@ mod tests {
 
         std::fs::write(clean_src.join("math.py"), "x = 2\n").expect("write math.py");
         assert!(src_dir_shadows_python_stdlib(&clean_src));
+    }
+
+    #[test]
+    fn test_compiled_language_timeout_floor_respects_max_cap() {
+        let def_cfg = crate::config::RunnersConfig::default();
+        assert_eq!(probe::effective_min_timeout_for_lang("rust", &def_cfg), 45_000);
+        assert_eq!(probe::effective_min_timeout_for_lang("go", &def_cfg), 25_000);
+        assert_eq!(probe::effective_min_timeout_for_lang("python", &def_cfg), 10_000);
+
+        let tight_cfg = crate::config::RunnersConfig {
+            min_timeout_ms: 1_500,
+            max_timeout_ms: 5_000,
+            ..crate::config::RunnersConfig::default()
+        };
+        assert_eq!(probe::effective_min_timeout_for_lang("rust", &tight_cfg), 5_000);
+        assert_eq!(probe::effective_min_timeout_for_lang("go", &tight_cfg), 5_000);
+        assert_eq!(probe::effective_min_timeout_for_lang("python", &tight_cfg), 1_500);
     }
 }

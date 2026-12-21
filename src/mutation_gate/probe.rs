@@ -408,6 +408,18 @@ pub fn build_entry_trap_source(
     Some((out, grammar_tag))
 }
 
+pub(crate) fn effective_min_timeout_for_lang(lang: &str, runners_cfg: &RunnersConfig) -> u64 {
+    let compiled_floor = match lang {
+        "rust" => 45_000,
+        "go" | "java" | "csharp" | "c" | "cpp" => 25_000,
+        _ => 0,
+    };
+    runners_cfg
+        .min_timeout_ms
+        .max(compiled_floor)
+        .min(runners_cfg.max_timeout_ms)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_runtime_entry_trap_probe_with_sandbox(
     sandbox: Option<&MutationSandbox>,
@@ -427,9 +439,10 @@ pub(crate) fn run_runtime_entry_trap_probe_with_sandbox(
         return Ok(false);
     };
 
+    let min_timeout_ms = effective_min_timeout_for_lang(lang, runners_cfg);
     let probe_timeout_ms = baseline_ms
         .saturating_mul(runners_cfg.timeout_multiplier)
-        .clamp(runners_cfg.min_timeout_ms, runners_cfg.max_timeout_ms);
+        .clamp(min_timeout_ms, runners_cfg.max_timeout_ms);
 
     let (probe_passed, probe_code, probe_output) = if let Some(sb) = sandbox {
         sb.overwrite_rel(resolved_source, &probe_source)?;
@@ -460,6 +473,13 @@ pub(crate) fn run_runtime_entry_trap_probe_with_sandbox(
             None,
         )
     };
+
+    if probe_code == 124 {
+        return Err(format!(
+            "ENTRY_TRAP_TIMEOUT: Entry-trap probe exceeded {}ms (increase [runners].max_timeout_ms in rebut.toml if incremental compilation or test execution is slow).",
+            probe_timeout_ms
+        ));
+    }
 
     Ok(evaluate_entry_trap_verdict(
         grammar_tag,

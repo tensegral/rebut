@@ -249,4 +249,46 @@ def test_http_endpoint():
     );
     assert_eq!(http_res.proof_grade, "TITANIUM", "{}", http_res.message);
     assert_eq!(http_res.proof_status, "pass");
+
+    // Timeout during Entry-Trap probe MUST fail-closed as ENTRY_TRAP_TIMEOUT (never misreported as PSEUDOSWEEP!)
+    let timeout_dir = tempdir().unwrap();
+    let t_root = timeout_dir.path();
+    fs::create_dir_all(t_root.join("src")).unwrap();
+    fs::create_dir_all(t_root.join("tests")).unwrap();
+    fs::write(
+        t_root.join("rebut.toml"),
+        "[runners]\nsandbox = true\nmin_timeout_ms = 1000\nmax_timeout_ms = 1500\ntimeout_multiplier = 1\n",
+    )
+    .unwrap();
+    fs::write(
+        t_root.join("src/slow.py"),
+        "def compute(x: int) -> int:\n    return x + 1\n",
+    )
+    .unwrap();
+    // Baseline runs quickly; when `__REBUT_PROBE__` raises RuntimeError, catch it and sleep past 1.5s timeout!
+    fs::write(
+        t_root.join("tests/test_slow.py"),
+        "import time\nfrom src.slow import compute\n\ndef test_slow_probe():\n    try:\n        assert compute(1) == 2\n    except RuntimeError as exc:\n        if '__REBUT_PROBE__' in str(exc):\n            time.sleep(3.0)\n        raise\n",
+    )
+    .unwrap();
+    let to_res = MicroMutationGate::verify_proof(
+        t_root,
+        "FUNC:compute",
+        "tests/test_slow.py",
+        Some("src/slow.py"),
+        true,
+        2,
+        None,
+    );
+    assert_eq!(to_res.proof_grade, "FAILED", "{}", to_res.message);
+    assert!(
+        to_res.message.contains("ENTRY_TRAP_TIMEOUT"),
+        "Probe timeout must report ENTRY_TRAP_TIMEOUT, not PSEUDOSWEEP: {}",
+        to_res.message
+    );
+    assert!(
+        !to_res.message.contains("PSEUDOSWEEP"),
+        "Probe timeout must never be mislabeled as PSEUDOSWEEP: {}",
+        to_res.message
+    );
 }

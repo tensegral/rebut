@@ -17,4 +17,4 @@ jobs:
           fetch-depth: 0
 
       - name: Run Rebut PR Gate
-        uses: tensegral/rebut@v1.0.0-rc.1
+        uses: tensegral/rebut@v1.0.0-rc.2
