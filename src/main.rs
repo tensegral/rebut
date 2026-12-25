@@ -17,7 +17,9 @@ use rebut::doctor::{
 };
 use rebut::git_diff::compute_pr_diff;
 use rebut::graph_rag::CodeGraphRAG;
-use rebut::hooks::{install_ci_workflow, install_hooks, run_hook_event};
+use rebut::hooks::{
+    check_proof_certification_role, install_ci_workflow, install_hooks, run_hook_event,
+};
 use rebut::mcp::serve_mcp_stdio;
 use rebut::memory_cls::GraphMemoryManager;
 use rebut::mutation_gate::MicroMutationGate;
@@ -48,7 +50,7 @@ fn print_json<T: serde::Serialize>(val: &T) {
 #[command(
     name = "rebut",
     version,
-    about = "Spec-first AST context, skill routing, static code guard, and mutation testing CLI for coding agents"
+    about = "Catch AI-written fake tests & verify changed functions with <10s diff-scoped AST mutation testing — 1 Rust binary, 9 languages, $0 LLM cost."
 )]
 struct Cli {
     /// Enable verbose diagnostic logging to stderr
@@ -102,7 +104,8 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Run target tests and AST mutation verification
+    /// [Core] Run target tests and AST mutation verification
+    #[command(display_order = 3)]
     VerifyProof {
         #[arg(long, alias = "targets")]
         target: String,
@@ -117,7 +120,11 @@ enum Commands {
         #[arg(long, default_value_t = 8)]
         max_mutants: usize,
         #[arg(long)]
+        jobs: Option<usize>,
+        #[arg(long)]
         pytest_args: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        round: usize,
         #[arg(long, alias = "fail-on-error")]
         strict: bool,
         #[arg(long)]
@@ -203,7 +210,8 @@ enum Commands {
         #[command(subcommand)]
         sub: MemorySubcommands,
     },
-    /// Initialize rebut.toml, .rebut/.gitignore, unified graph, lifecycle hooks, and optional CI workflow
+    /// [Core] Initialize rebut.toml, optional external state mode, hooks, and CI workflow
+    #[command(display_order = 4)]
     Init {
         #[arg(long, alias = "repo", default_value = ".")]
         path: String,
@@ -211,6 +219,9 @@ enum Commands {
         hooks: String,
         #[arg(long)]
         ci: bool,
+        /// Store local Rebut state outside the repository in OS cache (`[project].state_mode = "external"`)
+        #[arg(long)]
+        external_state: bool,
         #[arg(long)]
         json: bool,
     },
@@ -240,7 +251,8 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Run static code guard checking Spec Signature, Spec Lock literals, guards, layers, callers, .env, and AI shortcuts
+    /// [Core] Run static code guard checking diff hunks for AI shortcuts, spec drift, and layer rules
+    #[command(display_order = 2)]
     CheckCode {
         #[arg(long, value_delimiter = ',')]
         files: Vec<String>,
@@ -257,22 +269,26 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Install and execute lifecycle hooks for Claude Code, Cursor, and Git
+    /// [Core] Install and execute lifecycle hooks for Claude Code, Cursor, Codex, and Git
+    #[command(display_order = 6)]
     Hook {
         #[command(subcommand)]
         sub: HookSubcommands,
     },
-    /// Run built-in JSON-RPC MCP server over stdio
+    /// [Core] Run built-in JSON-RPC MCP server over stdio
+    #[command(display_order = 5)]
     Mcp {
         #[command(subcommand)]
         sub: McpSubcommands,
     },
-    /// Inspect and manage verified Test-in-Graph registry (`docs/specs/test_graph.json`)
+    /// [Advanced] Inspect and manage verified Test-in-Graph registry (`docs/specs/test_graph.json`)
+    #[command(display_order = 20)]
     Test {
         #[command(subcommand)]
         sub: TestSubcommands,
     },
-    /// Audit graph drift/conflicts and migrate or archive orphan symbols across Spec, Skill, Test, and Memory graphs
+    /// [Core] Audit repository hygiene, container health, and graph drift
+    #[command(display_order = 7)]
     Doctor {
         #[arg(long)]
         fix: bool,
@@ -285,7 +301,8 @@ enum Commands {
         #[command(subcommand)]
         sub: Option<DoctorSubcommands>,
     },
-    /// Run Day-1 Zero-Config PR Gate (hunk-scoped anti-tamper + CodeGuard + optional Layer-2 mutation testing)
+    /// [Core] Run Day-1 Zero-Config PR Gate (hunk-scoped anti-tamper + CodeGuard + optional Layer-2 mutation testing)
+    #[command(display_order = 1)]
     PrGate {
         /// Base git ref to diff against (e.g. `main`, `origin/main`, or PR base SHA)
         #[arg(long)]
@@ -773,18 +790,35 @@ fn execute_command(cmd: Commands) {
             path,
             mutation_check,
             max_mutants,
+            jobs,
             pytest_args,
+            round,
             strict,
             json: _,
         } => {
-            let res = MicroMutationGate::verify_proof(
-                Path::new(&path),
-                &target,
-                &test,
-                file.as_deref(),
-                mutation_check,
-                max_mutants,
-                pytest_args.as_deref(),
+            if let Err(msg) = check_proof_certification_role(current_agent_role().as_deref()) {
+                print_json(&serde_json::json!({
+                    "status": "error",
+                    "code": "ROLE_FIREWALL_BLOCK",
+                    "proof_status": "fail",
+                    "proof_grade": "FAILED",
+                    "message": msg,
+                }));
+                std::process::exit(1);
+            }
+            let res = MicroMutationGate::with_verdict_round(
+                MicroMutationGate::verify_proof_with_options(
+                    Path::new(&path),
+                    &target,
+                    &test,
+                    file.as_deref(),
+                    mutation_check,
+                    max_mutants,
+                    pytest_args.as_deref(),
+                    false,
+                    jobs,
+                ),
+                round,
             );
             print_json(&res);
             if strict && res.proof_status != "pass" {
@@ -843,6 +877,15 @@ fn execute_command(cmd: Commands) {
             path,
             json: _,
         } => {
+            if let Err(msg) = check_proof_certification_role(current_agent_role().as_deref()) {
+                print_json(&serde_json::json!({
+                    "status": "error",
+                    "code": "ROLE_FIREWALL_BLOCK",
+                    "verdict": "BLOCKED",
+                    "message": msg,
+                }));
+                std::process::exit(1);
+            }
             let res = TriAgentArena::referee_round(
                 Path::new(&path),
                 &target,
@@ -929,27 +972,50 @@ fn execute_command(cmd: Commands) {
             path,
             hooks,
             ci,
+            external_state,
             json: _,
         } => {
             let repo = Path::new(&path);
-            ensure_rebut_gitignore(repo);
             let toml_existed = repo.join("rebut.toml").exists();
             if toml_existed {
-                if let Err(e) = RebutConfig::load_strict(repo) {
+                match RebutConfig::load_strict(repo) {
+                    Ok(mut cfg) => {
+                        if external_state && cfg.project.state_mode != "external" {
+                            cfg.project.state_mode = "external".to_string();
+                            if let Err(e) = cfg.save(repo) {
+                                print_json(&serde_json::json!({
+                                    "status": "error",
+                                    "message": e,
+                                }));
+                                std::process::exit(1);
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        print_json(&serde_json::json!({
+                            "status": "error",
+                            "code": "INVALID_REBUT_TOML",
+                            "message": e,
+                        }));
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                let mut cfg = RebutConfig::default();
+                if external_state {
+                    cfg.project.state_mode = "external".to_string();
+                }
+                if let Err(e) = cfg.save(repo) {
                     print_json(&serde_json::json!({
                         "status": "error",
-                        "code": "INVALID_REBUT_TOML",
                         "message": e,
                     }));
                     std::process::exit(1);
                 }
-            } else if let Err(e) = RebutConfig::default().save(repo) {
-                print_json(&serde_json::json!({
-                    "status": "error",
-                    "message": e,
-                }));
-                std::process::exit(1);
             }
+            // Write `rebut.toml` FIRST so `ensure_rebut_gitignore` & `sync_skill_graph` honor
+            // `state_mode = "external"` and create 0 bytes of `.rebut/` inside the repo!
+            ensure_rebut_gitignore(repo);
             let sync = sync_skill_graph(repo);
             let hook_res = if hooks.eq_ignore_ascii_case("none") {
                 serde_json::json!({ "status": "skipped" })
@@ -965,6 +1031,7 @@ fn execute_command(cmd: Commands) {
                 "status": "success",
                 "config_file": "rebut.toml",
                 "config_created": !toml_existed,
+                "state_mode": if external_state { "external" } else { "local" },
                 "graph_sync": sync,
                 "hooks": hook_res,
                 "ci_workflow": ci_res,
@@ -1296,6 +1363,16 @@ fn execute_command(cmd: Commands) {
                 path,
                 json: _,
             } => {
+                if let Err(msg) = check_proof_certification_role(current_agent_role().as_deref()) {
+                    print_json(&serde_json::json!({
+                        "status": "error",
+                        "code": "ROLE_FIREWALL_BLOCK",
+                        "proof_status": "fail",
+                        "proof_grade": "FAILED",
+                        "message": msg,
+                    }));
+                    std::process::exit(1);
+                }
                 let res = MicroMutationGate::verify_proof(
                     Path::new(&path),
                     &target,

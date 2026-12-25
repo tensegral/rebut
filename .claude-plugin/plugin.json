@@ -1,7 +1,7 @@
 {
   "name": "rebut",
   "displayName": "Rebut",
-  "version": "1.0.0-rc.2",
+  "version": "1.0.0",
   "description": "Rebut AI-written tests before production does.",
   "author": {
     "name": "Tensegral",

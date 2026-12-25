@@ -8,6 +8,7 @@ use serde_json::Value;
 
 pub use gates::run_hook_event;
 pub use install::{install_ci_workflow, install_hooks};
+pub use policy::check_proof_certification_role;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookOutcome {

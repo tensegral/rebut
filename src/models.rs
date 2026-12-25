@@ -106,6 +106,8 @@ pub struct TargetContext {
     pub source_code: String,
     pub imports: Vec<String>,
     pub functions: Vec<String>,
+    #[serde(default)]
+    pub function_names: Vec<String>,
     pub callers: Vec<String>,
     pub callees: Vec<String>,
     pub suggested_test_file: String,
@@ -116,6 +118,8 @@ pub struct TargetContext {
     pub pinned_lessons: Vec<LessonEntry>,
     #[serde(default)]
     pub blind_mode: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spec_source: Option<String>,
     #[serde(default)]
     pub discovered_specs: Vec<SpecSnippet>,
     #[serde(default)]
@@ -469,6 +473,101 @@ pub struct MutationGateResult {
     pub message: String,
     pub details: Vec<MutantEvalDetail>,
     pub causal_reflexion: Option<CausalReflexionReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_mode: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VerdictItem {
+    pub code: String,
+    pub severity: String,
+    pub location: String,
+    pub action: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ConsolidatedVerdict {
+    pub verdict: String,
+    pub round: usize,
+    pub max_rounds: usize,
+    pub escalate_to_human: bool,
+    pub blocking_count: usize,
+    pub warning_count: usize,
+    pub items: Vec<VerdictItem>,
+    #[serde(default)]
+    pub truncated_items: usize,
+    pub estimated_tokens: usize,
+}
+
+impl ConsolidatedVerdict {
+    /// Builds a strictly bounded (`<= 300` estimated tokens, `<= 12` items, `action <= 120` chars)
+    /// `ConsolidatedVerdict` with 3 states (`APPROVE` | `REJECT` | `ERROR`).
+    pub fn build(
+        verdict: &str,
+        round: usize,
+        max_rounds: usize,
+        blocking_count: usize,
+        warning_count: usize,
+        raw_items: Vec<VerdictItem>,
+    ) -> Self {
+        let norm_round = round.max(1);
+        let norm_max = max_rounds.max(1);
+        let escalate = verdict != "APPROVE" && norm_round >= norm_max;
+
+        let mut kept: Vec<VerdictItem> = Vec::new();
+        let mut truncated = 0usize;
+
+        let mut out = Self {
+            verdict: verdict.to_string(),
+            round: norm_round,
+            max_rounds: norm_max,
+            escalate_to_human: escalate,
+            blocking_count,
+            warning_count,
+            items: Vec::new(),
+            truncated_items: 0,
+            estimated_tokens: 0,
+        };
+
+        for mut item in raw_items {
+            if kept.len() >= 12 {
+                truncated += 1;
+                continue;
+            }
+            if item.action.chars().count() > 120 {
+                let mut trimmed: String = item.action.chars().take(117).collect();
+                trimmed.push_str("...");
+                item.action = trimmed;
+            }
+            kept.push(item);
+            out.items = kept.clone();
+            out.truncated_items = truncated;
+            let est = crate::config::estimate_tokens(
+                &serde_json::to_string(&out).unwrap_or_default(),
+            );
+            if est > 280 && kept.len() > 1 {
+                kept.pop();
+                truncated += 1;
+            }
+        }
+
+        out.items = kept;
+        out.truncated_items = truncated;
+        out.estimated_tokens = crate::config::estimate_tokens(
+            &serde_json::to_string(&out).unwrap_or_default(),
+        );
+        // Hard final safety guard guaranteeing <= 300 tokens even with long single location strings
+        while out.estimated_tokens > 300 && !out.items.is_empty() {
+            out.items.pop();
+            out.truncated_items += 1;
+            out.estimated_tokens = crate::config::estimate_tokens(
+                &serde_json::to_string(&out).unwrap_or_default(),
+            );
+        }
+        out
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -487,6 +586,10 @@ pub struct VerifyProofResult {
     pub covered_line_count: usize,
     pub function_line_count: usize,
     pub mutation_proof: Option<MutationGateResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox_tier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consolidated_verdict: Option<ConsolidatedVerdict>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

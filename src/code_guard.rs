@@ -732,7 +732,9 @@ pub fn check_code_files_with_options(
                         continue;
                     }
                 }
-                highest_risk = "HIGH".to_string();
+                if cb.severity == "error" {
+                    highest_risk = "HIGH".to_string();
+                }
                 violations.push(cb);
             }
 

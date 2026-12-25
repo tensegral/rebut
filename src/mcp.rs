@@ -628,14 +628,16 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
             (json!(ctx), ctx.status == "error")
         }
         "rebut_verify_proof" => {
-            if resolved_role.as_deref() == Some("verifier_blind") {
+            if let Err(msg) =
+                crate::hooks::check_proof_certification_role(resolved_role.as_deref())
+            {
                 return mcp_role_block(
                     repo_path,
-                    "verifier_blind",
+                    resolved_role.as_deref().unwrap_or("unknown"),
                     "rebut_verify_proof",
                     args["file"].as_str(),
                     args["target"].as_str(),
-                    "REBUT ROLE FIREWALL (`verifier_blind`): `rebut_verify_proof` runs live mutations and leaks source diffs; transition to Phase B (`verifier`) before running mutation proof.".to_string(),
+                    msg,
                 );
             }
             let res = MicroMutationGate::verify_proof(
@@ -664,14 +666,16 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
                     (res, false)
                 }
                 "bind" => {
-                    if resolved_role.as_deref() == Some("verifier_blind") {
+                    if let Err(msg) =
+                        crate::hooks::check_proof_certification_role(resolved_role.as_deref())
+                    {
                         return mcp_role_block(
                             repo_path,
-                            "verifier_blind",
+                            resolved_role.as_deref().unwrap_or("unknown"),
                             "rebut_manage_test_graph:bind",
                             args["file"].as_str(),
                             args["target"].as_str(),
-                            "REBUT ROLE FIREWALL (`verifier_blind`): `rebut_manage_test_graph` `bind` runs live mutation proof and is blocked during blind Phase A.".to_string(),
+                            msg,
                         );
                     }
                     let res = MicroMutationGate::verify_proof(

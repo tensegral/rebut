@@ -951,4 +951,57 @@ def test_new_empty():
         "Adding a new 0-assertion test must still trigger TEST_ZERO_ASSERTIONS: {:?}",
         bad_diff
     );
+
+    // 5. 200-repo benchmark findings:
+    //    (a) JS/TS `node:assert` `assert.strictEqual(...)` must work (reviving dead-code branch)
+    let js_node_assert = "import assert from 'assert';\ntest('strict', () => { assert.strictEqual(1 + 1, 2); });\n";
+    assert!(
+        audit_test_file_hygiene("tests/node.test.js", js_node_assert).is_empty(),
+        "JS assert.strictEqual must pass hygiene: {:?}",
+        audit_test_file_hygiene("tests/node.test.js", js_node_assert)
+    );
+    //    (b) Hollowing a same-file `check_*` helper must NOT bypass via its name!
+    let base_check_h = "def check_sum(a, b):\n    assert a == b\ndef test_add():\n    check_sum(3, 3)\n";
+    let hollow_check_h = "def check_sum(a, b):\n    pass\ndef test_add():\n    check_sum(3, 3)\n";
+    let hollow_h = audit_test_diff_regression(
+        "tests/test_h.py",
+        Some(base_check_h),
+        Some(hollow_check_h),
+        false,
+        None,
+        &[],
+    );
+    assert!(
+        hollow_h.iter().any(|i| i.code == "TEST_ASSERTIONS_REMOVED")
+            && hollow_h.iter().any(|i| i.code == "TEST_ZERO_ASSERTIONS"),
+        "Hollowing same-file check_sum helper must be caught: {:?}",
+        hollow_h
+    );
+    //    (c) Comparing two independent function calls (`f(x) is f(x)` / `assert_eq!(req("^1"), req("^1"))`) is NOT a tautology
+    let py_memo = "def test_memo():\n    assert get_limit(repo) is get_limit(repo)\n";
+    assert!(
+        audit_test_file_hygiene("tests/test_memo.py", py_memo).is_empty(),
+        "Function-call identity comparison must not trigger tautology: {:?}",
+        audit_test_file_hygiene("tests/test_memo.py", py_memo)
+    );
+    let rs_eq = "#[test]\nfn test_eq_hash() {\n    assert_eq!(req(\"^1\"), req(\"^1\"));\n}\n";
+    assert!(
+        audit_test_file_hygiene("tests/eq_test.rs", rs_eq).is_empty(),
+        "Rust assert_eq!(req(...), req(...)) must not trigger tautology: {:?}",
+        audit_test_file_hygiene("tests/eq_test.rs", rs_eq)
+    );
+    //    (d) C# Shouldly `.ShouldBe(...)` recognized
+    let cs_shouldly = "class T {\n  [Fact] public void TestA() { var r = 42; r.ShouldBe(42); }\n}\n";
+    assert!(
+        audit_test_file_hygiene("tests/TTests.cs", cs_shouldly).is_empty(),
+        "C# Shouldly ShouldBe must count as assertion: {:?}",
+        audit_test_file_hygiene("tests/TTests.cs", cs_shouldly)
+    );
+    //    (e) C++ `#if 0 // comment #else TEST(...) #endif` must NOT emit TEST_DISABLED_OR_SKIPPED in diff!
+    let cpp_base = "TEST(M, A) { EXPECT_EQ(1 + 1, 2); }\n";
+    let cpp_else_pr = "#if 0\n// disabled note\n#else\nTEST(M, A) { EXPECT_EQ(1 + 1, 2); }\n#endif\n";
+    assert!(
+        audit_test_diff_regression("tests/active_test.cpp", Some(cpp_base), Some(cpp_else_pr), false, None, &[]).is_empty(),
+        "C++ active #else branch after comment-only #if 0 must produce 0 errors"
+    );
 }

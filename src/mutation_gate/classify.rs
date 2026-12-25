@@ -3,6 +3,9 @@
 /// are NEVER misclassified as stillborn compile/load errors).
 pub fn has_real_test_execution_failure(lang: &str, output: &str) -> bool {
     let norm_lang = lang.trim().to_ascii_lowercase();
+    if output.starts_with(super::process::SPAWN_ERROR_PREFIX) {
+        return false;
+    }
     let lower = output.to_ascii_lowercase();
 
     match norm_lang.as_str() {
@@ -97,6 +100,9 @@ pub fn is_compile_error_output(lang: &str, output: &str) -> bool {
     }
 
     let norm_lang = lang.trim().to_ascii_lowercase();
+    if output.starts_with(super::process::SPAWN_ERROR_PREFIX) {
+        return true;
+    }
     let lower = output.to_ascii_lowercase();
 
     match norm_lang.as_str() {
@@ -136,6 +142,8 @@ pub fn is_compile_error_output(lang: &str, output: &str) -> bool {
             output.contains("error TS")
                 || output.contains("TS7027")
                 || output.contains("TSError:")
+                || output.contains("CACError:")
+                || lower.contains("unknown option")
                 || lower.contains("transform failed")
                 || output.contains("SyntaxError:")
                 || (lower.contains("cannot find name ") && lower.contains(".ts"))
@@ -173,6 +181,9 @@ pub fn is_compile_error_output(lang: &str, output: &str) -> bool {
             });
             lower.contains("fatal error:")
                 || has_msvc_c_error
+                || lower.contains("cmake error")
+                || lower.contains("ninja: build stopped")
+                || lower.contains("error lnk")
                 || output.contains("LNK2019")
                 || output.contains("LNK2001")
                 || output.contains("LNK1120")

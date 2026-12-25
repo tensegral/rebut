@@ -1,7 +1,9 @@
-use super::process::run_cmd_with_timeout;
+use super::process::{apply_sandbox_env_allowlist, run_cmd_with_timeout};
 use super::sandbox::{MutationSandbox, strip_windows_verbatim_prefix, write_file_replacing};
 use crate::ast_graph::sanitize_repo_relative_path;
-use crate::config::{FileLockGuard, RunnersConfig, ensure_rebut_gitignore, rebut_dot_dir};
+use crate::config::{
+    FileLockGuard, RunnersConfig, rebut_os_cache_dir, rebut_state_dir, repo_cache_key,
+};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
@@ -13,6 +15,7 @@ use walkdir::WalkDir;
 
 static RUNNER_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 static REWRITTEN_CARGO_SANDBOXES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+static REFRESHED_MTIME_SANDBOXES: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
 
 /// Minimum compile timeout (ms) for the Cargo mutation-target warmup pass (`cargo test --no-run`).
 /// Kept >= 180s (300s) so cold 80-crate + C-grammar warmups under low `CARGO_BUILD_JOBS` never flake.
@@ -20,21 +23,28 @@ pub(crate) const MIN_CARGO_WARMUP_TIMEOUT_MS: u64 = 300_000;
 
 /// Execution phase for a test runner invocation.
 ///
-/// - `Baseline`: runs against the live repository with the user's normal toolchain settings
-///   (e.g. Cargo live `target/`, Go `go vet` enabled, 0-test runs rejected).
+/// - `Baseline`: runs unmodified code (sandboxed by default with external OS-cache `mut_target`,
+///   without `--cap-lints=allow`, Go `go vet` enabled, 0-test runs rejected).
 /// - `Probe`: runs the Entry-Trap probe inside the mutation sandbox (Cargo isolated `mut_target`
 ///   + `--cap-lints=allow`, Go `-vet=off`, Python `pyshim`).
 /// - `Mutant`: runs a generated mutant inside the mutation sandbox (same isolation as `Probe`).
+/// - `ParallelMutant`: runs a generated mutant inside a `1A` parallel Tier-1 sandbox worker
+///   with inner concurrency/cache caps (`--runInBand --no-cache`, `-p no:xdist`, `-p=1`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunnerPhase {
     Baseline,
     Probe,
     Mutant,
+    ParallelMutant,
 }
 
 impl RunnerPhase {
     fn is_mutation_or_probe(self) -> bool {
-        matches!(self, Self::Probe | Self::Mutant)
+        matches!(self, Self::Probe | Self::Mutant | Self::ParallelMutant)
+    }
+
+    fn is_parallel_worker(self) -> bool {
+        matches!(self, Self::ParallelMutant)
     }
 }
 
@@ -1094,6 +1104,12 @@ pub(crate) fn rust_output_ran_zero_tests(output: &str) -> bool {
     }
 }
 
+fn prep_runner_cmd(cmd: &mut Command, runners_cfg: &RunnersConfig) {
+    if runners_cfg.sandbox {
+        apply_sandbox_env_allowlist(cmd, &runners_cfg.sandbox_env_allowlist);
+    }
+}
+
 pub(crate) fn resolve_rust_mut_target_dir(
     orig_repo: &Path,
     target_dir_override: Option<&Path>,
@@ -1106,13 +1122,111 @@ pub(crate) fn resolve_rust_mut_target_dir(
     {
         return strip_windows_verbatim_prefix(PathBuf::from(env_override));
     }
-    strip_windows_verbatim_prefix(rebut_dot_dir(orig_repo).join("mut_target"))
+    if let Some(state_dir) = rebut_state_dir(orig_repo) {
+        return strip_windows_verbatim_prefix(state_dir.join("mut_target"));
+    }
+    strip_windows_verbatim_prefix(
+        rebut_os_cache_dir()
+            .join("mut_target")
+            .join(repo_cache_key(orig_repo)),
+    )
 }
 
-/// Runs a single warmup `cargo test --no-run` pass into `.rebut/mut_target` (with compile timeout
-/// `>= 180s`, under `.rebut/.cargo_mut_target.lock` acquired before starting the timer, and with
-/// preserved `CARGO_ENCODED_RUSTFLAGS` + `--cap-lints=allow`) so subsequent sandbox baseline /
-/// Entry-Trap / mutant runs reuse compiled dependencies without touching the user's live `target/`.
+pub(crate) fn resolve_rust_mut_target_lock_path(orig_repo: &Path, mut_target: &Path) -> PathBuf {
+    if let Some(state_dir) = rebut_state_dir(orig_repo) {
+        let clean_state = strip_windows_verbatim_prefix(state_dir);
+        if mut_target.starts_with(&clean_state) {
+            return clean_state.join(".cargo_mut_target.lock");
+        }
+    }
+    let stem = mut_target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.is_empty())
+        .unwrap_or("mut_target");
+    match mut_target.parent() {
+        Some(parent) => parent.join(format!("{}.lock", stem)),
+        None => rebut_os_cache_dir()
+            .join("mut_target")
+            .join(format!("{}.lock", repo_cache_key(orig_repo))),
+    }
+}
+
+/// Refreshes sandbox `.rs` file mtimes so Cargo cannot reuse a stale mutated binary left in
+/// `mut_target/debug` from a prior mutation run while preserving cached registry dependencies.
+pub(crate) fn refresh_sandbox_rs_mtimes(run_root: &Path, orig_repo: &Path) {
+    if same_canonical_dir(run_root, orig_repo) {
+        return;
+    }
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let now = std::time::SystemTime::now();
+    let skip_dirs = [
+        ".git",
+        "target",
+        ".rebut",
+        "mut_target",
+        "node_modules",
+        ".venv",
+        "venv",
+        "vendor",
+    ];
+    let walker = WalkDir::new(run_root)
+        .max_depth(16)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.depth() == 0 {
+                return true;
+            }
+            if e.file_type().is_dir() {
+                let lower = e.file_name().to_string_lossy().to_ascii_lowercase();
+                return !skip_dirs.iter().any(|s| lower == *s);
+            }
+            true
+        });
+    for entry in walker.flatten() {
+        if entry.file_type().is_file()
+            && entry
+                .path()
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
+            && let Ok(f) = fs::OpenOptions::new().write(true).open(entry.path())
+        {
+            let _ = f.set_modified(now);
+        }
+    }
+}
+
+/// Refreshes sandbox `.rs` file mtimes at most once per sandbox directory so Cargo cannot
+/// reuse a stale mutated `.rlib` left in `mut_target/debug` from a prior run without forcing
+/// redundant workspace recompilation when `Baseline` already refreshed this sandbox.
+pub(crate) fn ensure_sandbox_rs_mtimes_refreshed_once(run_root: &Path, orig_repo: &Path) {
+    if same_canonical_dir(run_root, orig_repo) {
+        return;
+    }
+    let key = canonicalize_clean_or_raw(run_root);
+    let cache = REFRESHED_MTIME_SANDBOXES.get_or_init(|| Mutex::new(HashSet::new()));
+    let should_refresh = {
+        let mut guard = match cache.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if guard.len() > 512 {
+            guard.clear();
+        }
+        guard.insert(key)
+    };
+    if should_refresh {
+        refresh_sandbox_rs_mtimes(run_root, orig_repo);
+    }
+}
+
+/// Runs a single warmup `cargo test --no-run` pass into the external OS-cache `mut_target` (with
+/// compile timeout `>= 300s`, under per-repo `<sha12>.lock` acquired before starting the timer,
+/// fail-closed env allowlist protecting `build.rs`, and preserved `CARGO_ENCODED_RUSTFLAGS` +
+/// `--cap-lints=allow`) so subsequent Entry-Trap / mutant runs reuse compiled dependencies
+/// without touching a single byte of the user's live working tree or `target/`.
 pub(crate) fn warmup_rust_mut_target(
     run_root: &Path,
     orig_repo: &Path,
@@ -1142,7 +1256,7 @@ pub(crate) fn warmup_rust_mut_target(
     let plan = build_rust_cargo_test_plan(run_root, &safe_file_rel, selector_part);
     let warmup_args = plan.build_warmup_args();
     let mut_target = resolve_rust_mut_target_dir(orig_repo, None);
-    ensure_rebut_gitignore(orig_repo);
+    let lock_path = resolve_rust_mut_target_lock_path(orig_repo, &mut_target);
     if let Err(e) = fs::create_dir_all(&mut_target) {
         return (
             false,
@@ -1157,8 +1271,13 @@ pub(crate) fn warmup_rust_mut_target(
 
     let encoded_rustflags = build_cargo_encoded_rustflags(&plan.manifest_dir, run_root);
 
-    // CRITICAL: Acquire `.cargo_mut_target.lock` BEFORE starting the execution timer!
-    let _cargo_lock = match FileLockGuard::try_acquire(orig_repo, ".cargo_mut_target.lock") {
+    // CRITICAL: Acquire per-repo Cargo lock BEFORE starting the execution timer!
+    let cargo_lock_timeout_ms = runners_cfg.max_timeout_ms.max(MIN_CARGO_WARMUP_TIMEOUT_MS);
+    let _cargo_lock = match FileLockGuard::try_acquire_at_path_with_stale(
+        lock_path,
+        std::time::Duration::from_millis(cargo_lock_timeout_ms),
+        std::time::Duration::from_secs(600),
+    ) {
         Ok(guard) => guard,
         Err(err) => {
             return (
@@ -1169,52 +1288,15 @@ pub(crate) fn warmup_rust_mut_target(
         }
     };
 
-    // If `.rebut/mut_target` already has compiled artifacts from a prior mutation run (which may
-    // have ended on a mutated binary with a newer timestamp than `orig_repo`'s copied files),
-    // refresh mtimes on sandbox `.rs` files so Cargo always recompiles clean local crates while
-    // keeping all external registry dependencies cached.
-    if mut_target.join("debug").exists() && !same_canonical_dir(run_root, orig_repo) {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        let now = std::time::SystemTime::now();
-        let skip_dirs = [
-            ".git",
-            "target",
-            ".rebut",
-            "mut_target",
-            "node_modules",
-            ".venv",
-            "venv",
-            "vendor",
-        ];
-        let walker = WalkDir::new(run_root)
-            .max_depth(16)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|e| {
-                if e.depth() == 0 {
-                    return true;
-                }
-                if e.file_type().is_dir() {
-                    let lower = e.file_name().to_string_lossy().to_ascii_lowercase();
-                    return !skip_dirs.iter().any(|s| lower == *s);
-                }
-                true
-            });
-        for entry in walker.flatten() {
-            if entry.file_type().is_file()
-                && entry
-                    .path()
-                    .extension()
-                    .and_then(|s| s.to_str())
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("rs"))
-                && let Ok(f) = fs::OpenOptions::new().write(true).open(entry.path())
-            {
-                let _ = f.set_modified(now);
-            }
-        }
+    if mut_target.join("debug").exists() {
+        ensure_sandbox_rs_mtimes_refreshed_once(run_root, orig_repo);
     }
 
     let mut cmd = build_resolved_command("cargo", &warmup_args);
+    prep_runner_cmd(&mut cmd, runners_cfg);
+    if std::env::var_os("CARGO_BUILD_JOBS").is_none() {
+        cmd.env("CARGO_BUILD_JOBS", "4");
+    }
     cmd.current_dir(&plan.cwd)
         .env("CARGO_TARGET_DIR", &mut_target)
         .env("CARGO_ENCODED_RUSTFLAGS", &encoded_rustflags)
@@ -1223,6 +1305,315 @@ pub(crate) fn warmup_rust_mut_target(
     let warmup_timeout_ms = timeout_override_ms
         .unwrap_or_else(|| runners_cfg.max_timeout_ms.max(MIN_CARGO_WARMUP_TIMEOUT_MS));
     run_cmd_with_timeout(&mut cmd, warmup_timeout_ms)
+}
+
+#[derive(Debug)]
+pub(crate) struct CompiledRustTestBin {
+    pub executable: PathBuf,
+    pub deps_dir: PathBuf,
+    pub manifest_dir: PathBuf,
+    pub filter_args: Vec<String>,
+}
+
+impl Drop for CompiledRustTestBin {
+    fn drop(&mut self) {
+        if crate::diag::keep_sandbox() {
+            return;
+        }
+        for attempt in 0u64..5 {
+            match fs::remove_file(&self.executable) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) => {
+                    let retryable = {
+                        #[cfg(windows)]
+                        {
+                            e.kind() == std::io::ErrorKind::PermissionDenied
+                                || matches!(e.raw_os_error(), Some(5) | Some(32))
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            false
+                        }
+                    };
+                    if retryable && attempt < 4 {
+                        std::thread::sleep(std::time::Duration::from_millis(25 * (attempt + 1)));
+                        continue;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum RustSchemataCompileFailure {
+    CompileFailed(String),
+    AmbiguousOrMissingExecutable(String),
+    CompileTimeout(String),
+    InfraError(String),
+}
+
+fn artifact_matches_cargo_plan(
+    target_args: &[String],
+    kinds: &[String],
+    target_name: &str,
+) -> bool {
+    if target_args.is_empty() {
+        return true;
+    }
+    if target_args.len() == 1 && target_args[0] == "--lib" {
+        return kinds.iter().any(|k| {
+            matches!(
+                k.as_str(),
+                "lib" | "rlib" | "dylib" | "cdylib" | "staticlib" | "proc-macro"
+            )
+        });
+    }
+    if target_args.len() == 2 {
+        match target_args[0].as_str() {
+            "--test" => return target_name == target_args[1] && kinds.iter().any(|k| k == "test"),
+            "--bin" => return target_name == target_args[1] && kinds.iter().any(|k| k == "bin"),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// Compiles a Rust schemata source once via `cargo test --no-run --message-format=json`,
+/// locates the unique matching test binary, copies it to a run-local path inside `sandbox_root`
+/// while holding `<mut_target>.lock` (eliminating Windows `LNK1104` / cross-process races),
+/// and releases the Cargo lock before returning.
+pub(crate) fn compile_rust_schemata_and_find_test_bin(
+    sandbox_root: &Path,
+    orig_repo: &Path,
+    test_target: &str,
+    runners_cfg: &RunnersConfig,
+) -> Result<CompiledRustTestBin, RustSchemataCompileFailure> {
+    let trimmed_target = test_target.trim();
+    let mut parts = trimmed_target.splitn(2, "::");
+    let file_part = parts.next().unwrap_or(trimmed_target);
+    let selector_part = parts.next().unwrap_or("");
+    let Some(safe_file_rel) = sanitize_repo_relative_path(sandbox_root, file_part) else {
+        return Err(RustSchemataCompileFailure::InfraError(format!(
+            "Security boundary violation: rejected unsafe test_target '{}'",
+            test_target
+        )));
+    };
+
+    if let Err(err) = ensure_sandbox_cargo_paths_rewritten(sandbox_root, orig_repo) {
+        return Err(RustSchemataCompileFailure::InfraError(err));
+    }
+
+    let plan = build_rust_cargo_test_plan(sandbox_root, &safe_file_rel, selector_part);
+    let mut args = plan.build_warmup_args();
+    args.push("--message-format=json".to_string());
+
+    let mut_target = resolve_rust_mut_target_dir(orig_repo, None);
+    let lock_path = resolve_rust_mut_target_lock_path(orig_repo, &mut_target);
+    if let Err(e) = fs::create_dir_all(&mut_target) {
+        return Err(RustSchemataCompileFailure::InfraError(format!(
+            "Failed to create Cargo mutation target dir '{}': {}",
+            mut_target.display(),
+            e
+        )));
+    }
+
+    let encoded_rustflags = build_cargo_encoded_rustflags(&plan.manifest_dir, sandbox_root);
+    let compile_timeout_ms = runners_cfg.max_timeout_ms.max(MIN_CARGO_WARMUP_TIMEOUT_MS);
+    let _cargo_lock = FileLockGuard::try_acquire_at_path_with_stale(
+        lock_path,
+        std::time::Duration::from_millis(compile_timeout_ms),
+        std::time::Duration::from_secs(600),
+    )
+    .map_err(|err| {
+        RustSchemataCompileFailure::InfraError(format!(
+            "Failed to acquire Cargo mutation target lock: {}",
+            err
+        ))
+    })?;
+
+    if mut_target.join("debug").exists() {
+        ensure_sandbox_rs_mtimes_refreshed_once(sandbox_root, orig_repo);
+    }
+
+    let mut cmd = build_resolved_command("cargo", &args);
+    prep_runner_cmd(&mut cmd, runners_cfg);
+    if std::env::var_os("CARGO_BUILD_JOBS").is_none() {
+        cmd.env("CARGO_BUILD_JOBS", "4");
+    }
+    cmd.current_dir(&plan.cwd)
+        .env("CARGO_TARGET_DIR", &mut_target)
+        .env("CARGO_ENCODED_RUSTFLAGS", &encoded_rustflags)
+        .env_remove("RUSTFLAGS");
+
+    let (ok, code, output) = run_cmd_with_timeout(&mut cmd, compile_timeout_ms);
+    if code == 124 {
+        return Err(RustSchemataCompileFailure::CompileTimeout(format!(
+            "RUST_SCHEMATA_COMPILE_TIMEOUT: exceeded {}ms",
+            compile_timeout_ms
+        )));
+    }
+    if !ok {
+        return Err(RustSchemataCompileFailure::CompileFailed(output));
+    }
+
+    let mut matched: Vec<PathBuf> = Vec::new();
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+            continue;
+        };
+        if val.get("reason").and_then(|v| v.as_str()) != Some("compiler-artifact") {
+            continue;
+        }
+        if val
+            .get("profile")
+            .and_then(|p| p.get("test"))
+            .and_then(|t| t.as_bool())
+            != Some(true)
+        {
+            continue;
+        }
+        let Some(exe_str) = val
+            .get("executable")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let Some(manifest_str) = val.get("manifest_path").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let Some(manifest_parent) = Path::new(manifest_str).parent() else {
+            continue;
+        };
+        if !same_canonical_dir(manifest_parent, &plan.manifest_dir) {
+            continue;
+        }
+        let target_obj = val.get("target");
+        let target_name = target_obj
+            .and_then(|t| t.get("name"))
+            .and_then(|n| n.as_str())
+            .unwrap_or("");
+        let kinds: Vec<String> = target_obj
+            .and_then(|t| t.get("kind"))
+            .and_then(|k| k.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(ToString::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !artifact_matches_cargo_plan(&plan.target_args, &kinds, target_name) {
+            continue;
+        }
+        let exe_path = strip_windows_verbatim_prefix(PathBuf::from(exe_str));
+        if !matched.iter().any(|p| p == &exe_path) {
+            matched.push(exe_path);
+        }
+    }
+
+    if matched.len() != 1 {
+        return Err(RustSchemataCompileFailure::AmbiguousOrMissingExecutable(
+            format!(
+                "Expected 1 test artifact for '{}', found {}",
+                test_target,
+                matched.len()
+            ),
+        ));
+    }
+    let exe = matched.remove(0);
+    if !exe.is_file() {
+        return Err(RustSchemataCompileFailure::AmbiguousOrMissingExecutable(
+            format!("Compiled test binary missing on disk: {}", exe.display()),
+        ));
+    }
+
+    // Copy into an executable directory inside `mut_target/.rebut_schemata_bins` (never `/tmp`
+    // which may be `noexec`, and never `sandbox_root` / `CARGO_MANIFEST_DIR` to avoid polluting
+    // repo directory scans or fallback runs). Cleaned up on `CompiledRustTestBin::drop`.
+    let bin_dir = mut_target.join(".rebut_schemata_bins");
+    if let Err(e) = fs::create_dir_all(&bin_dir) {
+        return Err(RustSchemataCompileFailure::InfraError(format!(
+            "Failed to create schemata binary dir '{}': {}",
+            bin_dir.display(),
+            e
+        )));
+    }
+    let seq = RUNNER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
+    let local_bin = bin_dir.join(format!(
+        "bin_{}_{}{}",
+        std::process::id(),
+        seq,
+        exe_suffix
+    ));
+    if let Err(e) = fs::copy(&exe, &local_bin) {
+        return Err(RustSchemataCompileFailure::InfraError(format!(
+            "Failed to copy compiled schemata test binary '{}' -> '{}': {}",
+            exe.display(),
+            local_bin.display(),
+            e
+        )));
+    }
+    let deps_dir = exe
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| mut_target.join("debug").join("deps"));
+
+    Ok(CompiledRustTestBin {
+        executable: local_bin,
+        deps_dir,
+        manifest_dir: plan.manifest_dir,
+        filter_args: plan.selector.into_iter().collect(),
+    })
+}
+
+/// Runs a pre-compiled Rust schemata test binary with fail-closed env allowlist,
+/// `CARGO_MANIFEST_DIR`, dynamic deps path, and explicit `REBUT_MUTANT_ID`.
+pub(crate) fn run_compiled_rust_test_bin(
+    bin: &CompiledRustTestBin,
+    runners_cfg: &RunnersConfig,
+    mutant_id: &str,
+    timeout_ms: u64,
+) -> (bool, i32, String) {
+    let mut cmd = Command::new(&bin.executable);
+    prep_runner_cmd(&mut cmd, runners_cfg);
+    cmd.current_dir(&bin.manifest_dir)
+        .args(&bin.filter_args)
+        .env("CARGO_MANIFEST_DIR", &bin.manifest_dir)
+        .env("RUST_TEST_THREADS", "1")
+        .env("RAYON_NUM_THREADS", "2")
+        .env("REBUT_MUTANT_ID", mutant_id);
+
+    let dyn_var = if cfg!(windows) {
+        "PATH"
+    } else if cfg!(target_os = "macos") {
+        "DYLD_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    let mut paths = vec![bin.deps_dir.clone()];
+    if let Some(target_debug_dir) = bin.deps_dir.parent()
+        && target_debug_dir != bin.deps_dir
+    {
+        paths.push(target_debug_dir.to_path_buf());
+    }
+    let inherit_parent_dyn = !runners_cfg.sandbox
+        || super::process::is_safe_sandbox_env_key(dyn_var, &runners_cfg.sandbox_env_allowlist);
+    if inherit_parent_dyn && let Some(existing) = std::env::var_os(dyn_var) {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    if let Ok(joined) = std::env::join_paths(paths) {
+        cmd.env(dyn_var, joined);
+    }
+
+    run_cmd_with_timeout(&mut cmd, timeout_ms)
 }
 
 // ---------------------------------------------------------------------------
@@ -1846,7 +2237,68 @@ pub(crate) fn run_test_runner_with_config(
     )
 }
 
-/// Phase- and sandbox-aware test runner entrypoint ready for Stage 2C wiring.
+fn custom_runner_for_ext<'a>(runners_cfg: &'a RunnersConfig, ext: &str) -> Option<&'a str> {
+    let lang_key = match ext {
+        "py" => "python",
+        "js" | "mjs" | "cjs" => "javascript",
+        "ts" | "tsx" | "jsx" | "mts" | "cts" => "typescript",
+        "java" => "java",
+        "cs" => "csharp",
+        "c" => "c",
+        "cpp" | "cc" | "cxx" => "cpp",
+        "go" => "go",
+        "rs" => "rust",
+        _ => ext,
+    };
+    runners_cfg
+        .custom
+        .get(lang_key)
+        .or_else(|| runners_cfg.custom.get(ext))
+        .map(String::as_str)
+        .filter(|s| !s.trim().is_empty())
+}
+
+pub(crate) fn has_custom_runner_for_test_target(
+    runners_cfg: &RunnersConfig,
+    test_target: &str,
+) -> bool {
+    let file_part = test_target.trim().split("::").next().unwrap_or(test_target);
+    let ext = Path::new(file_part)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("py")
+        .to_ascii_lowercase();
+    custom_runner_for_ext(runners_cfg, &ext).is_some()
+}
+
+/// Returns `true` when `test_target` resolves to local `vitest` (`node_modules/.bin/vitest`),
+/// which shares junctioned `orig_repo/node_modules/.vite` across `MutationSandbox` copies and
+/// therefore stays sequential in `1A` to preserve 0-byte live-tree isolation.
+pub(crate) fn is_vitest_runner_for_test_target(run_root: &Path, test_target: &str) -> bool {
+    let trimmed = test_target.trim();
+    let mut parts = trimmed.splitn(2, "::");
+    let file_part = parts.next().unwrap_or(trimmed);
+    let selector_part = parts.next().unwrap_or("");
+    let Some(safe_file_rel) = sanitize_repo_relative_path(run_root, file_part) else {
+        return false;
+    };
+    let ext = Path::new(&safe_file_rel)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !matches!(
+        ext.as_str(),
+        "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" | "mts" | "cts"
+    ) {
+        return false;
+    }
+    let is_ts = matches!(ext.as_str(), "ts" | "tsx" | "jsx" | "mts" | "cts");
+    build_js_ts_runner_plan(run_root, &safe_file_rel, selector_part, is_ts)
+        .is_some_and(|p| p.runner_name == "vitest")
+}
+
+/// Phase- and sandbox-aware test runner entrypoint.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_test_runner_with_phase(
     run_root: &Path,
@@ -1858,6 +2310,7 @@ pub(crate) fn run_test_runner_with_phase(
     phase: RunnerPhase,
     sandbox: Option<&MutationSandbox>,
 ) -> (bool, i32, String) {
+    let parallel_worker = phase.is_parallel_worker();
     let trimmed_target = test_target.trim();
     let mut parts = trimmed_target.splitn(2, "::");
     let file_part = parts.next().unwrap_or(trimmed_target);
@@ -1900,25 +2353,8 @@ pub(crate) fn run_test_runner_with_phase(
     };
 
     // 1. Honor explicit [runners.custom] overrides configured in rebut.toml
-    let lang_key = match ext.as_str() {
-        "py" => "python",
-        "js" | "mjs" | "cjs" => "javascript",
-        "ts" | "tsx" | "jsx" | "mts" | "cts" => "typescript",
-        "java" => "java",
-        "cs" => "csharp",
-        "c" => "c",
-        "cpp" | "cc" | "cxx" => "cpp",
-        "go" => "go",
-        "rs" => "rust",
-        _ => ext.as_str(),
-    };
-    let custom_tmpl = runners_cfg
-        .custom
-        .get(lang_key)
-        .or_else(|| runners_cfg.custom.get(ext.as_str()));
-    if let Some(tmpl) = custom_tmpl
-        && !tmpl.trim().is_empty()
-    {
+    if let Some(tmpl) = custom_runner_for_ext(runners_cfg, &ext) {
+        let lang_key = if ext == "py" { "python" } else { ext.as_str() };
         let tokens = split_shell_like_args(tmpl);
         if let Some((prog, raw_args)) = tokens.split_first() {
             let is_unsafe_interp = |s: &str| {
@@ -1952,6 +2388,7 @@ pub(crate) fn run_test_runner_with_phase(
                 final_args.push(trimmed_target.to_string());
             }
             let mut cmd = build_resolved_command(prog, &final_args);
+            prep_runner_cmd(&mut cmd, runners_cfg);
             cmd.current_dir(run_root);
             if lang_key == "python" {
                 let py_env = build_python_runner_env(run_root, config_root, true, sandbox);
@@ -1965,10 +2402,17 @@ pub(crate) fn run_test_runner_with_phase(
         "js" | "mjs" | "cjs" | "ts" | "tsx" | "jsx" | "mts" | "cts" => {
             let to_ms = timeout_for(runners_cfg.min_timeout_ms);
             let is_ts = matches!(ext.as_str(), "ts" | "tsx" | "jsx" | "mts" | "cts");
-            if let Some(plan) =
+            if let Some(mut plan) =
                 build_js_ts_runner_plan(run_root, &safe_file_rel, selector_part, is_ts)
             {
+                if parallel_worker && plan.runner_name == "jest" {
+                    plan.args.splice(
+                        0..0,
+                        ["--runInBand".to_string(), "--no-cache".to_string()],
+                    );
+                }
                 let mut c = build_resolved_command(&plan.bin.to_string_lossy(), &plan.args);
+                prep_runner_cmd(&mut c, runners_cfg);
                 c.current_dir(&plan.cwd);
                 run_cmd_with_timeout(&mut c, to_ms)
             } else {
@@ -1976,6 +2420,7 @@ pub(crate) fn run_test_runner_with_phase(
                     fs::read_to_string(run_root.join(&safe_file_rel)).unwrap_or_default();
                 let uses_node_test = test_txt.contains("node:test");
                 let mut c = Command::new("node");
+                prep_runner_cmd(&mut c, runners_cfg);
                 if uses_node_test {
                     c.arg("--test");
                     if is_safe_node_selector(selector_part) {
@@ -1987,15 +2432,9 @@ pub(crate) fn run_test_runner_with_phase(
             }
         }
         "c" | "cpp" | "cc" | "cxx" => {
-            if run_root.join("build").join("CTestTestfile.cmake").is_file()
-                && resolve_on_path("ctest").is_some()
-            {
-                let mut c = Command::new("ctest");
-                c.args(["--test-dir", "build", "--output-on-failure"])
-                    .current_dir(run_root);
-                return run_cmd_with_timeout(&mut c, timeout_for(runners_cfg.min_timeout_ms));
-            }
-
+            // Tier-2 C/C++: single-file direct compiler harness (CMake/Meson projects configure
+            // `[runners.custom]` explicitly — auto-running stale `build/CTestTestfile.cmake`
+            // without re-compiling mutated sources is intentionally avoided).
             let extra_sources = extract_rebut_compile_sources(run_root, &safe_file_rel);
             let tmp_seq = RUNNER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
             let exe_suffix = if cfg!(windows) { ".exe" } else { "" };
@@ -2026,6 +2465,7 @@ pub(crate) fn run_test_runner_with_phase(
                 c.args(["-m", "ziglang", subcmd, "-O0", "-I."]);
                 c
             };
+            prep_runner_cmd(&mut compile_cmd, runners_cfg);
 
             let mut inc_dirs: Vec<String> = Vec::new();
             for src in &extra_sources {
@@ -2056,6 +2496,7 @@ pub(crate) fn run_test_runner_with_phase(
                 return comp_res;
             }
             let mut run_cmd = Command::new(&out_exe);
+            prep_runner_cmd(&mut run_cmd, runners_cfg);
             run_cmd.current_dir(run_root);
             let res = run_cmd_with_timeout(&mut run_cmd, timeout_for(runners_cfg.min_timeout_ms));
             let _ = fs::remove_file(&out_exe);
@@ -2087,6 +2528,7 @@ pub(crate) fn run_test_runner_with_phase(
                             format!("-Dtest={}", class_stem),
                         ],
                     );
+                    prep_runner_cmd(&mut c, runners_cfg);
                     c.current_dir(run_root);
                     return run_cmd_with_timeout(&mut c, timeout_for(30_000));
                 }
@@ -2114,6 +2556,7 @@ pub(crate) fn run_test_runner_with_phase(
                             format!("*{}", class_stem),
                         ],
                     );
+                    prep_runner_cmd(&mut c, runners_cfg);
                     c.current_dir(run_root);
                     return run_cmd_with_timeout(&mut c, timeout_for(30_000));
                 }
@@ -2155,6 +2598,7 @@ pub(crate) fn run_test_runner_with_phase(
                 }
             }
             let mut direct_cmd = Command::new(&javac_bin);
+            prep_runner_cmd(&mut direct_cmd, runners_cfg);
             direct_cmd.arg("-d").arg(&out_dir).arg(&safe_file_rel);
             for src in &extra_sources {
                 direct_cmd.arg(src);
@@ -2164,6 +2608,7 @@ pub(crate) fn run_test_runner_with_phase(
             if !comp_res.0 && !source_roots.is_empty() {
                 let sep = if cfg!(windows) { ";" } else { ":" };
                 let mut fb_cmd = Command::new(&javac_bin);
+                prep_runner_cmd(&mut fb_cmd, runners_cfg);
                 fb_cmd
                     .arg("-sourcepath")
                     .arg(source_roots.join(sep))
@@ -2197,6 +2642,7 @@ pub(crate) fn run_test_runner_with_phase(
                 .unwrap_or_default();
             let fqcn = format!("{}{}", pkg_prefix, class_stem);
             let mut run_cmd = Command::new(&java_bin);
+            prep_runner_cmd(&mut run_cmd, runners_cfg);
             run_cmd
                 .arg("-ea")
                 .arg("-cp")
@@ -2216,6 +2662,7 @@ pub(crate) fn run_test_runner_with_phase(
                 && resolve_on_path("dotnet").is_some()
             {
                 let mut c = Command::new("dotnet");
+                prep_runner_cmd(&mut c, runners_cfg);
                 c.arg("test")
                     .arg(csproj)
                     .arg("--nologo")
@@ -2239,6 +2686,7 @@ pub(crate) fn run_test_runner_with_phase(
                     paths_expr, class_stem
                 );
                 let mut run_cmd = Command::new("powershell");
+                prep_runner_cmd(&mut run_cmd, runners_cfg);
                 run_cmd
                     .args(["-NoProfile", "-NonInteractive", "-Command", &ps_script])
                     .current_dir(run_root);
@@ -2278,6 +2726,7 @@ pub(crate) fn run_test_runner_with_phase(
                                 fb_expr, class_stem
                             );
                             let mut fb_cmd = Command::new("powershell");
+                            prep_runner_cmd(&mut fb_cmd, runners_cfg);
                             fb_cmd
                                 .args(["-NoProfile", "-NonInteractive", "-Command", &fb_ps])
                                 .current_dir(run_root);
@@ -2297,7 +2746,18 @@ pub(crate) fn run_test_runner_with_phase(
         }
         "go" => {
             let go_bin = resolve_go_bin();
-            let go_path = std::env::temp_dir().join("go_path");
+            let temp_parallel_gopath = if parallel_worker {
+                let seq = RUNNER_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+                Some(
+                    std::env::temp_dir()
+                        .join(format!("rebut_gopath_{}_{}", std::process::id(), seq)),
+                )
+            } else {
+                None
+            };
+            let go_path = temp_parallel_gopath
+                .clone()
+                .unwrap_or_else(|| std::env::temp_dir().join("go_path"));
             let base_plan = build_go_test_plan(
                 run_root,
                 &safe_file_rel,
@@ -2308,7 +2768,7 @@ pub(crate) fn run_test_runner_with_phase(
             );
 
             let build_go_cmd = |use_race: bool| -> Command {
-                let plan = if use_race {
+                let mut plan = if use_race {
                     build_go_test_plan(
                         run_root,
                         &safe_file_rel,
@@ -2320,14 +2780,23 @@ pub(crate) fn run_test_runner_with_phase(
                 } else {
                     base_plan.clone()
                 };
+                if parallel_worker {
+                    if !plan.args.iter().any(|a| a.starts_with("-p=")) {
+                        let insert_at = usize::from(plan.args.first().map(String::as_str) == Some("test"));
+                        plan.args.insert(insert_at, "-p=1".to_string());
+                    }
+                    if plan.gomaxprocs == "4" {
+                        plan.gomaxprocs = "2";
+                    }
+                }
                 let mut cmd = build_resolved_command(&go_bin, &plan.args);
+                prep_runner_cmd(&mut cmd, runners_cfg);
                 if plan.set_go111module_off {
                     cmd.env("GO111MODULE", "off");
                 }
                 cmd.env("GOMAXPROCS", plan.gomaxprocs)
                     .current_dir(&plan.cwd);
-                // Preserve system GOCACHE (never override it with a temp dir) and preserve
-                // developer's GOPATH / GOMODCACHE on real module repos.
+                // Preserve system GOCACHE and developer's GOPATH / GOMODCACHE on real repos.
                 if !plan.has_go_mod
                     && std::env::var_os("GOPATH").is_none()
                     && std::env::var_os("GOMODCACHE").is_none()
@@ -2338,7 +2807,7 @@ pub(crate) fn run_test_runner_with_phase(
             };
 
             static GO_RACE_CGO_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
-            const GO_RACE_FALLBACK_NOTE: &str = "\n[rebut note: go test -race unavailable without CGO/C compiler; fell back to GOMAXPROCS=4 execution]";
+            const GO_RACE_FALLBACK_NOTE: &str = "\n[rebut note: go test -race unavailable without CGO/C compiler; fell back to non-race execution]";
 
             let mut res = if base_plan.wants_race {
                 if GO_RACE_CGO_UNAVAILABLE.load(Ordering::Relaxed) {
@@ -2372,13 +2841,16 @@ pub(crate) fn run_test_runner_with_phase(
                     trimmed_target
                 ));
             }
+            if let Some(ref tmp_gp) = temp_parallel_gopath {
+                let _ = fs::remove_dir_all(tmp_gp);
+            }
             res
         }
         "rs" => {
-            let is_sandbox_run =
+            let use_isolated_target =
                 phase.is_mutation_or_probe() || !same_canonical_dir(run_root, config_root);
 
-            if is_sandbox_run
+            if use_isolated_target
                 && let Err(err) = ensure_sandbox_cargo_paths_rewritten(run_root, config_root)
             {
                 return (false, 1, err);
@@ -2387,11 +2859,15 @@ pub(crate) fn run_test_runner_with_phase(
             let plan = build_rust_cargo_test_plan(run_root, &safe_file_rel, selector_part);
             let c_args = plan.build_test_args();
             let mut c = build_resolved_command("cargo", &c_args);
+            prep_runner_cmd(&mut c, runners_cfg);
+            if std::env::var_os("CARGO_BUILD_JOBS").is_none() {
+                c.env("CARGO_BUILD_JOBS", "4");
+            }
             c.current_dir(&plan.cwd);
 
-            let _cargo_lock = if is_sandbox_run {
+            let _cargo_lock = if use_isolated_target {
                 let mut_target = resolve_rust_mut_target_dir(config_root, None);
-                ensure_rebut_gitignore(config_root);
+                let lock_path = resolve_rust_mut_target_lock_path(config_root, &mut_target);
                 if let Err(e) = fs::create_dir_all(&mut_target) {
                     return (
                         false,
@@ -2403,15 +2879,15 @@ pub(crate) fn run_test_runner_with_phase(
                         ),
                     );
                 }
-                let encoded_rustflags =
-                    build_cargo_encoded_rustflags(&plan.manifest_dir, run_root);
-                c.env("CARGO_TARGET_DIR", &mut_target)
-                    .env("CARGO_ENCODED_RUSTFLAGS", &encoded_rustflags)
-                    .env_remove("RUSTFLAGS");
-
-                // Acquire `.cargo_mut_target.lock` BEFORE starting the execution timer!
-                match FileLockGuard::try_acquire(config_root, ".cargo_mut_target.lock") {
-                    Ok(guard) => Some(guard),
+                // Acquire per-repo Cargo lock BEFORE mutating mtimes or starting the timer!
+                let cargo_lock_timeout_ms =
+                    runners_cfg.max_timeout_ms.max(MIN_CARGO_WARMUP_TIMEOUT_MS);
+                let guard = match FileLockGuard::try_acquire_at_path_with_stale(
+                    lock_path,
+                    std::time::Duration::from_millis(cargo_lock_timeout_ms),
+                    std::time::Duration::from_secs(600),
+                ) {
+                    Ok(g) => g,
                     Err(err) => {
                         return (
                             false,
@@ -2419,7 +2895,21 @@ pub(crate) fn run_test_runner_with_phase(
                             format!("Failed to acquire Cargo mutation target lock: {}", err),
                         );
                     }
+                };
+                if phase == RunnerPhase::Baseline && mut_target.join("debug").exists() {
+                    ensure_sandbox_rs_mtimes_refreshed_once(run_root, config_root);
                 }
+                c.env("CARGO_TARGET_DIR", &mut_target);
+                // Decouple CARGO_TARGET_DIR redirection from `--cap-lints=allow`:
+                // NEVER inject `--cap-lints=allow` during `Baseline` so `#![deny(warnings)]`
+                // fidelity is preserved.
+                if phase.is_mutation_or_probe() {
+                    let encoded_rustflags =
+                        build_cargo_encoded_rustflags(&plan.manifest_dir, run_root);
+                    c.env("CARGO_ENCODED_RUSTFLAGS", &encoded_rustflags)
+                        .env_remove("RUSTFLAGS");
+                }
+                Some(guard)
             } else {
                 None
             };
@@ -2447,14 +2937,25 @@ pub(crate) fn run_test_runner_with_phase(
                 "-p".to_string(),
                 "no:cacheprovider".to_string(),
             ];
+            if parallel_worker {
+                args.push("-p".to_string());
+                args.push("no:xdist".to_string());
+            }
             args.extend(sanitize_pytest_extra_args(extra_args));
             args.push("--".to_string());
             args.push(trimmed_target.to_string());
 
             let to_ms = timeout_for(runners_cfg.min_timeout_ms);
             let mut c1 = Command::new(&py_bin);
+            prep_runner_cmd(&mut c1, runners_cfg);
             c1.args(&args).current_dir(run_root);
             apply_python_env(&mut c1, &py_env);
+            if parallel_worker {
+                c1.env("OMP_NUM_THREADS", "1")
+                    .env("OPENBLAS_NUM_THREADS", "1")
+                    .env("MKL_NUM_THREADS", "1")
+                    .env("RAYON_NUM_THREADS", "1");
+            }
             let first = run_cmd_with_timeout(&mut c1, to_ms);
 
             if !first.0 && first.2.contains("PluginValidationError") {
@@ -2467,12 +2968,23 @@ pub(crate) fn run_test_runner_with_phase(
                     "no:cacheprovider".to_string(),
                     "--noconftest".to_string(),
                 ];
+                if parallel_worker {
+                    retry_args.push("-p".to_string());
+                    retry_args.push("no:xdist".to_string());
+                }
                 retry_args.extend(sanitize_pytest_extra_args(extra_args));
                 retry_args.push("--".to_string());
                 retry_args.push(trimmed_target.to_string());
                 let mut c2 = Command::new(&py_bin);
+                prep_runner_cmd(&mut c2, runners_cfg);
                 c2.args(&retry_args).current_dir(run_root);
                 apply_python_env(&mut c2, &py_env);
+                if parallel_worker {
+                    c2.env("OMP_NUM_THREADS", "1")
+                        .env("OPENBLAS_NUM_THREADS", "1")
+                        .env("MKL_NUM_THREADS", "1")
+                        .env("RAYON_NUM_THREADS", "1");
+                }
                 run_cmd_with_timeout(&mut c2, to_ms)
             } else {
                 first
@@ -2866,13 +3378,21 @@ outside_dep = { path = "../../../outside_dep" }
             warm_code,
             warm_out
         );
+        let expected_mut_target = resolve_rust_mut_target_dir(&repo, None);
+        let expected_lock = resolve_rust_mut_target_lock_path(&repo, &expected_mut_target);
         assert!(
-            rebut_dot_dir(&repo).join("mut_target").is_dir(),
-            "warmup must create .rebut/mut_target"
+            expected_mut_target.is_dir(),
+            "warmup must create external OS-cache mut_target at {}",
+            expected_mut_target.display()
         );
         assert!(
-            !rebut_dot_dir(&repo).join(".cargo_mut_target.lock").exists(),
-            "warmup must release .cargo_mut_target.lock"
+            !expected_lock.exists(),
+            "warmup must release per-repo Cargo lock {}",
+            expected_lock.display()
+        );
+        assert!(
+            !repo.join(".rebut").exists(),
+            "warmup must NOT create .rebut inside live repo"
         );
 
         let (probe_ok, probe_code, probe_out) = run_test_runner_with_phase(

@@ -380,6 +380,7 @@ fn test_w5_2_github_annotations_escaping_caps_and_markdown_55kb_and_google_7x_ca
         },
         findings,
         timing_ms: 42,
+        consolidated_verdict: None,
     };
 
     // 1. Annotations: capped at 10 errors + 10 warnings = 20 total, with strict escaping

@@ -14,7 +14,9 @@ def main() -> int:
     parser.add_argument("--path", "--repo", dest="path", default=".")
     parser.add_argument("--mutation-check", action="store_true")
     parser.add_argument("--max-mutants", type=int, default=8)
+    parser.add_argument("--jobs", type=int, default=None)
     parser.add_argument("--pytest-args", default=None)
+    parser.add_argument("--round", type=int, default=1)
     parser.add_argument("--strict", "--fail-on-error", dest="strict", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--schema", action="store_true")
@@ -33,7 +35,9 @@ def main() -> int:
                         "--path",
                         "--mutation-check",
                         "--max-mutants",
+                        "--jobs",
                         "--pytest-args",
+                        "--round",
                         "--strict",
                         "--fail-on-error",
                         "--json",
@@ -57,11 +61,15 @@ def main() -> int:
         args.path,
         "--max-mutants",
         str(args.max_mutants),
+        "--round",
+        str(args.round),
     ]
     if args.file:
         cmd.extend(["--file", args.file])
     if args.mutation_check:
         cmd.append("--mutation-check")
+    if args.jobs is not None:
+        cmd.extend(["--jobs", str(args.jobs)])
     if args.pytest_args:
         cmd.extend(["--pytest-args", args.pytest_args])
     if args.strict:

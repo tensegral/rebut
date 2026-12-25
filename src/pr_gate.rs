@@ -8,9 +8,11 @@ use crate::config::{RebutConfig, glob_matches, normalize_rel_path};
 use crate::git_diff::{
     PrDiffSummary, compute_pr_diff, git_show_file_at_ref, is_discoverable_test_file,
 };
-use crate::models::{DoctorIssue, FunctionSpan, TestProofBinding};
+use crate::models::{ConsolidatedVerdict, DoctorIssue, FunctionSpan, TestProofBinding, VerdictItem};
 use crate::mutation_gate::MicroMutationGate;
-use crate::test_integrity::{audit_test_diff_regression, extract_rust_inline_test_cases};
+use crate::test_integrity::{
+    audit_test_diff_regression_with_repo, extract_rust_inline_test_cases,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
@@ -98,6 +100,39 @@ pub struct PrGateReport {
     pub summary: PrGateSummary,
     pub findings: Vec<PrGateFinding>,
     pub timing_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consolidated_verdict: Option<ConsolidatedVerdict>,
+}
+
+fn build_pr_gate_consolidated_verdict(
+    exit_code: i32,
+    summary: &PrGateSummary,
+    findings: &[PrGateFinding],
+) -> ConsolidatedVerdict {
+    let verdict = if exit_code == 2 {
+        "ERROR"
+    } else if summary.errors == 0 {
+        "APPROVE"
+    } else {
+        "REJECT"
+    };
+    let items: Vec<VerdictItem> = findings
+        .iter()
+        .filter(|f| f.severity == "error" || exit_code == 2)
+        .map(|f| VerdictItem {
+            code: f.code.clone(),
+            severity: f.severity.clone(),
+            location: match f.line {
+                Some(ln) => format!("{}:{}", f.file, ln),
+                None => f.file.clone(),
+            },
+            action: f
+                .remediation
+                .clone()
+                .unwrap_or_else(|| f.message.clone()),
+        })
+        .collect();
+    ConsolidatedVerdict::build(verdict, 1, 3, summary.errors, summary.warnings, items)
 }
 
 fn parse_issue_target_location(default_file: &str, target: &str) -> (String, Option<usize>, Option<String>) {
@@ -155,27 +190,31 @@ fn build_error_report(
     message: String,
     remediation: String,
 ) -> PrGateReport {
+    let findings = vec![PrGateFinding {
+        category: "config".to_string(),
+        code: code.to_string(),
+        severity: "error".to_string(),
+        file: file.to_string(),
+        line: None,
+        symbol: None,
+        message,
+        remediation: Some(remediation),
+    }];
+    let summary = PrGateSummary {
+        errors: 1,
+        ..Default::default()
+    };
+    let consolidated = build_pr_gate_consolidated_verdict(2, &summary, &findings);
     PrGateReport {
         schema_version: PR_GATE_SCHEMA_VERSION.to_string(),
         tool_version: env!("CARGO_PKG_VERSION").to_string(),
         verdict: "error".to_string(),
         exit_code: 2,
         diff: None,
-        summary: PrGateSummary {
-            errors: 1,
-            ..Default::default()
-        },
-        findings: vec![PrGateFinding {
-            category: "config".to_string(),
-            code: code.to_string(),
-            severity: "error".to_string(),
-            file: file.to_string(),
-            line: None,
-            symbol: None,
-            message,
-            remediation: Some(remediation),
-        }],
+        summary,
+        findings,
         timing_ms: t0.elapsed().as_millis() as u64,
+        consolidated_verdict: Some(consolidated),
     }
 }
 
@@ -447,15 +486,18 @@ pub fn run_pr_gate(repo_path: &Path, opts: &PrGateOptions) -> PrGateReport {
     };
 
     if diff.is_docs_or_non_code_only {
+        let summary = PrGateSummary::default();
+        let consolidated = build_pr_gate_consolidated_verdict(0, &summary, &[]);
         return PrGateReport {
             schema_version: PR_GATE_SCHEMA_VERSION.to_string(),
             tool_version: env!("CARGO_PKG_VERSION").to_string(),
             verdict: "pass".to_string(),
             exit_code: 0,
             diff: Some(diff_report),
-            summary: PrGateSummary::default(),
+            summary,
             findings: Vec::new(),
             timing_ms: t0.elapsed().as_millis() as u64,
+            consolidated_verdict: Some(consolidated),
         };
     }
 
@@ -490,13 +532,14 @@ pub fn run_pr_gate(repo_path: &Path, opts: &PrGateOptions) -> PrGateReport {
         } else {
             entry.path.as_str()
         };
-        let issues = audit_test_diff_regression(
+        let issues = audit_test_diff_regression_with_repo(
             audit_rel,
             baseline.as_deref(),
             proposed.as_deref(),
             entry.source_also_deleted,
             renamed_to_non_test,
             verified_bindings,
+            Some(repo_path),
         );
         for iss in issues {
             findings.push(doctor_issue_to_finding(audit_rel, iss));
@@ -543,13 +586,14 @@ pub fn run_pr_gate(repo_path: &Path, opts: &PrGateOptions) -> PrGateReport {
         } else {
             entry.path.as_str()
         };
-        let issues = audit_test_diff_regression(
+        let issues = audit_test_diff_regression_with_repo(
             audit_rel,
             baseline.as_deref(),
             proposed.as_deref(),
             entry.status == "D",
             renamed_arg,
             verified_bindings,
+            Some(repo_path),
         );
         for iss in issues {
             findings.push(doctor_issue_to_finding(&entry.path, iss));
@@ -760,6 +804,7 @@ pub fn run_pr_gate(repo_path: &Path, opts: &PrGateOptions) -> PrGateReport {
         ("pass".to_string(), 0)
     };
 
+    let consolidated = build_pr_gate_consolidated_verdict(exit_code, &summary, &findings);
     PrGateReport {
         schema_version: PR_GATE_SCHEMA_VERSION.to_string(),
         tool_version: env!("CARGO_PKG_VERSION").to_string(),
@@ -769,6 +814,7 @@ pub fn run_pr_gate(repo_path: &Path, opts: &PrGateOptions) -> PrGateReport {
         summary,
         findings,
         timing_ms: t0.elapsed().as_millis() as u64,
+        consolidated_verdict: Some(consolidated),
     }
 }
 

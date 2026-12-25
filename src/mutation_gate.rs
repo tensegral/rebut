@@ -4,6 +4,7 @@ pub(crate) mod probe;
 pub(crate) mod process;
 pub(crate) mod runners;
 pub(crate) mod sandbox;
+pub(crate) mod schemata;
 
 pub use classify::{has_real_test_execution_failure, is_compile_error_output};
 pub use probe::{
@@ -22,7 +23,8 @@ use crate::ast_graph::{
 use crate::config::{RebutConfig, RunnersConfig, normalized_ast_sha256};
 use crate::memory_cls::GraphMemoryManager;
 use crate::models::{
-    MutantEvalDetail, MutantSpec, MutationGateResult, VerifyProofResult, is_proof_qualifying,
+    ConsolidatedVerdict, MutantEvalDetail, MutantSpec, MutationGateResult, VerdictItem,
+    VerifyProofResult, is_proof_qualifying,
 };
 use classify::{MutantOutcomeKind, classify_mutant_outcome, extract_output_snippet};
 use rayon::prelude::*;
@@ -42,16 +44,8 @@ fn is_rust_test_target(test_target: &str) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("rs"))
 }
 
-fn has_custom_rust_runner(runners_cfg: &RunnersConfig) -> bool {
-    runners_cfg
-        .custom
-        .get("rust")
-        .or_else(|| runners_cfg.custom.get("rs"))
-        .is_some_and(|s| !s.trim().is_empty())
-}
-
-/// Runs a single Cargo warmup (`cargo test --no-run` into `.rebut/mut_target` under
-/// `.cargo_mut_target.lock` and `CARGO_ENCODED_RUSTFLAGS`, compile timeout >= 180s) and then
+/// Runs a single Cargo warmup (`cargo test --no-run` into external OS-cache `mut_target/<sha12>`
+/// under per-repo `<sha12>.lock` and `CARGO_ENCODED_RUSTFLAGS`, compile timeout >= 300s) and then
 /// measures `sandbox_baseline_ms` on the unmodified sandbox so Entry-Trap and mutant timeouts
 /// reflect warm test execution latency rather than cold compilation time.
 fn warmup_rust_sandbox_and_measure_baseline(
@@ -100,6 +94,114 @@ fn warmup_rust_sandbox_and_measure_baseline(
     Ok(sandbox_baseline_ms)
 }
 
+fn sandbox_tier_label(runners_cfg: &RunnersConfig) -> Option<String> {
+    Some(
+        if runners_cfg.sandbox {
+            "workspace_allowlist"
+        } else {
+            "unsandboxed"
+        }
+        .to_string(),
+    )
+}
+
+fn resolve_effective_jobs(cfg_jobs: usize, jobs_override: Option<usize>) -> usize {
+    jobs_override
+        .or_else(|| {
+            std::env::var("REBUT_JOBS")
+                .ok()
+                .and_then(|s| s.trim().parse::<usize>().ok())
+        })
+        .unwrap_or(cfg_jobs)
+        .clamp(1, 16)
+}
+
+fn tail_non_empty_lines(output: &str, max_lines: usize, max_chars: usize) -> String {
+    let mut kept: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .rev()
+        .take(max_lines)
+        .collect();
+    kept.reverse();
+    let joined = kept.join(" | ");
+    if joined.chars().count() <= max_chars {
+        joined
+    } else {
+        let mut s: String = joined.chars().take(max_chars).collect();
+        s.push_str("...");
+        s
+    }
+}
+
+pub(crate) fn build_verify_proof_consolidated_verdict(
+    result: &VerifyProofResult,
+    round: usize,
+) -> ConsolidatedVerdict {
+    let is_infra_error = result.proof_grade == "FAILED" || !result.pytest_passed;
+    let is_sub_threshold_silver = result.proof_grade.eq_ignore_ascii_case("SILVER")
+        && !result
+            .mutation_proof
+            .as_ref()
+            .and_then(|mp| mp.mutation_score)
+            .is_some_and(|s| s >= crate::models::MIN_QUALIFYING_SILVER_SCORE);
+    let verdict = if is_infra_error {
+        "ERROR"
+    } else if result.proof_status == "pass" && !is_sub_threshold_silver {
+        "APPROVE"
+    } else {
+        "REJECT"
+    };
+
+    let mut items = Vec::new();
+    let mut warning_count = 0usize;
+    if let Some(ref mp) = result.mutation_proof {
+        for d in mp.details.iter().filter(|d| d.status == "survived") {
+            let sev = if verdict == "APPROVE" {
+                warning_count += 1;
+                "warning"
+            } else {
+                "error"
+            };
+            items.push(VerdictItem {
+                code: "MUTANT_SURVIVED".to_string(),
+                severity: sev.to_string(),
+                location: format!("{}:{}", result.target_id, d.line),
+                action: format!(
+                    "Kill surviving {} mutant (`{}` -> `{}`).",
+                    d.mutation,
+                    d.original_code.trim(),
+                    d.mutated_code.trim()
+                ),
+            });
+        }
+    }
+    if verdict != "APPROVE" && items.is_empty() {
+        items.push(VerdictItem {
+            code: if is_infra_error {
+                "VERIFY_PROOF_ERROR".to_string()
+            } else {
+                format!("PROOF_{}", result.proof_grade)
+            },
+            severity: "error".to_string(),
+            location: result.target_id.clone(),
+            action: result
+                .message
+                .lines()
+                .next()
+                .unwrap_or(&result.message)
+                .to_string(),
+        });
+    }
+    let blocking_count = if verdict == "APPROVE" {
+        0
+    } else {
+        items.len().max(1)
+    };
+    ConsolidatedVerdict::build(verdict, round, 3, blocking_count, warning_count, items)
+}
+
 fn verify_proof_error(
     target_id: &str,
     test_target: &str,
@@ -107,7 +209,7 @@ fn verify_proof_error(
     pytest_returncode: i32,
     message: String,
 ) -> VerifyProofResult {
-    VerifyProofResult {
+    let mut res = VerifyProofResult {
         status: "error".to_string(),
         track: "rust_native".to_string(),
         proof_status: "fail".to_string(),
@@ -122,7 +224,98 @@ fn verify_proof_error(
         covered_line_count: 0,
         function_line_count: 0,
         mutation_proof: None,
+        sandbox_tier: None,
+        consolidated_verdict: None,
+    };
+    res.consolidated_verdict = Some(build_verify_proof_consolidated_verdict(&res, 1));
+    res
+}
+
+#[derive(Default)]
+struct MutantEvalAccumulator {
+    details: Vec<MutantEvalDetail>,
+    killed: usize,
+    survived: usize,
+    infra_timeouts: usize,
+    stillborn: usize,
+    viable_count: usize,
+    runs_executed: usize,
+    first_stillborn_snippet: Option<String>,
+}
+
+impl MutantEvalAccumulator {
+    #[allow(clippy::too_many_arguments)]
+    fn record_outcome(
+        &mut self,
+        spec: &MutantSpec,
+        lang: &str,
+        test_target: &str,
+        duration_ms: u64,
+        passed: bool,
+        code: i32,
+        output: &str,
+        baseline_ms: u64,
+        mutant_timeout_ms: u64,
+    ) {
+        self.runs_executed += 1;
+        let (kind, status, verdict, kill_reason) =
+            classify_mutant_outcome(lang, passed, code, output, baseline_ms, mutant_timeout_ms);
+        let output_snippet = if matches!(
+            kind,
+            MutantOutcomeKind::Unviable | MutantOutcomeKind::InfraTimeout
+        ) || !passed
+        {
+            extract_output_snippet(output, 400)
+        } else {
+            None
+        };
+
+        match kind {
+            MutantOutcomeKind::Survived => {
+                self.survived += 1;
+                self.viable_count += 1;
+            }
+            MutantOutcomeKind::Killed => {
+                self.killed += 1;
+                self.viable_count += 1;
+            }
+            MutantOutcomeKind::InfraTimeout => {
+                self.infra_timeouts += 1;
+                self.viable_count += 1;
+            }
+            MutantOutcomeKind::Unviable => {
+                self.stillborn += 1;
+                if self.first_stillborn_snippet.is_none() {
+                    self.first_stillborn_snippet = extract_output_snippet(output, 500);
+                }
+            }
+        }
+
+        self.details.push(MutantEvalDetail {
+            mutant_id: self.runs_executed,
+            persona: spec.persona.clone(),
+            line: spec.line,
+            mutation: spec.mutation.clone(),
+            original_code: spec.original_line.clone(),
+            mutated_code: spec.mutated_line.clone(),
+            status: status.to_string(),
+            verdict: verdict.to_string(),
+            kill_reason: Some(kill_reason.to_string()),
+            duration_ms: Some(duration_ms),
+            output_snippet,
+            command: Some(test_target.to_string()),
+        });
     }
+}
+
+enum RustSchemataOutcome {
+    Fallback,
+    Pseudosweep,
+    Completed {
+        result: Box<MutationGateResult>,
+        entry_trap_confirmed: bool,
+    },
+    FatalError(String),
 }
 
 /// Checks whether a test file actually invokes or references `short_sym` in executable test code
@@ -307,473 +500,37 @@ impl MicroMutationGate {
             false,
             true,
             false,
+            None,
+            true,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn evaluate_mutations_with_sandbox(
+    fn finalize_mutation_gate_result(
         repo_path: &Path,
         target_id: &str,
-        source_file: &str,
         test_target: &str,
-        max_mutants: usize,
-        pytest_args: Option<&str>,
-        baseline_ms_opt: Option<u64>,
-        shared_sandbox: Option<&MutationSandbox>,
-        rust_sandbox_warmed: bool,
-        entry_trap_passed: bool,
+        lang: &str,
+        original_code: &str,
+        matched_fn: Option<&crate::models::FunctionSpan>,
         read_only: bool,
+        sb_tier: Option<String>,
+        execution_mode: &'static str,
+        baseline_ms: u64,
+        mutant_timeout_ms: u64,
+        acc: MutantEvalAccumulator,
     ) -> MutationGateResult {
-        let Some(safe_source_rel) = sanitize_repo_relative_path(repo_path, source_file) else {
-            return MutationGateResult {
-                status: "error".to_string(),
-                mutation_gate_status: "rejected".to_string(),
-                mutants_total: 0,
-                mutants_killed: 0,
-                mutants_survived: 0,
-                mutation_score: None,
-                proof_grade: "FAILED".to_string(),
-                message: format!(
-                    "Security boundary violation: rejected unsafe source_file path '{}'",
-                    source_file
-                ),
-                details: Vec::new(),
-                causal_reflexion: None,
-            };
-        };
+        let MutantEvalAccumulator {
+            details,
+            killed,
+            survived,
+            infra_timeouts,
+            stillborn,
+            viable_count: valid_total,
+            first_stillborn_snippet,
+            ..
+        } = acc;
 
-        let cfg = match RebutConfig::load_strict(repo_path) {
-            Ok(c) => c,
-            Err(err) => {
-                crate::diag::warn("config", &err);
-                return MutationGateResult {
-                    status: "error".to_string(),
-                    mutation_gate_status: "error".to_string(),
-                    mutants_total: 0,
-                    mutants_killed: 0,
-                    mutants_survived: 0,
-                    mutation_score: None,
-                    proof_grade: "FAILED".to_string(),
-                    message: format!("INVALID_REBUT_TOML: {}", err),
-                    details: Vec::new(),
-                    causal_reflexion: None,
-                };
-            }
-        };
-        let abs_source = repo_path.join(&safe_source_rel);
-        let Some(original_code) = read_bounded_source_file(&abs_source) else {
-            return MutationGateResult {
-                status: "error".to_string(),
-                mutation_gate_status: "error".to_string(),
-                mutants_total: 0,
-                mutants_killed: 0,
-                mutants_survived: 0,
-                mutation_score: None,
-                proof_grade: "FAILED".to_string(),
-                message: format!(
-                    "Source file not found or exceeds 1MB limit: {}",
-                    safe_source_rel
-                ),
-                details: Vec::new(),
-                causal_reflexion: None,
-            };
-        };
-
-        let ext = abs_source
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("py");
-        let lang = detect_language_for_ext(ext).unwrap_or("python");
-        let parsed = parse_source_content(&original_code, &safe_source_rel, lang);
-
-        let clean_sym = target_id
-            .trim()
-            .strip_prefix("FUNC:")
-            .or_else(|| target_id.trim().strip_prefix("CLASS:"))
-            .or_else(|| target_id.trim().strip_prefix("FILE:"))
-            .unwrap_or(target_id.trim());
-        let after_file = clean_sym.rsplit("::").next().unwrap_or(clean_sym);
-        let is_file_target = target_id.trim().starts_with("FILE:")
-            || Path::new(after_file)
-                .extension()
-                .and_then(|s| s.to_str())
-                .and_then(detect_language_for_ext)
-                .is_some();
-        let short_sym = after_file.split('.').next_back().unwrap_or(after_file);
-        let has_class = parsed
-            .classes
-            .iter()
-            .any(|c| c == short_sym || c == after_file);
-
-        let matched_fn = find_matching_function(&parsed.functions, target_id);
-        if (target_id.trim().starts_with("FUNC:") && matched_fn.is_none())
-            || (!is_file_target && matched_fn.is_none() && !has_class)
-        {
-            return MutationGateResult {
-                status: "error".to_string(),
-                mutation_gate_status: "error".to_string(),
-                mutants_total: 0,
-                mutants_killed: 0,
-                mutants_survived: 0,
-                mutation_score: None,
-                proof_grade: "FAILED".to_string(),
-                message: format!(
-                    "Target '{}' not found in source file '{}'",
-                    target_id, safe_source_rel
-                ),
-                details: Vec::new(),
-                causal_reflexion: None,
-            };
-        }
-
-        let (start_line, end_line) = matched_fn
-            .map(|f| (f.start, f.end))
-            .unwrap_or((1, original_code.lines().count().max(1)));
-
-        let src_lang = Path::new(&safe_source_rel)
-            .extension()
-            .and_then(|s| s.to_str())
-            .and_then(detect_language_for_ext);
-        let effective_max = max_mutants.max(1);
-        let max_total_runs = effective_max.saturating_mul(2);
-        let specs = Self::collect_mutants_for_target_with_context(
-            &original_code,
-            Some(&safe_source_rel),
-            src_lang,
-            start_line,
-            end_line,
-            effective_max,
-        );
-
-        let raw_tf = test_target.split("::").next().unwrap_or(test_target);
-        let has_assertions = sanitize_repo_relative_path(repo_path, raw_tf)
-            .and_then(|safe_tf| {
-                read_bounded_source_file(&repo_path.join(&safe_tf))
-                    .map(|tc| test_content_has_assertions(&tc, &safe_tf))
-            })
-            .unwrap_or(false);
-
-        if specs.is_empty() {
-            if has_assertions {
-                let risk_tier = crate::blueprint::assess_file_risk_tier(
-                    repo_path,
-                    &safe_source_rel,
-                    Some(&original_code),
-                    0,
-                );
-                if is_proof_qualifying("NO_MUTANTS", None, &risk_tier, true, entry_trap_passed) {
-                    return MutationGateResult {
-                        status: "passed".to_string(),
-                        mutation_gate_status: "verified_no_mutants".to_string(),
-                        mutants_total: 0,
-                        mutants_killed: 0,
-                        mutants_survived: 0,
-                        mutation_score: None,
-                        proof_grade: "NO_MUTANTS".to_string(),
-                        message: "NO_MUTANTS: No mutatable AST operators found in target; real assertions and invocation/entry-trap confirmed.".to_string(),
-                        details: Vec::new(),
-                        causal_reflexion: None,
-                    };
-                }
-                let gate_status = if risk_tier.eq_ignore_ascii_case("HIGH") {
-                    "high_risk_no_mutants"
-                } else {
-                    "unverified_no_mutants"
-                };
-                return MutationGateResult {
-                    status: "error".to_string(),
-                    mutation_gate_status: gate_status.to_string(),
-                    mutants_total: 0,
-                    mutants_killed: 0,
-                    mutants_survived: 0,
-                    mutation_score: None,
-                    proof_grade: "NO_MUTANTS".to_string(),
-                    message: format!(
-                        "NO_MUTANTS rejected (risk_tier={}, entry_trap_passed={}): target has 0 mutatable AST operators and cannot qualify on HIGH-risk paths or without entry-trap confirmation.",
-                        risk_tier, entry_trap_passed
-                    ),
-                    details: Vec::new(),
-                    causal_reflexion: None,
-                };
-            }
-            return MutationGateResult {
-                status: "error".to_string(),
-                mutation_gate_status: "no_assertions".to_string(),
-                mutants_total: 0,
-                mutants_killed: 0,
-                mutants_survived: 0,
-                mutation_score: None,
-                proof_grade: "BRONZE".to_string(),
-                message: "BRONZE: No mutatable AST operators found and test has zero assertions."
-                    .to_string(),
-                details: Vec::new(),
-                causal_reflexion: None,
-            };
-        }
-
-        let _repo_lock = if cfg.runners.sandbox {
-            None
-        } else {
-            match RepoMutationLockGuard::try_acquire(repo_path) {
-                Ok(guard) => Some(guard),
-                Err(err) => {
-                    return MutationGateResult {
-                        status: "error".to_string(),
-                        mutation_gate_status: "lock_error".to_string(),
-                        mutants_total: 0,
-                        mutants_killed: 0,
-                        mutants_survived: 0,
-                        mutation_score: None,
-                        proof_grade: "FAILED".to_string(),
-                        message: format!("LOCK_ERROR (fail-closed): {}", err),
-                        details: Vec::new(),
-                        causal_reflexion: None,
-                    };
-                }
-            }
-        };
-
-        let owned_sandbox = if cfg.runners.sandbox && shared_sandbox.is_none() {
-            match MutationSandbox::create(repo_path) {
-                Ok(sb) => Some(sb),
-                Err(err) => {
-                    return MutationGateResult {
-                        status: "error".to_string(),
-                        mutation_gate_status: "sandbox_error".to_string(),
-                        mutants_total: 0,
-                        mutants_killed: 0,
-                        mutants_survived: 0,
-                        mutation_score: None,
-                        proof_grade: "FAILED".to_string(),
-                        message: format!(
-                            "SANDBOX_ERROR (fail-closed, live tree untouched): {}",
-                            err
-                        ),
-                        details: Vec::new(),
-                        causal_reflexion: None,
-                    };
-                }
-            }
-        } else {
-            None
-        };
-        let active_sandbox: Option<&MutationSandbox> = shared_sandbox.or(owned_sandbox.as_ref());
-
-        let _restore_guard = if active_sandbox.is_none() {
-            Some(FileRestoreGuard::new(
-                abs_source.clone(),
-                original_code.clone(),
-            ))
-        } else {
-            None
-        };
-
-        let run_root: &Path = active_sandbox.map(MutationSandbox::path).unwrap_or(repo_path);
-        let mut_source_path = run_root.join(&safe_source_rel);
-
-        let warmed_rust_baseline_ms = if let Some(sb) = active_sandbox
-            && is_rust_test_target(test_target)
-            && !has_custom_rust_runner(&cfg.runners)
-            && !rust_sandbox_warmed
-        {
-            match warmup_rust_sandbox_and_measure_baseline(
-                sb,
-                repo_path,
-                test_target,
-                pytest_args,
-                &cfg.runners,
-            ) {
-                Ok(ms) => Some(ms),
-                Err(err) => {
-                    return MutationGateResult {
-                        status: "error".to_string(),
-                        mutation_gate_status: "sandbox_error".to_string(),
-                        mutants_total: 0,
-                        mutants_killed: 0,
-                        mutants_survived: 0,
-                        mutation_score: None,
-                        proof_grade: "FAILED".to_string(),
-                        message: err,
-                        details: Vec::new(),
-                        causal_reflexion: None,
-                    };
-                }
-            }
-        } else {
-            None
-        };
-
-        let baseline_ms = if let Some(ms) = warmed_rust_baseline_ms.or(baseline_ms_opt) {
-            ms.max(1)
-        } else {
-            let t0 = Instant::now();
-            let _ = runners::run_test_runner_with_phase(
-                run_root,
-                repo_path,
-                test_target,
-                pytest_args,
-                &cfg.runners,
-                Some(cfg.runners.max_timeout_ms),
-                if active_sandbox.is_some() {
-                    RunnerPhase::Mutant
-                } else {
-                    RunnerPhase::Baseline
-                },
-                active_sandbox,
-            );
-            (t0.elapsed().as_millis() as u64).max(1)
-        };
-        let effective_min_ms = probe::effective_min_timeout_for_lang(lang, &cfg.runners);
-        let mutant_timeout_ms = baseline_ms
-            .saturating_mul(cfg.runners.timeout_multiplier)
-            .clamp(effective_min_ms, cfg.runners.max_timeout_ms);
-
-        let mut details = Vec::new();
-        let mut killed = 0usize;
-        let mut survived = 0usize;
-        let mut infra_timeouts = 0usize;
-        let mut stillborn = 0usize;
-        let mut viable_count = 0usize;
-        let mut runs_executed = 0usize;
-        let mut first_stillborn_snippet: Option<String> = None;
-        let mut seen_candidates: HashSet<(usize, String, String)> = HashSet::new();
-        let mut queue: std::collections::VecDeque<MutantSpec> = specs.into();
-        let mut backfill_loaded = false;
-
-        while viable_count < effective_max && runs_executed < max_total_runs {
-            let Some(spec) = queue.pop_front() else {
-                if !backfill_loaded && stillborn > 0 {
-                    backfill_loaded = true;
-                    let backfill_pool = Self::collect_mutants_for_target_with_context(
-                        &original_code,
-                        Some(&safe_source_rel),
-                        src_lang,
-                        start_line,
-                        end_line,
-                        max_total_runs,
-                    );
-                    queue.extend(backfill_pool);
-                    continue;
-                }
-                break;
-            };
-
-            let cand_key = (spec.line, spec.mutation.clone(), spec.mutated_line.clone());
-            if !seen_candidates.insert(cand_key) {
-                continue;
-            }
-
-            let write_res = if let Some(sb) = active_sandbox {
-                sb.overwrite_rel(&safe_source_rel, &spec.mutated_source)
-                    .map(|_| ())
-            } else {
-                sandbox::write_file_replacing(&mut_source_path, &spec.mutated_source)
-            };
-            if let Err(err) = write_res {
-                return MutationGateResult {
-                    status: "error".to_string(),
-                    mutation_gate_status: "sandbox_error".to_string(),
-                    mutants_total: viable_count,
-                    mutants_killed: killed,
-                    mutants_survived: survived,
-                    mutation_score: None,
-                    proof_grade: "FAILED".to_string(),
-                    message: format!("SANDBOX_WRITE_ERROR (fail-closed): {}", err),
-                    details,
-                    causal_reflexion: None,
-                };
-            }
-
-            let t_mut = Instant::now();
-            let (passed, code, output) = runners::run_test_runner_with_phase(
-                run_root,
-                repo_path,
-                test_target,
-                pytest_args,
-                &cfg.runners,
-                Some(mutant_timeout_ms),
-                RunnerPhase::Mutant,
-                active_sandbox,
-            );
-            let duration_ms = t_mut.elapsed().as_millis() as u64;
-
-            let restore_res = if let Some(sb) = active_sandbox {
-                sb.restore_rel(&safe_source_rel, &original_code).map(|_| ())
-            } else {
-                sandbox::write_file_replacing(&mut_source_path, &original_code)
-            };
-            if let Err(err) = restore_res {
-                return MutationGateResult {
-                    status: "error".to_string(),
-                    mutation_gate_status: "sandbox_error".to_string(),
-                    mutants_total: viable_count,
-                    mutants_killed: killed,
-                    mutants_survived: survived,
-                    mutation_score: None,
-                    proof_grade: "FAILED".to_string(),
-                    message: format!("SANDBOX_RESTORE_ERROR (fail-closed): {}", err),
-                    details,
-                    causal_reflexion: None,
-                };
-            }
-
-            runs_executed += 1;
-            let (kind, status, verdict, kill_reason) = classify_mutant_outcome(
-                lang,
-                passed,
-                code,
-                &output,
-                baseline_ms,
-                mutant_timeout_ms,
-            );
-            let output_snippet = if matches!(
-                kind,
-                MutantOutcomeKind::Unviable | MutantOutcomeKind::InfraTimeout
-            ) || !passed
-            {
-                extract_output_snippet(&output, 400)
-            } else {
-                None
-            };
-
-            match kind {
-                MutantOutcomeKind::Survived => {
-                    survived += 1;
-                    viable_count += 1;
-                }
-                MutantOutcomeKind::Killed => {
-                    killed += 1;
-                    viable_count += 1;
-                }
-                MutantOutcomeKind::InfraTimeout => {
-                    infra_timeouts += 1;
-                    viable_count += 1;
-                }
-                MutantOutcomeKind::Unviable => {
-                    stillborn += 1;
-                    if first_stillborn_snippet.is_none() {
-                        first_stillborn_snippet = extract_output_snippet(&output, 500);
-                    }
-                }
-            }
-
-            details.push(MutantEvalDetail {
-                mutant_id: runs_executed,
-                persona: spec.persona,
-                line: spec.line,
-                mutation: spec.mutation,
-                original_code: spec.original_line,
-                mutated_code: spec.mutated_line,
-                status: status.to_string(),
-                verdict: verdict.to_string(),
-                kill_reason: Some(kill_reason.to_string()),
-                duration_ms: Some(duration_ms),
-                output_snippet,
-                command: Some(test_target.to_string()),
-            });
-        }
-
-        let valid_total = viable_count;
         if stillborn > 0 && valid_total == 0 {
             let snippet_note = first_stillborn_snippet
                 .as_deref()
@@ -793,6 +550,8 @@ impl MicroMutationGate {
                 ),
                 details,
                 causal_reflexion: None,
+                sandbox_tier: sb_tier,
+                execution_mode: Some(execution_mode.to_string()),
             };
         }
 
@@ -809,7 +568,7 @@ impl MicroMutationGate {
             let reflexion = CausalReflexionEngine::diagnose(target_id, first_survived);
             let fn_src_slice = matched_fn
                 .map(|f| f.source.as_str())
-                .unwrap_or(original_code.as_str());
+                .unwrap_or(original_code);
             let target_ast_sha = normalized_ast_sha256(fn_src_slice, lang);
             if !read_only {
                 let _lesson_lock = RepoMutationLockGuard::acquire(repo_path);
@@ -894,7 +653,934 @@ impl MicroMutationGate {
             message,
             details,
             causal_reflexion,
+            sandbox_tier: sb_tier,
+            execution_mode: Some(execution_mode.to_string()),
         }
+    }
+
+    /// Unified 1B Rust compile-once function-body schemata runner shared by both
+    /// `verify_proof_with_options` (fused probe + mutants) and direct `evaluate_mutations_with_sandbox`.
+    ///
+    /// Restores the sandbox source file IMMEDIATELY after compilation finishes (single restore
+    /// site), so `CARGO_MANIFEST_DIR` always holds clean original code during binary execution.
+    #[allow(clippy::too_many_arguments)]
+    fn try_run_rust_schemata(
+        sb: &MutationSandbox,
+        repo_path: &Path,
+        target_id: &str,
+        safe_source_rel: &str,
+        test_target: &str,
+        original_code: &str,
+        matched_fn: &crate::models::FunctionSpan,
+        specs: &[MutantSpec],
+        include_probe: bool,
+        read_only: bool,
+        runners_cfg: &RunnersConfig,
+        sb_tier: Option<String>,
+    ) -> RustSchemataOutcome {
+        let Some(plan) = schemata::build_rust_function_schemata(
+            original_code,
+            safe_source_rel,
+            sb.path(),
+            matched_fn,
+            specs,
+            include_probe,
+        ) else {
+            return RustSchemataOutcome::Fallback;
+        };
+
+        if let Err(err) = sb.overwrite_rel(safe_source_rel, &plan.schemata_source) {
+            return RustSchemataOutcome::FatalError(format!(
+                "SANDBOX_WRITE_ERROR (fail-closed): {}",
+                err
+            ));
+        }
+
+        let compile_res = runners::compile_rust_schemata_and_find_test_bin(
+            sb.path(),
+            repo_path,
+            test_target,
+            runners_cfg,
+        );
+
+        // Single restore point: restore original source immediately after compilation finishes
+        // so tests reading files under `CARGO_MANIFEST_DIR` never see rewritten schemata code.
+        let restore_res = sb.restore_rel(safe_source_rel, original_code);
+        let bin = match compile_res {
+            Ok(b) => {
+                if let Err(r_err) = restore_res {
+                    return RustSchemataOutcome::FatalError(format!(
+                        "SANDBOX_RESTORE_ERROR (fail-closed): {}",
+                        r_err
+                    ));
+                }
+                b
+            }
+            Err(
+                runners::RustSchemataCompileFailure::CompileTimeout(err)
+                | runners::RustSchemataCompileFailure::InfraError(err),
+            ) => return RustSchemataOutcome::FatalError(err),
+            Err(
+                runners::RustSchemataCompileFailure::CompileFailed(err)
+                | runners::RustSchemataCompileFailure::AmbiguousOrMissingExecutable(err),
+            ) => {
+                crate::diag::debug("schemata", format!("Rust schemata fallback: {}", err));
+                if let Err(r_err) = restore_res {
+                    return RustSchemataOutcome::FatalError(format!(
+                        "SANDBOX_RESTORE_ERROR (fail-closed): {}",
+                        r_err
+                    ));
+                }
+                return RustSchemataOutcome::Fallback;
+            }
+        };
+
+        // Step A: Baseline sanity check on `REBUT_MUTANT_ID=0`
+        let t_s = Instant::now();
+        let (s_ok, s_code, s_out) = runners::run_compiled_rust_test_bin(
+            &bin,
+            runners_cfg,
+            "0",
+            runners_cfg.max_timeout_ms,
+        );
+        if s_code == process::SPAWN_ERROR_EXIT_CODE {
+            return RustSchemataOutcome::FatalError(format!(
+                "SANDBOX_EXEC_ERROR (fail-closed): {}",
+                s_out
+            ));
+        }
+        if !s_ok || runners::rust_output_ran_zero_tests(&s_out) {
+            crate::diag::debug(
+                "schemata",
+                "Rust schemata sanity check '0' failed or ran 0 tests; falling back to sequential.",
+            );
+            return RustSchemataOutcome::Fallback;
+        }
+        let bin_baseline_ms = (t_s.elapsed().as_millis() as u64).max(1);
+        let preferred_min_ms = if runners_cfg.min_timeout_ms > 10_000 {
+            runners_cfg.min_timeout_ms
+        } else {
+            5_000
+        };
+        let bin_min_ms = preferred_min_ms.min(runners_cfg.max_timeout_ms);
+        let bin_timeout_ms = bin_baseline_ms
+            .saturating_mul(runners_cfg.timeout_multiplier)
+            .clamp(bin_min_ms, runners_cfg.max_timeout_ms);
+
+        // Step B: Mandatory fused Entry-Trap probe (`REBUT_MUTANT_ID=probe`) when requested
+        let mut entry_trap_confirmed = false;
+        if plan.includes_probe {
+            let (p_ok, p_code, p_out) =
+                runners::run_compiled_rust_test_bin(&bin, runners_cfg, "probe", bin_timeout_ms);
+            if p_code == process::SPAWN_ERROR_EXIT_CODE {
+                return RustSchemataOutcome::FatalError(format!(
+                    "SANDBOX_PROBE_ERROR (fail-closed): {}",
+                    p_out
+                ));
+            }
+            if p_code == 124 {
+                return RustSchemataOutcome::FatalError(format!(
+                    "SANDBOX_PROBE_ERROR (fail-closed): ENTRY_TRAP_TIMEOUT (exceeded {}ms)",
+                    bin_timeout_ms
+                ));
+            }
+            if p_out.contains("__REBUT_PROBE__")
+                && probe::evaluate_entry_trap_verdict("rust", p_ok, p_code, &p_out)
+            {
+                entry_trap_confirmed = true;
+            } else if p_ok {
+                return RustSchemataOutcome::Pseudosweep;
+            } else {
+                crate::diag::debug(
+                    "schemata",
+                    "Rust schemata probe failed without __REBUT_PROBE__ marker; falling back to standalone probe + sequential.",
+                );
+                return RustSchemataOutcome::Fallback;
+            }
+        }
+
+        // Step C: Execute all compiled mutant arms sequentially (`~5-50ms` each, 0 CWD races)
+        let mut acc = MutantEvalAccumulator::default();
+        for arm in &plan.arms {
+            let spec = &specs[arm.spec_idx];
+            let t_mut = Instant::now();
+            let (passed, code, output) = runners::run_compiled_rust_test_bin(
+                &bin,
+                runners_cfg,
+                &arm.mutant_id.to_string(),
+                bin_timeout_ms,
+            );
+            if code == process::SPAWN_ERROR_EXIT_CODE {
+                return RustSchemataOutcome::FatalError(format!(
+                    "SANDBOX_EXEC_ERROR (fail-closed): {}",
+                    output
+                ));
+            }
+            let duration_ms = t_mut.elapsed().as_millis() as u64;
+            acc.record_outcome(
+                spec,
+                "rust",
+                test_target,
+                duration_ms,
+                passed,
+                code,
+                &output,
+                bin_baseline_ms,
+                bin_timeout_ms,
+            );
+        }
+
+        let result = Self::finalize_mutation_gate_result(
+            repo_path,
+            target_id,
+            test_target,
+            "rust",
+            original_code,
+            Some(matched_fn),
+            read_only,
+            sb_tier,
+            "rust_schemata",
+            bin_baseline_ms,
+            bin_timeout_ms,
+            acc,
+        );
+        RustSchemataOutcome::Completed {
+            result: Box::new(result),
+            entry_trap_confirmed,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_mutations_with_sandbox(
+        repo_path: &Path,
+        target_id: &str,
+        source_file: &str,
+        test_target: &str,
+        max_mutants: usize,
+        pytest_args: Option<&str>,
+        baseline_ms_opt: Option<u64>,
+        shared_sandbox: Option<&MutationSandbox>,
+        rust_sandbox_warmed: bool,
+        entry_trap_passed: bool,
+        read_only: bool,
+        jobs_override: Option<usize>,
+        allow_rust_schemata: bool,
+    ) -> MutationGateResult {
+        let Some(safe_source_rel) = sanitize_repo_relative_path(repo_path, source_file) else {
+            return MutationGateResult {
+                status: "error".to_string(),
+                mutation_gate_status: "rejected".to_string(),
+                mutants_total: 0,
+                mutants_killed: 0,
+                mutants_survived: 0,
+                mutation_score: None,
+                proof_grade: "FAILED".to_string(),
+                message: format!(
+                    "Security boundary violation: rejected unsafe source_file path '{}'",
+                    source_file
+                ),
+                details: Vec::new(),
+                causal_reflexion: None,
+                sandbox_tier: None,
+                execution_mode: None,
+            };
+        };
+
+        let cfg = match RebutConfig::load_strict(repo_path) {
+            Ok(c) => c,
+            Err(err) => {
+                crate::diag::warn("config", &err);
+                return MutationGateResult {
+                    status: "error".to_string(),
+                    mutation_gate_status: "error".to_string(),
+                    mutants_total: 0,
+                    mutants_killed: 0,
+                    mutants_survived: 0,
+                    mutation_score: None,
+                    proof_grade: "FAILED".to_string(),
+                    message: format!("INVALID_REBUT_TOML: {}", err),
+                    details: Vec::new(),
+                    causal_reflexion: None,
+                    sandbox_tier: None,
+                    execution_mode: None,
+                };
+            }
+        };
+        let sb_tier = sandbox_tier_label(&cfg.runners);
+        let abs_source = repo_path.join(&safe_source_rel);
+        let Some(original_code) = read_bounded_source_file(&abs_source) else {
+            return MutationGateResult {
+                status: "error".to_string(),
+                mutation_gate_status: "error".to_string(),
+                mutants_total: 0,
+                mutants_killed: 0,
+                mutants_survived: 0,
+                mutation_score: None,
+                proof_grade: "FAILED".to_string(),
+                message: format!(
+                    "Source file not found or exceeds 1MB limit: {}",
+                    safe_source_rel
+                ),
+                details: Vec::new(),
+                causal_reflexion: None,
+                sandbox_tier: sb_tier,
+                execution_mode: None,
+            };
+        };
+
+        let ext = abs_source
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("py");
+        let lang = detect_language_for_ext(ext).unwrap_or("python");
+        let parsed = parse_source_content(&original_code, &safe_source_rel, lang);
+
+        let clean_sym = target_id
+            .trim()
+            .strip_prefix("FUNC:")
+            .or_else(|| target_id.trim().strip_prefix("CLASS:"))
+            .or_else(|| target_id.trim().strip_prefix("FILE:"))
+            .unwrap_or(target_id.trim());
+        let after_file = clean_sym.rsplit("::").next().unwrap_or(clean_sym);
+        let is_file_target = target_id.trim().starts_with("FILE:")
+            || Path::new(after_file)
+                .extension()
+                .and_then(|s| s.to_str())
+                .and_then(detect_language_for_ext)
+                .is_some();
+        let short_sym = after_file.split('.').next_back().unwrap_or(after_file);
+        let has_class = parsed
+            .classes
+            .iter()
+            .any(|c| c == short_sym || c == after_file);
+
+        let matched_fn = find_matching_function(&parsed.functions, target_id);
+        if (target_id.trim().starts_with("FUNC:") && matched_fn.is_none())
+            || (!is_file_target && matched_fn.is_none() && !has_class)
+        {
+            return MutationGateResult {
+                status: "error".to_string(),
+                mutation_gate_status: "error".to_string(),
+                mutants_total: 0,
+                mutants_killed: 0,
+                mutants_survived: 0,
+                mutation_score: None,
+                proof_grade: "FAILED".to_string(),
+                message: format!(
+                    "Target '{}' not found in source file '{}'",
+                    target_id, safe_source_rel
+                ),
+                details: Vec::new(),
+                causal_reflexion: None,
+                sandbox_tier: sb_tier,
+                execution_mode: None,
+            };
+        }
+
+        let (start_line, end_line) = matched_fn
+            .map(|f| (f.start, f.end))
+            .unwrap_or((1, original_code.lines().count().max(1)));
+
+        let src_lang = Path::new(&safe_source_rel)
+            .extension()
+            .and_then(|s| s.to_str())
+            .and_then(detect_language_for_ext);
+        let effective_max = max_mutants.max(1);
+        let max_total_runs = effective_max.saturating_mul(2);
+        let specs = Self::collect_mutants_for_target_with_context(
+            &original_code,
+            Some(&safe_source_rel),
+            src_lang,
+            start_line,
+            end_line,
+            effective_max,
+        );
+
+        let raw_tf = test_target.split("::").next().unwrap_or(test_target);
+        let has_assertions = sanitize_repo_relative_path(repo_path, raw_tf)
+            .and_then(|safe_tf| {
+                read_bounded_source_file(&repo_path.join(&safe_tf))
+                    .map(|tc| test_content_has_assertions(&tc, &safe_tf))
+            })
+            .unwrap_or(false);
+
+        if specs.is_empty() {
+            if has_assertions {
+                let risk_tier = crate::blueprint::assess_file_risk_tier(
+                    repo_path,
+                    &safe_source_rel,
+                    Some(&original_code),
+                    0,
+                );
+                if is_proof_qualifying("NO_MUTANTS", None, &risk_tier, true, entry_trap_passed) {
+                    return MutationGateResult {
+                        status: "passed".to_string(),
+                        mutation_gate_status: "verified_no_mutants".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: None,
+                        proof_grade: "NO_MUTANTS".to_string(),
+                        message: "NO_MUTANTS: No mutatable AST operators found in target; real assertions and invocation/entry-trap confirmed.".to_string(),
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                        sandbox_tier: sb_tier,
+                        execution_mode: None,
+                    };
+                }
+                let gate_status = if risk_tier.eq_ignore_ascii_case("HIGH") {
+                    "high_risk_no_mutants"
+                } else {
+                    "unverified_no_mutants"
+                };
+                return MutationGateResult {
+                    status: "error".to_string(),
+                    mutation_gate_status: gate_status.to_string(),
+                    mutants_total: 0,
+                    mutants_killed: 0,
+                    mutants_survived: 0,
+                    mutation_score: None,
+                    proof_grade: "NO_MUTANTS".to_string(),
+                    message: format!(
+                        "NO_MUTANTS rejected (risk_tier={}, entry_trap_passed={}): target has 0 mutatable AST operators and cannot qualify on HIGH-risk paths or without entry-trap confirmation.",
+                        risk_tier, entry_trap_passed
+                    ),
+                    details: Vec::new(),
+                    causal_reflexion: None,
+                    sandbox_tier: sb_tier,
+                    execution_mode: None,
+                };
+            }
+            return MutationGateResult {
+                status: "error".to_string(),
+                mutation_gate_status: "no_assertions".to_string(),
+                mutants_total: 0,
+                mutants_killed: 0,
+                mutants_survived: 0,
+                mutation_score: None,
+                proof_grade: "BRONZE".to_string(),
+                message: "BRONZE: No mutatable AST operators found and test has zero assertions."
+                    .to_string(),
+                details: Vec::new(),
+                causal_reflexion: None,
+                sandbox_tier: sb_tier,
+                execution_mode: None,
+            };
+        }
+
+        let _repo_lock = if cfg.runners.sandbox {
+            None
+        } else {
+            match RepoMutationLockGuard::try_acquire(repo_path) {
+                Ok(guard) => Some(guard),
+                Err(err) => {
+                    return MutationGateResult {
+                        status: "error".to_string(),
+                        mutation_gate_status: "lock_error".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: None,
+                        proof_grade: "FAILED".to_string(),
+                        message: format!("LOCK_ERROR (fail-closed): {}", err),
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                        sandbox_tier: sb_tier,
+                        execution_mode: None,
+                    };
+                }
+            }
+        };
+
+        let owned_sandbox = if cfg.runners.sandbox && shared_sandbox.is_none() {
+            match MutationSandbox::create(repo_path) {
+                Ok(sb) => Some(sb),
+                Err(err) => {
+                    return MutationGateResult {
+                        status: "error".to_string(),
+                        mutation_gate_status: "sandbox_error".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: None,
+                        proof_grade: "FAILED".to_string(),
+                        message: format!(
+                            "SANDBOX_ERROR (fail-closed, live tree untouched): {}",
+                            err
+                        ),
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                        sandbox_tier: sb_tier,
+                        execution_mode: None,
+                    };
+                }
+            }
+        } else {
+            None
+        };
+        let active_sandbox: Option<&MutationSandbox> = shared_sandbox.or(owned_sandbox.as_ref());
+
+        // 1B: Direct Rust compile-once function-body schemata (checked BEFORE legacy warmup!)
+        if allow_rust_schemata
+            && lang == "rust"
+            && is_rust_test_target(test_target)
+            && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
+            && !is_file_target
+            && let (Some(sb), Some(fn_span)) = (active_sandbox, matched_fn)
+        {
+            match Self::try_run_rust_schemata(
+                sb,
+                repo_path,
+                target_id,
+                &safe_source_rel,
+                test_target,
+                &original_code,
+                fn_span,
+                &specs,
+                false,
+                read_only,
+                &cfg.runners,
+                sb_tier.clone(),
+            ) {
+                RustSchemataOutcome::Completed { result, .. } => return *result,
+                RustSchemataOutcome::FatalError(err) => {
+                    return MutationGateResult {
+                        status: "error".to_string(),
+                        mutation_gate_status: "sandbox_error".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: None,
+                        proof_grade: "FAILED".to_string(),
+                        message: err,
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                        sandbox_tier: sb_tier,
+                        execution_mode: None,
+                    };
+                }
+                RustSchemataOutcome::Fallback | RustSchemataOutcome::Pseudosweep => {}
+            }
+        }
+
+        let _restore_guard = if active_sandbox.is_none() {
+            Some(FileRestoreGuard::new(
+                abs_source.clone(),
+                original_code.clone(),
+            ))
+        } else {
+            None
+        };
+
+        let run_root: &Path = active_sandbox.map(MutationSandbox::path).unwrap_or(repo_path);
+        let mut_source_path = run_root.join(&safe_source_rel);
+
+        let warmed_rust_baseline_ms = if let Some(sb) = active_sandbox
+            && is_rust_test_target(test_target)
+            && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
+            && !rust_sandbox_warmed
+        {
+            match warmup_rust_sandbox_and_measure_baseline(
+                sb,
+                repo_path,
+                test_target,
+                pytest_args,
+                &cfg.runners,
+            ) {
+                Ok(ms) => Some(ms),
+                Err(err) => {
+                    return MutationGateResult {
+                        status: "error".to_string(),
+                        mutation_gate_status: "sandbox_error".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: None,
+                        proof_grade: "FAILED".to_string(),
+                        message: err,
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                        sandbox_tier: sb_tier,
+                        execution_mode: None,
+                    };
+                }
+            }
+        } else {
+            None
+        };
+
+        let baseline_ms = if let Some(ms) = warmed_rust_baseline_ms.or(baseline_ms_opt) {
+            ms.max(1)
+        } else {
+            let t0 = Instant::now();
+            let _ = runners::run_test_runner_with_phase(
+                run_root,
+                repo_path,
+                test_target,
+                pytest_args,
+                &cfg.runners,
+                Some(cfg.runners.max_timeout_ms),
+                if active_sandbox.is_some() {
+                    RunnerPhase::Mutant
+                } else {
+                    RunnerPhase::Baseline
+                },
+                active_sandbox,
+            );
+            (t0.elapsed().as_millis() as u64).max(1)
+        };
+        let effective_min_ms = probe::effective_min_timeout_for_lang(lang, &cfg.runners);
+        let mutant_timeout_ms = baseline_ms
+            .saturating_mul(cfg.runners.timeout_multiplier)
+            .clamp(effective_min_ms, cfg.runners.max_timeout_ms);
+
+        let mut acc = MutantEvalAccumulator::default();
+        let mut seen_candidates: HashSet<(usize, String, String)> = HashSet::new();
+        let mut queue: std::collections::VecDeque<MutantSpec> = specs.into();
+        let mut backfill_loaded = false;
+
+        // 1A: Parallel Tier-1 Sandbox Pool (`Python`, `JS/TS` excl. Vitest, `Go`) via `std::thread::scope`
+        let effective_jobs = resolve_effective_jobs(cfg.runners.jobs, jobs_override);
+        let can_parallel_tier1 = effective_jobs > 1
+            && active_sandbox.is_some()
+            && matches!(lang, "python" | "javascript" | "typescript" | "go")
+            && !is_rust_test_target(test_target)
+            && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
+            && active_sandbox
+                .is_none_or(|sb| !runners::is_vitest_runner_for_test_target(sb.path(), test_target))
+            && queue.len() > 1;
+        if can_parallel_tier1 && let Some(primary_sb) = active_sandbox {
+            let target_pool = effective_jobs.min(effective_max).min(queue.len());
+            let mut extra_sandboxes: Vec<MutationSandbox> =
+                Vec::with_capacity(target_pool.saturating_sub(1));
+            for _ in 1..target_pool {
+                let t_clone = Instant::now();
+                match MutationSandbox::create(repo_path) {
+                    Ok(sb) => {
+                        let clone_ms = t_clone.elapsed().as_millis();
+                        extra_sandboxes.push(sb);
+                        if clone_ms > 500 {
+                            crate::diag::debug(
+                                "sandbox",
+                                format!(
+                                    "Throttling parallel sandbox pool at {} slots (clone took {}ms > 500ms)",
+                                    extra_sandboxes.len() + 1,
+                                    clone_ms
+                                ),
+                            );
+                            break;
+                        }
+                    }
+                    Err(err) => {
+                        crate::diag::debug(
+                            "sandbox",
+                            format!("Stopping parallel sandbox pool expansion: {}", err),
+                        );
+                        break;
+                    }
+                }
+            }
+
+            if !extra_sandboxes.is_empty() {
+                let slots: Vec<&MutationSandbox> = std::iter::once(primary_sb)
+                    .chain(extra_sandboxes.iter())
+                    .collect();
+
+                while acc.viable_count < effective_max && acc.runs_executed < max_total_runs {
+                    let batch_cap = slots
+                        .len()
+                        .min(effective_max - acc.viable_count)
+                        .min(max_total_runs - acc.runs_executed);
+                    let mut batch: Vec<MutantSpec> = Vec::with_capacity(batch_cap);
+                    while batch.len() < batch_cap {
+                        let Some(spec) = queue.pop_front() else {
+                            if !backfill_loaded && acc.stillborn > 0 {
+                                backfill_loaded = true;
+                                let backfill_pool =
+                                    Self::collect_mutants_for_target_with_context(
+                                        &original_code,
+                                        Some(&safe_source_rel),
+                                        src_lang,
+                                        start_line,
+                                        end_line,
+                                        max_total_runs,
+                                    );
+                                queue.extend(backfill_pool);
+                                continue;
+                            }
+                            break;
+                        };
+                        let cand_key =
+                            (spec.line, spec.mutation.clone(), spec.mutated_line.clone());
+                        if !seen_candidates.insert(cand_key) {
+                            continue;
+                        }
+                        batch.push(spec);
+                    }
+                    if batch.is_empty() {
+                        break;
+                    }
+
+                    type ParallelRunOutcome =
+                        Result<(u64, bool, i32, String), (&'static str, String)>;
+                    let batch_results: Vec<ParallelRunOutcome> = std::thread::scope(|scope| {
+                        let mut handles = Vec::with_capacity(batch.len());
+                        for (slot_idx, spec) in batch.iter().enumerate() {
+                            let sb = slots[slot_idx];
+                            let safe_rel = &safe_source_rel;
+                            let orig_src = &original_code;
+                            let runners_cfg = &cfg.runners;
+                            handles.push(scope.spawn(move || {
+                                if let Err(err) = sb.overwrite_rel(safe_rel, &spec.mutated_source) {
+                                    return Err(("SANDBOX_WRITE_ERROR", err));
+                                }
+                                let t_mut = Instant::now();
+                                let (passed, code, output) = runners::run_test_runner_with_phase(
+                                    sb.path(),
+                                    repo_path,
+                                    test_target,
+                                    pytest_args,
+                                    runners_cfg,
+                                    Some(mutant_timeout_ms),
+                                    RunnerPhase::ParallelMutant,
+                                    Some(sb),
+                                );
+                                let duration_ms = t_mut.elapsed().as_millis() as u64;
+                                if let Err(err) = sb.restore_rel(safe_rel, orig_src) {
+                                    return Err(("SANDBOX_RESTORE_ERROR", err));
+                                }
+                                Ok((duration_ms, passed, code, output))
+                            }));
+                        }
+                        handles
+                            .into_iter()
+                            .map(|h| match h.join() {
+                                Ok(r) => r,
+                                Err(_) => Err((
+                                    "SANDBOX_WORKER_PANIC",
+                                    "Parallel sandbox worker thread panicked".to_string(),
+                                )),
+                            })
+                            .collect()
+                    });
+
+                    for (spec, outcome) in batch.into_iter().zip(batch_results) {
+                        let (mut duration_ms, mut passed, mut code, mut output) = match outcome {
+                            Ok(v) => v,
+                            Err((tag, err)) => {
+                                return MutationGateResult {
+                                    status: "error".to_string(),
+                                    mutation_gate_status: "sandbox_error".to_string(),
+                                    mutants_total: acc.viable_count,
+                                    mutants_killed: acc.killed,
+                                    mutants_survived: acc.survived,
+                                    mutation_score: None,
+                                    proof_grade: "FAILED".to_string(),
+                                    message: format!("{} (fail-closed): {}", tag, err),
+                                    details: acc.details,
+                                    causal_reflexion: None,
+                                    sandbox_tier: sb_tier,
+                                    execution_mode: Some("parallel_sandbox".to_string()),
+                                };
+                            }
+                        };
+                        // Re-verify parallel timeouts once sequentially to eliminate CPU-contention
+                        // false-positive `TIMEOUT_KILLED` verdicts.
+                        if code == 124 {
+                            if let Err(err) =
+                                primary_sb.overwrite_rel(&safe_source_rel, &spec.mutated_source)
+                            {
+                                return MutationGateResult {
+                                    status: "error".to_string(),
+                                    mutation_gate_status: "sandbox_error".to_string(),
+                                    mutants_total: acc.viable_count,
+                                    mutants_killed: acc.killed,
+                                    mutants_survived: acc.survived,
+                                    mutation_score: None,
+                                    proof_grade: "FAILED".to_string(),
+                                    message: format!("SANDBOX_WRITE_ERROR (fail-closed): {}", err),
+                                    details: acc.details,
+                                    causal_reflexion: None,
+                                    sandbox_tier: sb_tier,
+                                    execution_mode: Some("parallel_sandbox".to_string()),
+                                };
+                            }
+                            let t_recheck = Instant::now();
+                            let (r_pass, r_code, r_out) = runners::run_test_runner_with_phase(
+                                primary_sb.path(),
+                                repo_path,
+                                test_target,
+                                pytest_args,
+                                &cfg.runners,
+                                Some(mutant_timeout_ms),
+                                RunnerPhase::Mutant,
+                                Some(primary_sb),
+                            );
+                            duration_ms = t_recheck.elapsed().as_millis() as u64;
+                            if let Err(err) =
+                                primary_sb.restore_rel(&safe_source_rel, &original_code)
+                            {
+                                return MutationGateResult {
+                                    status: "error".to_string(),
+                                    mutation_gate_status: "sandbox_error".to_string(),
+                                    mutants_total: acc.viable_count,
+                                    mutants_killed: acc.killed,
+                                    mutants_survived: acc.survived,
+                                    mutation_score: None,
+                                    proof_grade: "FAILED".to_string(),
+                                    message: format!(
+                                        "SANDBOX_RESTORE_ERROR (fail-closed): {}",
+                                        err
+                                    ),
+                                    details: acc.details,
+                                    causal_reflexion: None,
+                                    sandbox_tier: sb_tier,
+                                    execution_mode: Some("parallel_sandbox".to_string()),
+                                };
+                            }
+                            passed = r_pass;
+                            code = r_code;
+                            output = r_out;
+                        }
+                        acc.record_outcome(
+                            &spec,
+                            lang,
+                            test_target,
+                            duration_ms,
+                            passed,
+                            code,
+                            &output,
+                            baseline_ms,
+                            mutant_timeout_ms,
+                        );
+                    }
+                }
+
+                return Self::finalize_mutation_gate_result(
+                    repo_path,
+                    target_id,
+                    test_target,
+                    lang,
+                    &original_code,
+                    matched_fn,
+                    read_only,
+                    sb_tier,
+                    "parallel_sandbox",
+                    baseline_ms,
+                    mutant_timeout_ms,
+                    acc,
+                );
+            }
+        }
+
+        while acc.viable_count < effective_max && acc.runs_executed < max_total_runs {
+            let Some(spec) = queue.pop_front() else {
+                if !backfill_loaded && acc.stillborn > 0 {
+                    backfill_loaded = true;
+                    let backfill_pool = Self::collect_mutants_for_target_with_context(
+                        &original_code,
+                        Some(&safe_source_rel),
+                        src_lang,
+                        start_line,
+                        end_line,
+                        max_total_runs,
+                    );
+                    queue.extend(backfill_pool);
+                    continue;
+                }
+                break;
+            };
+
+            let cand_key = (spec.line, spec.mutation.clone(), spec.mutated_line.clone());
+            if !seen_candidates.insert(cand_key) {
+                continue;
+            }
+
+            let write_res = if let Some(sb) = active_sandbox {
+                sb.overwrite_rel(&safe_source_rel, &spec.mutated_source)
+                    .map(|_| ())
+            } else {
+                sandbox::write_file_replacing(&mut_source_path, &spec.mutated_source)
+            };
+            if let Err(err) = write_res {
+                return MutationGateResult {
+                    status: "error".to_string(),
+                    mutation_gate_status: "sandbox_error".to_string(),
+                    mutants_total: acc.viable_count,
+                    mutants_killed: acc.killed,
+                    mutants_survived: acc.survived,
+                    mutation_score: None,
+                    proof_grade: "FAILED".to_string(),
+                    message: format!("SANDBOX_WRITE_ERROR (fail-closed): {}", err),
+                    details: acc.details,
+                    causal_reflexion: None,
+                    sandbox_tier: sb_tier,
+                    execution_mode: Some("sequential".to_string()),
+                };
+            }
+
+            let t_mut = Instant::now();
+            let (passed, code, output) = runners::run_test_runner_with_phase(
+                run_root,
+                repo_path,
+                test_target,
+                pytest_args,
+                &cfg.runners,
+                Some(mutant_timeout_ms),
+                RunnerPhase::Mutant,
+                active_sandbox,
+            );
+            let duration_ms = t_mut.elapsed().as_millis() as u64;
+
+            let restore_res = if let Some(sb) = active_sandbox {
+                sb.restore_rel(&safe_source_rel, &original_code).map(|_| ())
+            } else {
+                sandbox::write_file_replacing(&mut_source_path, &original_code)
+            };
+            if let Err(err) = restore_res {
+                return MutationGateResult {
+                    status: "error".to_string(),
+                    mutation_gate_status: "sandbox_error".to_string(),
+                    mutants_total: acc.viable_count,
+                    mutants_killed: acc.killed,
+                    mutants_survived: acc.survived,
+                    mutation_score: None,
+                    proof_grade: "FAILED".to_string(),
+                    message: format!("SANDBOX_RESTORE_ERROR (fail-closed): {}", err),
+                    details: acc.details,
+                    causal_reflexion: None,
+                    sandbox_tier: sb_tier,
+                    execution_mode: Some("sequential".to_string()),
+                };
+            }
+
+            acc.record_outcome(
+                &spec,
+                lang,
+                test_target,
+                duration_ms,
+                passed,
+                code,
+                &output,
+                baseline_ms,
+                mutant_timeout_ms,
+            );
+        }
+
+        Self::finalize_mutation_gate_result(
+            repo_path,
+            target_id,
+            test_target,
+            lang,
+            &original_code,
+            matched_fn,
+            read_only,
+            sb_tier,
+            "sequential",
+            baseline_ms,
+            mutant_timeout_ms,
+            acc,
+        )
     }
 
     pub fn verify_proof(
@@ -906,7 +1592,7 @@ impl MicroMutationGate {
         max_mutants: usize,
         pytest_args: Option<&str>,
     ) -> VerifyProofResult {
-        Self::verify_proof_with_read_only(
+        Self::verify_proof_with_options(
             repo_path,
             target_id,
             test_target,
@@ -915,6 +1601,7 @@ impl MicroMutationGate {
             max_mutants,
             pytest_args,
             false,
+            None,
         )
     }
 
@@ -929,98 +1616,174 @@ impl MicroMutationGate {
         pytest_args: Option<&str>,
         read_only: bool,
     ) -> VerifyProofResult {
+        Self::verify_proof_with_options(
+            repo_path,
+            target_id,
+            test_target,
+            source_file,
+            mutation_check,
+            max_mutants,
+            pytest_args,
+            read_only,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_proof_with_options(
+        repo_path: &Path,
+        target_id: &str,
+        test_target: &str,
+        source_file: Option<&str>,
+        mutation_check: bool,
+        max_mutants: usize,
+        pytest_args: Option<&str>,
+        read_only: bool,
+        jobs_override: Option<usize>,
+    ) -> VerifyProofResult {
         if let Some(explicit_src) = source_file
             && !explicit_src.trim().is_empty()
             && sanitize_repo_relative_path(repo_path, explicit_src).is_none()
         {
-            return VerifyProofResult {
-                status: "error".to_string(),
-                track: "rust_native".to_string(),
-                proof_status: "fail".to_string(),
-                proof_grade: "FAILED".to_string(),
-                target_id: target_id.to_string(),
-                test_target: test_target.to_string(),
-                pytest_passed: false,
-                pytest_returncode: 1,
-                message: format!(
+            return verify_proof_error(
+                target_id,
+                test_target,
+                false,
+                1,
+                format!(
                     "Security boundary violation: rejected unsafe source_file path '{}'",
                     explicit_src
                 ),
-                covered_fraction: 0.0,
-                covered_lines: Vec::new(),
-                covered_line_count: 0,
-                function_line_count: 0,
-                mutation_proof: None,
-            };
+            );
         }
+
+        // Validate test_target path BEFORE creating any sandbox copy!
+        let raw_test_file = test_target.split("::").next().unwrap_or(test_target);
+        let Some(safe_test_rel) = sanitize_repo_relative_path(repo_path, raw_test_file) else {
+            return verify_proof_error(
+                target_id,
+                test_target,
+                false,
+                1,
+                format!(
+                    "Security boundary violation: rejected unsafe test_target path '{}'",
+                    test_target
+                ),
+            );
+        };
 
         let cfg = match RebutConfig::load_strict(repo_path) {
             Ok(c) => c,
             Err(err) => {
                 crate::diag::warn("config", &err);
-                return VerifyProofResult {
-                    status: "error".to_string(),
-                    track: "rust_native".to_string(),
-                    proof_status: "fail".to_string(),
-                    proof_grade: "FAILED".to_string(),
-                    target_id: target_id.to_string(),
-                    test_target: test_target.to_string(),
-                    pytest_passed: false,
-                    pytest_returncode: 1,
-                    message: format!("INVALID_REBUT_TOML: {}", err),
-                    covered_fraction: 0.0,
-                    covered_lines: Vec::new(),
-                    covered_line_count: 0,
-                    function_line_count: 0,
-                    mutation_proof: None,
-                };
+                return verify_proof_error(
+                    target_id,
+                    test_target,
+                    false,
+                    1,
+                    format!("INVALID_REBUT_TOML: {}", err),
+                );
             }
         };
+        let sb_tier = sandbox_tier_label(&cfg.runners);
         let _repo_lock = if cfg.runners.sandbox {
             None
         } else {
             match RepoMutationLockGuard::try_acquire(repo_path) {
                 Ok(guard) => Some(guard),
                 Err(err) => {
-                    return verify_proof_error(
+                    let mut res = verify_proof_error(
                         target_id,
                         test_target,
                         false,
                         1,
                         format!("LOCK_ERROR (fail-closed): {}", err),
                     );
+                    res.sandbox_tier = sb_tier;
+                    return res;
                 }
             }
         };
         let resolved_source =
             resolve_source_file(repo_path, target_id, source_file).unwrap_or_default();
+
+        let use_sandbox_baseline = cfg.runners.sandbox && cfg.runners.sandbox_baseline;
+        let mut shared_sandbox: Option<MutationSandbox> = if use_sandbox_baseline {
+            match MutationSandbox::create(repo_path) {
+                Ok(sb) => Some(sb),
+                Err(err) => {
+                    let mut res = verify_proof_error(
+                        target_id,
+                        test_target,
+                        false,
+                        1,
+                        format!(
+                            "SANDBOX_ERROR (fail-closed, live tree untouched): {}",
+                            err
+                        ),
+                    );
+                    res.sandbox_tier = sb_tier;
+                    return res;
+                }
+            }
+        } else {
+            None
+        };
+
+        let baseline_run_root = shared_sandbox
+            .as_ref()
+            .map(MutationSandbox::path)
+            .unwrap_or(repo_path);
+        let baseline_timeout_ms = if use_sandbox_baseline
+            && is_rust_test_target(test_target)
+            && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
+            && !runners::resolve_rust_mut_target_dir(repo_path, None)
+                .join("debug")
+                .exists()
+        {
+            cfg.runners
+                .max_timeout_ms
+                .max(runners::MIN_CARGO_WARMUP_TIMEOUT_MS)
+        } else {
+            cfg.runners.max_timeout_ms
+        };
+
         let t0 = Instant::now();
         let (passed, code, output) = runners::run_test_runner_with_phase(
-            repo_path,
+            baseline_run_root,
             repo_path,
             test_target,
             pytest_args,
             &cfg.runners,
-            Some(cfg.runners.max_timeout_ms),
+            Some(baseline_timeout_ms),
             RunnerPhase::Baseline,
-            None,
+            shared_sandbox.as_ref(),
         );
         let mut baseline_ms = (t0.elapsed().as_millis() as u64).max(1);
 
         if !passed {
-            let err_msg = if code == 124 {
+            let tail_snippet = tail_non_empty_lines(&output, 3, 400);
+            let mut err_msg = if code == 124 {
                 format!(
                     "BASELINE_TIMEOUT: Test runner exceeded {}ms ([runners].max_timeout_ms). Output: {}",
-                    cfg.runners.max_timeout_ms,
-                    output.lines().last().unwrap_or("")
+                    baseline_timeout_ms, tail_snippet
                 )
             } else {
                 format!(
                     "Test runner failed with exit code {}. Output: {}",
-                    code,
-                    output.lines().last().unwrap_or("")
+                    code, tail_snippet
                 )
             };
+            if use_sandbox_baseline {
+                if output.to_ascii_lowercase().contains("not a git repository") {
+                    err_msg.push_str(
+                        "\n[rebut hint: test requires .git; set [runners] sandbox_baseline = false in rebut.toml]",
+                    );
+                }
+                err_msg.push_str(
+                    "\n[rebut hint: Tier-1 sandbox scrubbed env vars for safety; if this test requires DATABASE_URL/REDIS_URL/proxy/custom env, add those keys to [runners].sandbox_env_allowlist in rebut.toml]",
+                );
+            }
             let audit_file = if resolved_source.is_empty() {
                 source_file
             } else {
@@ -1039,22 +1802,9 @@ impl MicroMutationGate {
                     })),
                 );
             }
-            return VerifyProofResult {
-                status: "error".to_string(),
-                track: "rust_native".to_string(),
-                proof_status: "fail".to_string(),
-                proof_grade: "FAILED".to_string(),
-                target_id: target_id.to_string(),
-                test_target: test_target.to_string(),
-                pytest_passed: false,
-                pytest_returncode: code,
-                message: err_msg,
-                covered_fraction: 0.0,
-                covered_lines: Vec::new(),
-                covered_line_count: 0,
-                function_line_count: 0,
-                mutation_proof: None,
-            };
+            let mut res = verify_proof_error(target_id, test_target, false, code, err_msg);
+            res.sandbox_tier = sb_tier;
+            return res;
         }
 
         let runner_notes: Vec<String> = output
@@ -1084,28 +1834,6 @@ impl MicroMutationGate {
                 .unwrap_or(after_file)
         } else {
             after_file.split('.').next_back().unwrap_or(after_file)
-        };
-        let raw_test_file = test_target.split("::").next().unwrap_or(test_target);
-        let Some(safe_test_rel) = sanitize_repo_relative_path(repo_path, raw_test_file) else {
-            return VerifyProofResult {
-                status: "error".to_string(),
-                track: "rust_native".to_string(),
-                proof_status: "fail".to_string(),
-                proof_grade: "FAILED".to_string(),
-                target_id: target_id.to_string(),
-                test_target: test_target.to_string(),
-                pytest_passed: false,
-                pytest_returncode: 1,
-                message: format!(
-                    "Security boundary violation: rejected unsafe test_target path '{}'",
-                    test_target
-                ),
-                covered_fraction: 0.0,
-                covered_lines: Vec::new(),
-                covered_line_count: 0,
-                function_line_count: 0,
-                mutation_proof: None,
-            };
         };
         let test_path = repo_path.join(&safe_test_rel);
         let test_content = read_bounded_source_file(&test_path).unwrap_or_default();
@@ -1177,12 +1905,16 @@ impl MicroMutationGate {
                     probe::build_entry_trap_source(sc, &resolved_source, lang, fn_span).is_some()
                 });
         let needs_shared_sandbox = cfg.runners.sandbox && (can_run_entry_probe || mutation_check);
+        // Keep `rust_sandbox_warmed = false` because `Baseline` compiles without `--cap-lints=allow`,
+        // whereas `Probe`/`Mutant` compile with `--cap-lints=allow` (distinct Cargo fingerprint).
+        // The fused 1B happy path still skips legacy warmup at zero extra cost via
+        // `precomputed_schemata_result.is_none() && !pseudosweep_rejected`.
         let mut rust_sandbox_warmed = false;
-        let shared_sandbox = if needs_shared_sandbox {
-            let sb = match MutationSandbox::create(repo_path) {
-                Ok(sb) => sb,
+        if needs_shared_sandbox && shared_sandbox.is_none() {
+            match MutationSandbox::create(repo_path) {
+                Ok(sb) => shared_sandbox = Some(sb),
                 Err(err) => {
-                    return verify_proof_error(
+                    let mut res = verify_proof_error(
                         target_id,
                         test_target,
                         true,
@@ -1192,32 +1924,106 @@ impl MicroMutationGate {
                             err
                         ),
                     );
-                }
-            };
-            if is_rust_test_target(test_target) && !has_custom_rust_runner(&cfg.runners) {
-                match warmup_rust_sandbox_and_measure_baseline(
-                    &sb,
-                    repo_path,
-                    test_target,
-                    pytest_args,
-                    &cfg.runners,
-                ) {
-                    Ok(sb_ms) => {
-                        baseline_ms = sb_ms;
-                        rust_sandbox_warmed = true;
-                    }
-                    Err(err) => {
-                        return verify_proof_error(target_id, test_target, true, 0, err);
-                    }
+                    res.sandbox_tier = sb_tier;
+                    return res;
                 }
             }
-            Some(sb)
-        } else {
-            None
-        };
+        }
 
         let mut pseudosweep_rejected = false;
-        if can_run_entry_probe
+        let mut precomputed_schemata_result: Option<MutationGateResult> = None;
+
+        // 1B: Fused 1-Compile Rust Function-Body Schemata (Entry-Trap + 1..=M Mutants in 1 build!)
+        if mutation_check
+            && cfg.runners.sandbox
+            && lang == "rust"
+            && is_rust_test_target(test_target)
+            && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
+            && !is_file_target
+            && let (Some(sb), Some(sc), Some(fn_span)) = (
+                shared_sandbox.as_ref(),
+                src_content_opt.as_deref(),
+                matched_fn_owned.as_ref(),
+            )
+        {
+            let specs = Self::collect_mutants_for_target_with_context(
+                sc,
+                Some(&resolved_source),
+                Some("rust"),
+                fn_span.start,
+                fn_span.end,
+                max_mutants.max(1),
+            );
+            if !specs.is_empty() {
+                match Self::try_run_rust_schemata(
+                    sb,
+                    repo_path,
+                    target_id,
+                    &resolved_source,
+                    test_target,
+                    sc,
+                    fn_span,
+                    &specs,
+                    can_run_entry_probe,
+                    read_only,
+                    &cfg.runners,
+                    sb_tier.clone(),
+                ) {
+                    RustSchemataOutcome::Completed {
+                        result,
+                        entry_trap_confirmed: et_ok,
+                    } => {
+                        if et_ok {
+                            target_invoked = true;
+                            entry_trap_confirmed = true;
+                        }
+                        precomputed_schemata_result = Some(*result);
+                    }
+                    RustSchemataOutcome::Pseudosweep => {
+                        target_invoked = false;
+                        pseudosweep_rejected = true;
+                    }
+                    RustSchemataOutcome::FatalError(err) => {
+                        let mut res = verify_proof_error(target_id, test_target, true, 0, err);
+                        res.sandbox_tier = sb_tier;
+                        return res;
+                    }
+                    RustSchemataOutcome::Fallback => {}
+                }
+            }
+        }
+
+        // Only run legacy warmup if schemata did not complete AND was not short-circuited by PSEUDOSWEEP.
+        if precomputed_schemata_result.is_none()
+            && !pseudosweep_rejected
+            && needs_shared_sandbox
+            && !rust_sandbox_warmed
+            && let Some(ref sb) = shared_sandbox
+            && is_rust_test_target(test_target)
+            && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
+        {
+            match warmup_rust_sandbox_and_measure_baseline(
+                sb,
+                repo_path,
+                test_target,
+                pytest_args,
+                &cfg.runners,
+            ) {
+                Ok(sb_ms) => {
+                    baseline_ms = sb_ms;
+                    rust_sandbox_warmed = true;
+                }
+                Err(err) => {
+                    let mut res = verify_proof_error(target_id, test_target, true, 0, err);
+                    res.sandbox_tier = sb_tier;
+                    return res;
+                }
+            }
+        }
+
+        if precomputed_schemata_result.is_none()
+            && !pseudosweep_rejected
+            && can_run_entry_probe
             && let (Some(sc), Some(fn_span)) =
                 (src_content_opt.as_deref(), matched_fn_owned.as_ref())
         {
@@ -1286,7 +2092,7 @@ impl MicroMutationGate {
                     })),
                 );
             }
-            return VerifyProofResult {
+            let mut res = VerifyProofResult {
                 status: "success".to_string(),
                 track: "rust_native".to_string(),
                 proof_status: "fail".to_string(),
@@ -1301,29 +2107,26 @@ impl MicroMutationGate {
                 covered_line_count: 0,
                 function_line_count: 1,
                 mutation_proof: None,
+                sandbox_tier: sb_tier,
+                consolidated_verdict: None,
             };
+            res.consolidated_verdict = Some(build_verify_proof_consolidated_verdict(&res, 1));
+            return res;
         }
 
         let (Some(src_content), Some(parsed)) = (src_content_opt, parsed_opt) else {
-            return VerifyProofResult {
-                status: "error".to_string(),
-                track: "rust_native".to_string(),
-                proof_status: "fail".to_string(),
-                proof_grade: "FAILED".to_string(),
-                target_id: target_id.to_string(),
-                test_target: test_target.to_string(),
-                pytest_passed: true,
-                pytest_returncode: 0,
-                message: format!(
+            let mut res = verify_proof_error(
+                target_id,
+                test_target,
+                true,
+                0,
+                format!(
                     "Source file not found or exceeds 1MB limit for target '{}'.",
                     target_id
                 ),
-                covered_fraction: 0.0,
-                covered_lines: Vec::new(),
-                covered_line_count: 0,
-                function_line_count: 0,
-                mutation_proof: None,
-            };
+            );
+            res.sandbox_tier = sb_tier;
+            return res;
         };
 
         let matched = matched_fn_owned.as_ref();
@@ -1334,25 +2137,18 @@ impl MicroMutationGate {
         if (target_id.trim().starts_with("FUNC:") && matched.is_none())
             || (!is_file_target && matched.is_none() && !has_class)
         {
-            return VerifyProofResult {
-                status: "error".to_string(),
-                track: "rust_native".to_string(),
-                proof_status: "fail".to_string(),
-                proof_grade: "FAILED".to_string(),
-                target_id: target_id.to_string(),
-                test_target: test_target.to_string(),
-                pytest_passed: true,
-                pytest_returncode: 0,
-                message: format!(
+            let mut res = verify_proof_error(
+                target_id,
+                test_target,
+                true,
+                0,
+                format!(
                     "Target '{}' not found in source file '{}'.",
                     target_id, resolved_source
                 ),
-                covered_fraction: 0.0,
-                covered_lines: Vec::new(),
-                covered_line_count: 0,
-                function_line_count: 0,
-                mutation_proof: None,
-            };
+            );
+            res.sandbox_tier = sb_tier;
+            return res;
         }
 
         let (start_l, end_l) = matched
@@ -1390,19 +2186,25 @@ impl MicroMutationGate {
         let mut no_mutants_gate_status: Option<String> = None;
 
         if mutation_check {
-            let m_res = Self::evaluate_mutations_with_sandbox(
-                repo_path,
-                target_id,
-                &resolved_source,
-                test_target,
-                max_mutants.max(1),
-                pytest_args,
-                Some(baseline_ms),
-                shared_sandbox.as_ref(),
-                rust_sandbox_warmed,
-                target_invoked,
-                read_only,
-            );
+            let m_res = if let Some(pre) = precomputed_schemata_result {
+                pre
+            } else {
+                Self::evaluate_mutations_with_sandbox(
+                    repo_path,
+                    target_id,
+                    &resolved_source,
+                    test_target,
+                    max_mutants.max(1),
+                    pytest_args,
+                    Some(baseline_ms),
+                    shared_sandbox.as_ref(),
+                    rust_sandbox_warmed,
+                    target_invoked,
+                    read_only,
+                    jobs_override,
+                    false,
+                )
+            };
             proof_grade = m_res.proof_grade.clone();
             no_mutants_gate_status = Some(m_res.mutation_gate_status.clone());
             msg.push('\n');
@@ -1564,7 +2366,7 @@ impl MicroMutationGate {
             );
         }
 
-        VerifyProofResult {
+        let mut res = VerifyProofResult {
             status: if proof_status == "pass" {
                 "success".to_string()
             } else {
@@ -1583,7 +2385,16 @@ impl MicroMutationGate {
             covered_line_count: fn_len,
             function_line_count: fn_len,
             mutation_proof: mutation_res,
-        }
+            sandbox_tier: sb_tier,
+            consolidated_verdict: None,
+        };
+        res.consolidated_verdict = Some(build_verify_proof_consolidated_verdict(&res, 1));
+        res
+    }
+
+    pub fn with_verdict_round(mut result: VerifyProofResult, round: usize) -> VerifyProofResult {
+        result.consolidated_verdict = Some(build_verify_proof_consolidated_verdict(&result, round));
+        result
     }
 
     /// Searches file-qualified reverse `calls` / `instantiates` edges up to `max_hops` (`1..=6`)

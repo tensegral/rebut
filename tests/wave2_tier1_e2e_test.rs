@@ -236,6 +236,11 @@ fn test_e2e_python_editable_pth_install_kills_mutants_via_pyshim() {
     .unwrap();
 
     fs::write(
+        repo.join("rebut.toml"),
+        "[runners]\nsandbox_env_allowlist = [\"REBUT_TEST_EDITABLE_SITE\"]\n",
+    )
+    .unwrap();
+    fs::write(
         repo.join("tests/conftest.py"),
         r#"import os, site
 
@@ -298,6 +303,11 @@ def test_total_with_tax():
         json
     );
     assert_eq!(json["mutation_proof"]["mutants_survived"], 0, "{}", json);
+    assert!(
+        !json.to_string().contains("Unexpected vitest args"),
+        "Vitest shim MUST execute tests/math.test.js cleanly rather than failing arg checks: {}",
+        json
+    );
 
     // Original live repo file must remain 100% untouched.
     assert_eq!(fs::read_to_string(&calc_path).unwrap(), orig_calc);
@@ -427,6 +437,11 @@ try {
         json
     );
     assert_eq!(json["mutation_proof"]["mutants_survived"], 0, "{}", json);
+    assert!(
+        !json.to_string().contains("Unexpected vitest args"),
+        "Vitest shim MUST execute tests/math.test.js cleanly rather than failing arg checks: {}",
+        json
+    );
 
     // Original source & `node_modules` dependency must remain untouched after sandbox drop.
     assert_eq!(fs::read_to_string(&math_path).unwrap(), orig_math);
@@ -509,6 +524,7 @@ func TestDispatch(t *testing.T) {
     ]);
 
     if !has_real_go {
+        cmd.args(["--jobs", "1"]);
         fs::create_dir_all(&fake_bin).unwrap();
         let shim_py = dir.path().join("realistic_go_shim.py");
         fs::write(
@@ -624,6 +640,11 @@ else:
         json
     );
     assert_eq!(json["mutation_proof"]["mutants_survived"], 0, "{}", json);
+    assert!(
+        !json.to_string().contains("Unexpected vitest args"),
+        "Vitest shim MUST execute tests/math.test.js cleanly rather than failing arg checks: {}",
+        json
+    );
 
     if !has_real_go {
         let raw = fs::read_to_string(&log_path).expect("read go shim log");

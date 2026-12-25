@@ -591,7 +591,10 @@ fn is_public_free_function(fn_span: &FunctionSpan, lang: &str) -> bool {
         "python" => !short.starts_with('_'),
         "go" => short.chars().next().is_some_and(|c| c.is_ascii_uppercase()),
         "typescript" | "javascript" => sig_t.starts_with("export "),
-        "java" | "csharp" => !sig_t.starts_with("private "),
+        // Java, C#, and C++ natively support method/function overloading across arities
+        // (and Java/C# have no module-level free functions), so single-arity name matching
+        // would falsely flag legitimate overloaded overloads.
+        "java" | "csharp" | "cpp" => false,
         _ => true,
     }
 }
@@ -887,7 +890,7 @@ pub(super) fn check_caller_signature_breakages(
                 if passed < sig_parts.min_arity || passed > sig_parts.max_arity {
                     violations.push(CodeViolation {
                         rule_id: "CALLER_SIGNATURE_BREAKAGE".to_string(),
-                        severity: "error".to_string(),
+                        severity: "warning".to_string(),
                         file: rel.clone(),
                         symbol: Some(fn_span.name.clone()),
                         line: Some(line_no),

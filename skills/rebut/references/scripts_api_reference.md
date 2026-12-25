@@ -23,10 +23,10 @@ python skills/rebut/scripts/get_target_context.py --target "FUNC:my_func" [--fil
 ### `verify_runtime_proof.py` -> `rebut verify-proof`
 Executes the test suite (supporting direct target invocation, up to 6-hop transitive call-graph traversal, and unconditional sandboxed runtime Entry-Trap probing, plus Go `GOMAXPROCS=4` / `-race`) and runs the 6-family compile-safe AST Mutation Gate (`--max-mutants 8` default).
 ```bash
-python skills/rebut/scripts/verify_runtime_proof.py --target "FUNC:my_func" --test "tests/test_mod.py" --mutation-check [--max-mutants 8] [--pytest-args "-race"] [--strict] --json
+python skills/rebut/scripts/verify_runtime_proof.py --target "FUNC:my_func" --test "tests/test_mod.py" --mutation-check [--max-mutants 8] [--jobs 4] [--round 1] [--pytest-args "-race"] [--strict] --json
 ```
-- **Flags**: `--strict` (alias `--fail-on-error`) exits with code `1` whenever `proof_status != "pass"`.
-- **Key Output Fields** (`VerifyProofResult`): `status` (`success` | `error`), `track`, `proof_status` (`pass` | `fail`), `proof_grade` (`TITANIUM` | `SILVER` | `NO_MUTANTS` | `INCONCLUSIVE` | `BRONZE` | `NONE` | `FAILED`), `target_id`, `test_target`, `pytest_passed`, `pytest_returncode`, `message`, `covered_fraction`, `covered_lines`, `covered_line_count`, `function_line_count`, `mutation_proof` (`MutationGateResult`).
+- **Flags**: `--jobs N` overrides `[runners].jobs` (`1..=16`), `--round N` sets the verification loop round (escalating to human at round `3` on `REJECT`), and `--strict` (alias `--fail-on-error`) exits with code `1` whenever `proof_status != "pass"`.
+- **Key Output Fields** (`VerifyProofResult`): `status` (`success` | `error`), `track`, `proof_status` (`pass` | `fail`), `proof_grade` (`TITANIUM` | `SILVER` | `NO_MUTANTS` | `INCONCLUSIVE` | `BRONZE` | `NONE` | `FAILED`), `target_id`, `test_target`, `pytest_passed`, `pytest_returncode`, `message`, `covered_fraction`, `covered_lines`, `covered_line_count`, `function_line_count`, `sandbox_tier` (`workspace_allowlist` | `unsandboxed`), `mutation_proof` (`MutationGateResult`, including `execution_mode`: `sequential` | `parallel_sandbox` | `rust_schemata`), `consolidated_verdict` (`APPROVE` | `REJECT` | `ERROR`, `<= 300` tokens).
 - **Grade Rules**:
   - `TITANIUM` (`pass`): `100%` viable mutants killed with zero timeouts. Always passes `Stop`.
   - `SILVER` (`pass`): Partial mutant kills (`> 0` killed, `> 0` survived). Passes `Stop` **only when `mutation_score >= 80%`** (and certified test AST has not drifted).
@@ -157,3 +157,9 @@ python skills/rebut/scripts/audit.py report --markdown [--out GOVERNANCE_SUMMARY
 | `REBUT_SEAT_ID` | falls back to `REBUT_AGENT_ROLE` | Partitions `session_state.<seat_id>.json` so parallel agent seats remain isolated (falls back to `session_state.json` when both are unset). |
 | `REBUT_AGENT_ROLE` | unset (single-agent mode) | Enforced across `PreToolUse` (file + shell firewall), `PostToolUse`, `Stop`, CLI (`spec upsert`, `doctor migrate|archive`, `test unbind`, `context`), and MCP (`rebut mcp serve`, overriding payload `agent_role`). |
 | `REBUT_BIN` | unset (auto-discovered / `PATH`) | Explicit path to the `rebut` executable used by `_rust_bridge.py` and external orchestrators. |
+| `REBUT_JOBS` | `min(4, CPUs)` (or `[runners].jobs`) | Overrides parallel Tier-1 sandbox worker count (`1..=16`; CLI `--jobs` takes precedence). |
+| `REBUT_DISABLE_RUST_SCHEMATA` | unset | Set `1`/`true`/`yes` to disable Rust compile-once function-body schemata and force sequential Cargo runs. |
+| `REBUT_CARGO_MUT_TARGET_DIR` | OS cache (`<cache>/rebut/mut_target/<sha12>`) | Overrides the isolated Cargo target directory for Rust mutation builds. |
+| `REBUT_KEEP_SANDBOX` | unset | Set `1`/`true`/`yes` to keep temporary mutation workspaces and copied schemata binaries on disk. |
+| `REBUT_MAX_SANDBOX_FILE_MB` | `32` | Overrides the per-file size limit (MiB) copied into mutation workspaces. |
+| `REBUT_DEBUG` | unset | Verbose subsystem logs (`1`, `*`, `all`, `true`, or comma-separated `cache,hooks,state,sandbox,schemata`). |

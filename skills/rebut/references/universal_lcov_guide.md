@@ -8,11 +8,11 @@ Rebut (`rebut`) natively parses and verifies **9 programming languages** via emb
 
 | Tier | Language | File Extensions | Native Test Runner Invoked by `verify-proof` |
 | :--- | :--- | :--- | :--- |
-| **Tier-1** | **Rust** | `.rs` | `cargo test --quiet` (isolated `.rebut/mut_target` + 1-shot warmup) |
-| **Tier-1** | **Python** | `.py` | `python -B -m pytest <test_file> -q` (with `pyshim` sandbox redirect) |
-| **Tier-1** | **TypeScript / JavaScript** | `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` | Auto-detected `vitest` / `jest` / `node --test` / `node` |
-| **Tier-1** | **Go** | `.go` | `go test -vet=off <pkg_dir>` (with nearest `go.mod` resolution) |
-| **Tier-2** | **Java / C / C++ / C#** | `.java`, `.c`, `.cpp`, `.cc`, `.cxx`, `.h`, `.hpp`, `.cs` | Custom runner configured via `[runners.custom]` in `rebut.toml` |
+| **Tier-1** | **Rust** | `.rs` | Compile-once function-body mutant schemata (`cargo test --no-run --message-format=json` into OS-cache `<cache>/rebut/mut_target/<sha12>` + direct binary execution, with clean sequential fallback) |
+| **Tier-1** | **Python** | `.py` | `python -B -m pytest <test_file> -q` (with `pyshim` sandbox redirect and parallel Tier-1 sandbox pool via `[runners].jobs`) |
+| **Tier-1** | **TypeScript / JavaScript** | `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` | Auto-detected `vitest` / `jest` / `mocha` / `node --test` / `node` |
+| **Tier-1** | **Go** | `.go` | `go test -count=1 -vet=off <pkg_dir>` (with nearest `go.mod` resolution and parallel Tier-1 sandbox pool) |
+| **Tier-2** | **Java / C / C++ / C#** | `.java`, `.c`, `.cpp`, `.cc`, `.cxx`, `.h`, `.hpp`, `.cs` | Auto-detected `mvn`/`gradle` (Java), `dotnet test`/Windows `Add-Type` (C#), direct compiler (`clang`/`gcc`/`zig cc` for single-file C/C++), or `[runners.custom]` in `rebut.toml` |
 
 ---
 

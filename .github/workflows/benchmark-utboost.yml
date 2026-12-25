@@ -1,0 +1,64 @@
+name: Benchmark Suite 4B (UTBoost Docker)
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Number of SWE-bench-Verified-UTBoost instances to evaluate"
+        required: false
+        default: "20"
+      seed:
+        description: "Deterministic PRNG seed"
+        required: false
+        default: "42"
+      max_mutants:
+        description: "Max viable AST mutants per target"
+        required: false
+        default: "6"
+      include_frontier_2026:
+        description: "Evaluate official 2026 Frontier S3 patches (Claude 4.6 Opus, GPT-5.2 Codex, Gemini 3 Pro High)"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  utboost-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Free Disk Space on ubuntu-latest (~25-30 GB for SWE-bench images)
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          docker system prune -af || true
+          df -h
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust musl target & build static Linux rebut binary
+        run: |
+          sudo apt-get update -y && sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Run Suite 4B (UTBoost + Official 2026 Frontier S3 Patches)
+        run: |
+          EXTRA_ARGS=""
+          if [ "${{ github.event.inputs.include_frontier_2026 }}" = "false" ]; then
+            EXTRA_ARGS="--skip-frontier-2026"
+          fi
+          python3 benchmarks/suite4b_utboost_docker.py \
+            --count "${{ github.event.inputs.count }}" \
+            --seed "${{ github.event.inputs.seed }}" \
+            --max-mutants "${{ github.event.inputs.max_mutants }}" \
+            --rebut-linux-bin target/x86_64-unknown-linux-musl/release/rebut \
+            --out benchmarks/results/suite4b_utboost_docker.json \
+            $EXTRA_ARGS
+
+      - name: Upload Suite 4B JSON Receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: suite4b-utboost-docker-receipt
+          path: benchmarks/results/suite4b_utboost_docker.json
+          if-no-files-found: warn

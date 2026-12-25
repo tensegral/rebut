@@ -618,6 +618,9 @@ fn test_w4_3_audit_round1_c1_c2_c4_m9_hardening() {
         "git apply --stat --apply /tmp/tamper.patch",
         "git apply -- --check",
         "patch rebut.toml -- --check",
+        "git commit --no-verify -m 'bypass'",
+        "git commit -nm 'bypass'",
+        "git push --no-verify origin main",
     ] {
         let p = json!({
             "tool_name": "Bash",

@@ -1296,13 +1296,14 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                                 let disk_baseline =
                                     read_bounded_source_file(&repo_path.join(&rel_file));
                                 reg_issues.extend(
-                                    crate::test_integrity::audit_test_diff_regression(
+                                    crate::test_integrity::audit_test_diff_regression_with_repo(
                                         &rel_file,
                                         disk_baseline.as_deref(),
                                         Some(&proposed_full),
                                         false,
                                         None,
                                         &[],
+                                        Some(repo_path),
                                     )
                                     .into_iter()
                                     .filter(|i| i.severity == "error"),
@@ -1415,13 +1416,14 @@ pub fn run_hook_event(repo_path: &Path, event: &str, stdin_payload: &str) -> Hoo
                         .is_empty();
                         if has_disk_inline || has_prop_inline {
                             let inline_issues: Vec<_> =
-                                crate::test_integrity::audit_test_diff_regression(
+                                crate::test_integrity::audit_test_diff_regression_with_repo(
                                     &rel_file,
                                     disk_baseline.as_deref(),
                                     Some(&proposed_full),
                                     false,
                                     None,
                                     &[],
+                                    Some(repo_path),
                                 )
                                 .into_iter()
                                 .filter(|i| i.severity == "error")

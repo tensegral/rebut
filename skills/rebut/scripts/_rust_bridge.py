@@ -18,7 +18,7 @@ import urllib.request
 from pathlib import Path
 
 GITHUB_REPO = "tensegral/rebut"
-SKILL_VERSION = "1.0.0-rc.2"
+SKILL_VERSION = "1.0.0"
 RELEASE_BASE_URL = f"https://github.com/{GITHUB_REPO}/releases/download/v{SKILL_VERSION}"
 
 if hasattr(sys.stdout, "reconfigure"):

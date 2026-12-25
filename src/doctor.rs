@@ -1695,10 +1695,17 @@ fn audit_container_and_production_health(
             .unwrap_or(entry.path())
             .to_string_lossy()
             .replace('\\', "/");
+        let lower_rel_skip = rel.to_ascii_lowercase();
         if is_test_file_path(&rel)
             || rel.starts_with(".rebut/")
             || rel.starts_with("docs/specs/")
             || rel.ends_with(".spec.md")
+            || lower_rel_skip.starts_with("docs/")
+            || lower_rel_skip.contains("/docs/")
+            || lower_rel_skip.starts_with("example/")
+            || lower_rel_skip.contains("/example/")
+            || lower_rel_skip.starts_with("examples/")
+            || lower_rel_skip.contains("/examples/")
         {
             continue;
         }
@@ -1827,8 +1834,18 @@ fn audit_container_and_production_health(
                 }
             }
 
-            // B. EXTERNAL_CDN_ASSET
-            if is_template_or_web && (cdn_domain_re.is_match(line) || cdn_tag_re.is_match(line)) {
+            // B. EXTERNAL_CDN_ASSET (exempt loopback dev URLs: 127.0.0.1 / localhost / [::1])
+            let lower_line = line.to_ascii_lowercase();
+            let is_loopback_url = lower_line.contains("http://127.0.0.1")
+                || lower_line.contains("https://127.0.0.1")
+                || lower_line.contains("http://localhost")
+                || lower_line.contains("https://localhost")
+                || lower_line.contains("http://[::1]")
+                || lower_line.contains("https://[::1]");
+            if is_template_or_web
+                && !is_loopback_url
+                && (cdn_domain_re.is_match(line) || cdn_tag_re.is_match(line))
+            {
                 issues.push(DoctorIssue {
                     code: "EXTERNAL_CDN_ASSET".to_string(),
                     severity: "error".to_string(),

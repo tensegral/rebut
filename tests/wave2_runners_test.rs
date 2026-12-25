@@ -163,17 +163,31 @@ mod tests {
         "Bin-only crate mutant must be killed: {:?}",
         mut_proof
     );
-    // Sandbox must have used isolated `.rebut/mut_target` and released `.cargo_mut_target.lock`.
+    // Sandbox must have used external OS-cache `mut_target` (0 bytes in live repo) and released per-repo lock.
+    let expected_mut_target = rebut::config::rebut_os_cache_dir()
+        .join("mut_target")
+        .join(rebut::config::repo_cache_key(&bin_repo));
+    let expected_lock = expected_mut_target
+        .parent()
+        .unwrap()
+        .join(format!("{}.lock", rebut::config::repo_cache_key(&bin_repo)));
     assert!(
-        bin_repo.join(".rebut").join("mut_target").is_dir(),
-        "Sandbox mutation must compile into `.rebut/mut_target`"
+        expected_mut_target.is_dir(),
+        "Sandbox mutation must compile into external OS-cache mut_target: {}",
+        expected_mut_target.display()
     );
     assert!(
-        !bin_repo
-            .join(".rebut")
-            .join(".cargo_mut_target.lock")
-            .exists(),
-        "`.cargo_mut_target.lock` must be released after execution"
+        !expected_lock.exists(),
+        "Per-repo Cargo lock `{}` must be released after execution",
+        expected_lock.display()
+    );
+    assert!(
+        !bin_repo.join(".rebut").join("mut_target").exists(),
+        "Live repo must NOT contain `.rebut/mut_target`"
+    );
+    assert!(
+        !bin_repo.join("Cargo.lock").exists(),
+        "Sandboxed Baseline must NOT create Cargo.lock in live repo"
     );
     // Live repo file must be untouched.
     assert_eq!(
@@ -323,7 +337,10 @@ fn test_rust_cargo_shim_checks_rustflags_config_lock_target_dir_and_jobs() {
 
     let log_file = tmp.path().join("cargo_invocations.jsonl");
     let shim_py = tmp.path().join("fake_cargo.py");
-    let lock_file = repo.join(".rebut").join(".cargo_mut_target.lock");
+    let cache_key = rebut::config::repo_cache_key(&repo);
+    let lock_file = rebut::config::rebut_os_cache_dir()
+        .join("mut_target")
+        .join(format!("{}.lock", cache_key));
     fs::write(
         &shim_py,
         format!(
@@ -410,12 +427,12 @@ else:
     assert_eq!(
         baseline["CARGO_ENCODED_RUSTFLAGS"].as_str(),
         None,
-        "Baseline must NOT inject CARGO_ENCODED_RUSTFLAGS"
+        "Sandboxed Baseline must NOT inject CARGO_ENCODED_RUSTFLAGS (--cap-lints=allow)"
     );
     assert_eq!(
         baseline["lock_exists"].as_bool(),
-        Some(false),
-        "Baseline must NOT acquire .cargo_mut_target.lock"
+        Some(true),
+        "Sandboxed Baseline must hold external per-repo Cargo lock"
     );
 
     let sandbox_call = recs.last().unwrap();
@@ -433,12 +450,12 @@ else:
     assert_eq!(
         sandbox_call["lock_exists"].as_bool(),
         Some(true),
-        "`.cargo_mut_target.lock` must be held BEFORE Cargo runs"
+        "Per-repo Cargo lock must be held BEFORE Cargo runs"
     );
     let sandbox_target = sandbox_call["CARGO_TARGET_DIR"].as_str().unwrap();
     assert!(
-        sandbox_target.ends_with("mut_target") && sandbox_target.contains(".rebut"),
-        "Sandbox Cargo must redirect CARGO_TARGET_DIR to `.rebut/mut_target`, got: {}",
+        sandbox_target.contains("mut_target") && sandbox_target.ends_with(&cache_key),
+        "Sandbox Cargo must redirect CARGO_TARGET_DIR to external OS-cache mut_target/<sha12>, got: {}",
         sandbox_target
     );
 
@@ -701,14 +718,13 @@ sys.exit(0)
         "All 3 extensions (.mts, .cts, .cjs) must invoke upward pkg-a vitest bin (baseline + unconditional Entry-Trap probe each)"
     );
 
-    let expected_cwd = pkg_a.canonicalize().unwrap();
-    let norm_cwd = |s: &str| {
-        PathBuf::from(s)
-            .canonicalize()
-            .unwrap_or_else(|_| PathBuf::from(s))
-    };
-
-    assert_eq!(norm_cwd(recs[0]["cwd"].as_str().unwrap()), expected_cwd);
+    let base_cwd_norm = recs[0]["cwd"].as_str().unwrap().replace('\\', "/");
+    assert!(
+        base_cwd_norm.ends_with("/packages/pkg-a"),
+        "Sandboxed vitest baseline cwd must resolve to packages/pkg-a inside sandbox, got: {}",
+        base_cwd_norm
+    );
+    let _ = &pkg_a;
     let mts_args: Vec<&str> = recs[0]["args"]
         .as_array()
         .unwrap()
@@ -867,13 +883,13 @@ else:
         .iter()
         .map(|v| v.as_str().unwrap())
         .collect();
-    assert_eq!(
-        PathBuf::from(base_rec["cwd"].as_str().unwrap())
-            .canonicalize()
-            .unwrap(),
-        svc_dir.canonicalize().unwrap(),
-        "Go cwd must be nearest go.mod directory"
+    let go_base_cwd = base_rec["cwd"].as_str().unwrap().replace('\\', "/");
+    assert!(
+        go_base_cwd.ends_with("/services/billing"),
+        "Sandboxed Go cwd must be nearest go.mod directory (services/billing), got: {}",
+        go_base_cwd
     );
+    let _ = &svc_dir;
     assert_eq!(
         base_rec["GO111MODULE"].as_str(),
         None,

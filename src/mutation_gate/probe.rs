@@ -32,7 +32,7 @@ fn node_has_probeable_body(node: tree_sitter::Node<'_>) -> bool {
     node.child_by_field_name("body").is_some() || find_arrow_expression_clause(node).is_some()
 }
 
-fn find_fn_ast_node<'a>(
+pub(crate) fn find_fn_ast_node<'a>(
     node: tree_sitter::Node<'a>,
     target_start_1based: usize,
     target_end_1based: usize,
@@ -81,7 +81,7 @@ fn find_fn_ast_node<'a>(
     }
 }
 
-fn is_rust_const_fn(fn_node: tree_sitter::Node<'_>, src_content: &str) -> bool {
+pub(crate) fn is_rust_const_fn(fn_node: tree_sitter::Node<'_>, src_content: &str) -> bool {
     if fn_node.kind() != "function_item" {
         return false;
     }
@@ -110,7 +110,7 @@ fn is_rust_const_fn(fn_node: tree_sitter::Node<'_>, src_content: &str) -> bool {
     false
 }
 
-fn is_rust_no_std(src_content: &str) -> bool {
+pub(crate) fn is_rust_no_std(src_content: &str) -> bool {
     src_content.contains("#![no_std]")
         || (src_content.contains("#![cfg_attr(") && src_content.contains("no_std"))
 }

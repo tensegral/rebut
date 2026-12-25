@@ -3,6 +3,33 @@ use crate::config::{RebutConfig, glob_matches, normalize_rel_path, rebut_dot_dir
 use serde_json::Value;
 use std::path::{Component, Path, PathBuf};
 
+/// Centralized Proof-Certification Role Lock shared across ALL 5 choke points:
+/// MCP `rebut_verify_proof`, MCP `rebut_manage_test_graph:bind`, CLI `verify-proof`,
+/// CLI `test bind`, and Bash role firewall.
+///
+/// Allows ONLY single-agent / `1+1` Main Agent (`None`) and `verifier`.
+/// Rejects `verifier_blind`, `coder`, `worker`, `architect`, and `planner`.
+pub fn check_proof_certification_role(role: Option<&str>) -> Result<(), String> {
+    let Some(raw) = role.map(str::trim).filter(|r| !r.is_empty()) else {
+        return Ok(());
+    };
+    match raw.to_ascii_lowercase().as_str() {
+        "verifier" => Ok(()),
+        "verifier_blind" => Err(
+            "REBUT ROLE FIREWALL (`verifier_blind`): proof certification runs live mutations and leaks source diffs; transition to `verifier` (Phase B) before running mutation proof or binding test graph.".to_string(),
+        ),
+        "coder" | "worker" => Err(format!(
+            "REBUT ROLE FIREWALL (`{}`): Coder/Worker cannot self-certify proofs or bind test graph; hand off verification to `verifier` (or run single-agent with unset `REBUT_AGENT_ROLE`).",
+            raw
+        )),
+        "architect" | "planner" => Err(format!(
+            "REBUT ROLE FIREWALL (`{}`): Architect/Planner cannot certify runtime proofs or bind test graph; hand off verification to `verifier`.",
+            raw
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ResolvedRepoPath {
     Inside(String),

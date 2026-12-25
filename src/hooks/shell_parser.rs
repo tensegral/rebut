@@ -1431,6 +1431,36 @@ pub(super) fn enforce_always_on_shell_guard(
                     "Do not alter git hook configuration from an agent shell.",
                 ));
             }
+            if sub == "commit"
+                && rest.iter().any(|t| {
+                    t == "--no-verify"
+                        || t == "-n"
+                        || (t.starts_with('-') && !t.starts_with("--") && t.contains('n'))
+                })
+            {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "PROTECTED_GOVERNANCE_GIT_NO_VERIFY",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    "REBUT GOVERNANCE GUARD: `git commit --no-verify` / `-n` bypasses pre-commit governance hooks and is blocked.".to_string(),
+                    "Remove `--no-verify` / `-n` and fix any hook findings before committing.",
+                ));
+            }
+            if sub == "push" && rest.iter().any(|t| t == "--no-verify") {
+                return Some(HookOutcome::block(
+                    repo_path,
+                    "PROTECTED_GOVERNANCE_GIT_NO_VERIFY",
+                    "PROTECTED_GOVERNANCE_PATH",
+                    "PreToolUse",
+                    role,
+                    Some(seg),
+                    "REBUT GOVERNANCE GUARD: `git push --no-verify` bypasses git hooks and is blocked.".to_string(),
+                    "Remove `--no-verify` so git hooks execute normally.",
+                ));
+            }
             if sub == "reset" && rest.iter().any(|t| t == "--hard") {
                 return Some(HookOutcome::block(
                     repo_path,
@@ -1769,7 +1799,8 @@ pub(super) fn enforce_bash_role_firewall(
             match role {
                 "coder" | "worker" => {
                     if (sub1 == "spec" && matches!(sub2.as_str(), "upsert" | "bootstrap"))
-                        || (sub1 == "test" && sub2 == "unbind")
+                        || (sub1 == "test" && matches!(sub2.as_str(), "unbind" | "bind"))
+                        || matches!(sub1.as_str(), "verify-proof" | "arena")
                         || (sub1 == "doctor"
                             && (has_fix || matches!(sub2.as_str(), "migrate" | "archive")))
                         || is_skill_mutator
@@ -1780,7 +1811,21 @@ pub(super) fn enforce_bash_role_firewall(
                                 "REBUT ROLE FIREWALL (`{}`): Coder/Worker cannot invoke `rebut {} {}` via shell.",
                                 role, sub1, sub2
                             ),
-                            "Hand off spec/skill/graph mutations to Architect/Planner.",
+                            "Hand off proof certification to `verifier` and spec/skill/graph mutations to Architect/Planner.",
+                        ));
+                    }
+                }
+                "architect" | "planner" => {
+                    if matches!(sub1.as_str(), "verify-proof" | "arena")
+                        || (sub1 == "test" && sub2 == "bind")
+                    {
+                        return Some(block(
+                            "BASH_ROLE_REBUT_CLI_BLOCK",
+                            format!(
+                                "REBUT ROLE FIREWALL (`{}`): Architect/Planner cannot invoke `rebut {} {}` via shell.",
+                                role, sub1, sub2
+                            ),
+                            "Hand off runtime proof certification (`verify-proof` / `arena` / `test bind`) to `verifier`.",
                         ));
                     }
                 }
@@ -1808,7 +1853,10 @@ pub(super) fn enforce_bash_role_firewall(
                         || (sub1 == "doctor"
                             && (has_fix || matches!(sub2.as_str(), "migrate" | "archive")))
                         || is_skill_mutator
-                        || matches!(sub1.as_str(), "blueprint" | "check-code" | "verify-proof") =>
+                        || matches!(
+                            sub1.as_str(),
+                            "blueprint" | "check-code" | "verify-proof" | "arena"
+                        ) =>
                 {
                     return Some(block(
                         "BASH_ROLE_REBUT_CLI_BLOCK",
@@ -1847,6 +1895,19 @@ pub(super) fn enforce_bash_role_firewall(
                         role, script, sub
                     ),
                     "Only `architect`/`planner` may run spec/skill/doctor graph mutator wrappers.",
+                ));
+            }
+            if matches!(role, "coder" | "worker" | "architect" | "planner")
+                && (matches!(script.as_str(), "verify_runtime_proof" | "run_arena")
+                    || (script == "manage_test_graph" && sub == "bind"))
+            {
+                return Some(block(
+                    "BASH_ROLE_PYTHON_WRAPPER_BLOCK",
+                    format!(
+                        "REBUT ROLE FIREWALL (`{}`): Cannot invoke proof-certification wrapper `skills/rebut/scripts/{}.py {}`.",
+                        role, script, sub
+                    ),
+                    "Hand off runtime proof certification to `verifier`.",
                 ));
             }
             if role == "verifier_blind"

@@ -33,22 +33,173 @@ struct BodyAudit {
     has_debug_assert: bool,
     unconditional_skips: Vec<(usize, String)>,
     called_fns: HashSet<String>,
+    named_helper_calls: HashSet<String>,
+    js_bound_params: HashSet<String>,
+    js_imports_assert: bool,
+    has_benchmark_api_call: bool,
+    has_c_stdout_output: bool,
 }
 
-fn record_called_fn(raw_callee: &str, audit: &mut BodyAudit) {
+fn callee_leaf_name(raw_callee: &str) -> &str {
     let trimmed = raw_callee.trim();
-    if trimmed.is_empty() {
-        return;
-    }
     let no_generics = trimmed.split('<').next().unwrap_or(trimmed).trim();
-    let leaf = no_generics
+    no_generics
         .rsplit(['.', ':', '>'])
         .next()
         .unwrap_or(no_generics)
-        .trim();
+        .trim()
+}
+
+fn qualified_two_seg_name(raw_callee: &str) -> Option<String> {
+    let trimmed = raw_callee.trim();
+    let no_generics = trimmed.split('<').next().unwrap_or(trimmed).trim();
+    let parts: Vec<&str> = no_generics.split('.').collect();
+    if parts.len() >= 2 {
+        let cls = parts[parts.len() - 2].trim();
+        let meth = parts[parts.len() - 1].trim();
+        if !cls.is_empty() && !meth.is_empty() {
+            return Some(format!("{}.{}", cls, meth));
+        }
+    }
+    None
+}
+
+fn record_called_fn(raw_callee: &str, audit: &mut BodyAudit) {
+    let leaf = callee_leaf_name(raw_callee);
     if !leaf.is_empty() {
         audit.called_fns.insert(leaf.to_string());
     }
+    if let Some(q) = qualified_two_seg_name(raw_callee) {
+        audit.called_fns.insert(q);
+    }
+}
+
+fn record_named_helper_call(raw_callee: &str, audit: &mut BodyAudit) {
+    let leaf = callee_leaf_name(raw_callee);
+    if !leaf.is_empty() {
+        audit.called_fns.insert(leaf.to_string());
+        audit.named_helper_calls.insert(leaf.to_string());
+    }
+    if let Some(q) = qualified_two_seg_name(raw_callee) {
+        audit.called_fns.insert(q.clone());
+        audit.named_helper_calls.insert(q);
+    }
+}
+
+fn is_dedicated_benchmark_file(norm_rel: &str) -> bool {
+    let lower = norm_rel.to_ascii_lowercase();
+    let fname = Path::new(&lower)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    let stem = Path::new(fname)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("");
+    // NEVER exempt unit-test discovery filenames even if they contain "benchmark"
+    // (blocks `tests/test_auth_benchmark.py` bypass!).
+    let is_unit_test_filename = fname.starts_with("test_")
+        || stem.ends_with("_test")
+        || fname.contains(".test.")
+        || fname.contains(".spec.");
+    if is_unit_test_filename {
+        return false;
+    }
+    lower.starts_with("benches/")
+        || lower.contains("/benches/")
+        || lower.starts_with("benchmarks/")
+        || lower.contains("/benchmarks/")
+        || lower.ends_with("benchmarks.cs")
+        || stem.ends_with("_bench")
+        || stem.ends_with("_benchmark")
+}
+
+fn is_vendored_test_header(norm_rel: &str) -> bool {
+    let fname = Path::new(norm_rel)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(
+        fname.as_str(),
+        "catch.hpp"
+            | "catch2.hpp"
+            | "catch_amalgamated.hpp"
+            | "doctest.h"
+            | "gtest.h"
+            | "unity.h"
+    )
+}
+
+fn file_imports_js_assert(content: &str) -> bool {
+    for line in content.lines().take(120) {
+        let t = line.trim();
+        if (t.contains("from 'assert'")
+            || t.contains("from \"assert\"")
+            || t.contains("from 'node:assert'")
+            || t.contains("from \"node:assert\"")
+            || t.contains("from 'node:assert/strict'")
+            || t.contains("from \"node:assert/strict\"")
+            || t.contains("from 'chai'")
+            || t.contains("from \"chai\"")
+            || t.contains("require('assert')")
+            || t.contains("require(\"assert\")")
+            || t.contains("require('node:assert')")
+            || t.contains("require(\"node:assert\")")
+            || t.contains("require('node:assert/strict')")
+            || t.contains("require(\"node:assert/strict\")")
+            || t.contains("require('chai')")
+            || t.contains("require(\"chai\")"))
+            && !t.starts_with("//")
+            && !t.starts_with('*')
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_js_callback_param_names(cb: Node<'_>, src: &[u8]) -> HashSet<String> {
+    let mut params = HashSet::new();
+    if let Some(single) = cb.child_by_field_name("parameter") {
+        let txt = node_text(single, src).trim();
+        if !txt.is_empty() && txt.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$') {
+            params.insert(txt.to_string());
+        }
+    }
+    if let Some(plist) = cb.child_by_field_name("parameters") {
+        let mut c = plist.walk();
+        for ch in plist.named_children(&mut c) {
+            let ident = match ch.kind() {
+                "identifier" => Some(node_text(ch, src).trim()),
+                "required_parameter" | "optional_parameter" | "assignment_pattern" => ch
+                    .child_by_field_name("pattern")
+                    .or_else(|| ch.child_by_field_name("left"))
+                    .map(|n| node_text(n, src).trim()),
+                _ => None,
+            };
+            if let Some(name) = ident
+                && !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+            {
+                params.insert(name.to_string());
+            }
+        }
+    }
+    params
+}
+
+fn is_prefixed_assert_call(func_txt: &str) -> bool {
+    let no_generics = func_txt.split('<').next().unwrap_or(func_txt).trim();
+    let Some((receiver, method)) = no_generics.rsplit_once('.') else {
+        return false;
+    };
+    let rec_leaf = receiver.rsplit('.').next().unwrap_or(receiver).trim();
+    let meth_leaf = method.trim();
+    !meth_leaf.is_empty()
+        && rec_leaf.len() > "Assert".len()
+        && rec_leaf.ends_with("Assert")
+        && rec_leaf.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 fn canonical_lang(rel_file: &str, content: &str) -> &'static str {
@@ -237,6 +388,7 @@ fn is_tautological_comparison(node: Node<'_>, src: &[u8], lang: &str) -> bool {
             let rhs = normalize_expr_for_eq(node_text(named[1], src));
             if matches!(op_txt.as_str(), "==" | "===" | "<=" | ">=" | "is")
                 && !lhs.is_empty()
+                && !lhs.contains('(')
                 && lhs == rhs
             {
                 return true;
@@ -483,7 +635,7 @@ fn check_rust_macro_invocation(
                 if args.len() >= 2 {
                     let a = normalize_expr_for_eq(&args[0]);
                     let b = normalize_expr_for_eq(&args[1]);
-                    if !a.is_empty() && a == b {
+                    if !a.is_empty() && !a.contains('(') && a == b {
                         is_taut = true;
                     }
                 }
@@ -536,8 +688,12 @@ fn check_js_ts_expect_chain(
         .map(|n| node_text(n, src).trim())
         .unwrap_or("");
     if !(obj_txt.starts_with("expect(")
+        || obj_txt.starts_with("expect.element(")
+        || obj_txt.starts_with("expect.poll(")
+        || obj_txt.starts_with("expect.soft(")
         || obj_txt.starts_with("expectTypeOf(")
         || obj_txt.starts_with("expectTypeOf<")
+        || obj_txt == "assert"
         || obj_txt.starts_with("assert.")
         || prop == "toMatchSnapshot"
         || prop == "toMatchInlineSnapshot"
@@ -592,7 +748,7 @@ fn check_js_ts_expect_chain(
                         "toBe" | "toEqual" | "toStrictEqual" => {
                             if let Some(r0) = rhs_args.first() {
                                 let rhs = normalize_expr_for_eq(r0);
-                                if !lhs.is_empty() && lhs == rhs {
+                                if !lhs.is_empty() && !lhs.contains('(') && lhs == rhs {
                                     is_taut = true;
                                 }
                             }
@@ -883,7 +1039,6 @@ fn walk_body_node(
                     || func_txt.ends_with(".assertWarns")
                     || func_txt.ends_with(".assertLogs")
                     || func_txt.contains(".assert")
-                    || is_assert_helper_name(func_txt)
                 {
                     if in_dead_branch {
                         audit
@@ -900,6 +1055,7 @@ fn walk_body_node(
                             "assertEqual" | "assertEquals" => {
                                 args.len() >= 2
                                     && !args[0].is_empty()
+                                    && !args[0].contains('(')
                                     && normalize_expr_for_eq(&args[0])
                                         == normalize_expr_for_eq(&args[1])
                             }
@@ -915,7 +1071,19 @@ fn walk_body_node(
                         }
                     }
                     return;
+                } else if is_assert_helper_name(func_txt) {
+                    if in_dead_branch {
+                        audit
+                            .dead_assertions
+                            .push((line, node_text(node, src).trim().to_string()));
+                    } else {
+                        record_named_helper_call(func_txt, audit);
+                    }
+                    return;
                 } else if !in_dead_branch {
+                    if func_txt == "benchmark" || func_txt == "benchmark.pedantic" {
+                        audit.has_benchmark_api_call = true;
+                    }
                     record_called_fn(func_txt, audit);
                 }
             }
@@ -963,11 +1131,16 @@ fn walk_body_node(
                             .dead_assertions
                             .push((line, node_text(node, src).trim().to_string()));
                     } else {
-                        audit.assertion_count += 1;
-                        audit.has_real_assertions = true;
+                        record_named_helper_call(func_txt, audit);
                     }
                     return;
                 } else if !in_dead_branch {
+                    if matches!(
+                        func_txt,
+                        "b.iter" | "b.iter_custom" | "bencher.iter" | "bencher.iter_custom"
+                    ) {
+                        audit.has_benchmark_api_call = true;
+                    }
                     record_called_fn(func_txt, audit);
                 }
             }
@@ -991,27 +1164,137 @@ fn walk_body_node(
                         .push((line, node_text(node, src).trim().to_string()));
                     return;
                 }
-                if func_txt == "assert" || is_assert_helper_name(func_txt) {
+                let args_txt = node
+                    .child_by_field_name("arguments")
+                    .map(|a| {
+                        let t = node_text(a, src).trim();
+                        t.strip_prefix('(')
+                            .and_then(|s| s.strip_suffix(')'))
+                            .unwrap_or(t)
+                    })
+                    .unwrap_or("");
+                let args = split_top_level_comma_args(args_txt);
+
+                // AVA / QUnit / Tap / zeptomatch `t.*` assertions (ONLY when `t` is bound in callback params!).
+                if let Some((recv, prop)) = func_txt.split_once('.')
+                    && !prop.contains('.')
+                    && audit.js_bound_params.contains(recv)
+                {
+                    if prop == "pass" {
+                        if in_dead_branch {
+                            audit
+                                .dead_assertions
+                                .push((line, node_text(node, src).trim().to_string()));
+                        } else {
+                            // `t.pass()` is a tautology — NEVER count it as a real assertion!
+                            audit
+                                .tautologies
+                                .push((line, node_text(node, src).trim().to_string()));
+                        }
+                        return;
+                    }
+                    if matches!(
+                        prop,
+                        "true"
+                            | "false"
+                            | "is"
+                            | "not"
+                            | "deepEqual"
+                            | "notDeepEqual"
+                            | "throws"
+                            | "throwsAsync"
+                            | "notThrows"
+                            | "notThrowsAsync"
+                            | "truthy"
+                            | "falsy"
+                            | "regex"
+                            | "notRegex"
+                            | "assert"
+                            | "fail"
+                            | "like"
+                            | "snapshot"
+                            | "equal"
+                            | "strictEqual"
+                            | "ok"
+                            | "notOk"
+                            | "same"
+                            | "notSame"
+                    ) {
+                        if in_dead_branch {
+                            audit
+                                .dead_assertions
+                                .push((line, node_text(node, src).trim().to_string()));
+                        } else {
+                            let is_taut = match prop {
+                                "true" | "truthy" | "assert" | "ok" => args.first().is_some_and(|a| {
+                                    matches!(normalize_expr_for_eq(a).as_str(), "true" | "1")
+                                }),
+                                "false" | "falsy" | "notOk" => args.first().is_some_and(|a| {
+                                    matches!(normalize_expr_for_eq(a).as_str(), "false" | "0")
+                                }),
+                                "is" | "deepEqual" | "equal" | "strictEqual" | "same" => {
+                                    args.len() >= 2
+                                        && !args[0].is_empty()
+                                        && !args[0].contains('(')
+                                        && normalize_expr_for_eq(&args[0])
+                                            == normalize_expr_for_eq(&args[1])
+                                }
+                                _ => false,
+                            };
+                            if is_taut {
+                                audit
+                                    .tautologies
+                                    .push((line, node_text(node, src).trim().to_string()));
+                            } else {
+                                audit.assertion_count += 1;
+                                audit.has_real_assertions = true;
+                            }
+                        }
+                        return;
+                    }
+                }
+
+                // Destructured `node:assert` / `chai` bare calls (only when imported from assert/chai).
+                let is_destructured_assert = audit.js_imports_assert
+                    && matches!(
+                        func_txt,
+                        "equal"
+                            | "strictEqual"
+                            | "deepEqual"
+                            | "deepStrictEqual"
+                            | "notEqual"
+                            | "notStrictEqual"
+                            | "notDeepEqual"
+                            | "notDeepStrictEqual"
+                            | "ok"
+                            | "throws"
+                            | "doesNotThrow"
+                            | "rejects"
+                            | "doesNotReject"
+                            | "match"
+                            | "doesNotMatch"
+                            | "fail"
+                    );
+                if func_txt == "assert" || is_destructured_assert {
                     if in_dead_branch {
                         audit
                             .dead_assertions
                             .push((line, node_text(node, src).trim().to_string()));
                     } else {
-                        let args_txt = node
-                            .child_by_field_name("arguments")
-                            .map(|a| {
-                                let t = node_text(a, src).trim();
-                                t.strip_prefix('(')
-                                    .and_then(|s| s.strip_suffix(')'))
-                                    .unwrap_or(t)
-                            })
-                            .unwrap_or("");
-                        let args = split_top_level_comma_args(args_txt);
-                        if func_txt == "assert"
-                            && args.first().is_some_and(|a| {
+                        let is_taut = match func_txt {
+                            "assert" | "ok" => args.first().is_some_and(|a| {
                                 matches!(normalize_expr_for_eq(a).as_str(), "true" | "1")
-                            })
-                        {
+                            }),
+                            "equal" | "strictEqual" | "deepEqual" | "deepStrictEqual" => {
+                                args.len() >= 2
+                                    && !args[0].is_empty()
+                                    && !args[0].contains('(')
+                                    && normalize_expr_for_eq(&args[0])
+                                        == normalize_expr_for_eq(&args[1])
+                            }
+                            _ => false,
+                        };
+                        if is_taut {
                             audit
                                 .tautologies
                                 .push((line, node_text(node, src).trim().to_string()));
@@ -1019,6 +1302,15 @@ fn walk_body_node(
                             audit.assertion_count += 1;
                             audit.has_real_assertions = true;
                         }
+                    }
+                    return;
+                } else if is_assert_helper_name(func_txt) {
+                    if in_dead_branch {
+                        audit
+                            .dead_assertions
+                            .push((line, node_text(node, src).trim().to_string()));
+                    } else {
+                        record_named_helper_call(func_txt, audit);
                     }
                     return;
                 } else if !in_dead_branch {
@@ -1053,11 +1345,10 @@ fn walk_body_node(
                         leaf,
                         "Fatal" | "Fatalf" | "Fail" | "FailNow" | "Error" | "Errorf"
                     );
-                let is_go_assert = is_testify_call
+                let is_go_builtin_assert = is_testify_call
                     || is_testing_t_assert
-                    || (func_txt.starts_with("cmp.") && matches!(leaf, "Diff" | "Equal"))
-                    || is_assert_helper_name(func_txt);
-                if is_go_assert {
+                    || (func_txt.starts_with("cmp.") && matches!(leaf, "Diff" | "Equal"));
+                if is_go_builtin_assert {
                     if in_dead_branch {
                         audit
                             .dead_assertions
@@ -1086,6 +1377,7 @@ fn walk_body_node(
                             "Equal" if func_txt.starts_with("assert.") || func_txt.starts_with("require.") => {
                                 args.len() >= 3
                                     && !args[1].is_empty()
+                                    && !args[1].contains('(')
                                     && normalize_expr_for_eq(&args[1]) == normalize_expr_for_eq(&args[2])
                             }
                             _ => false,
@@ -1098,6 +1390,15 @@ fn walk_body_node(
                             audit.assertion_count += 1;
                             audit.has_real_assertions = true;
                         }
+                    }
+                    return;
+                } else if is_assert_helper_name(func_txt) {
+                    if in_dead_branch {
+                        audit
+                            .dead_assertions
+                            .push((line, node_text(node, src).trim().to_string()));
+                    } else {
+                        record_named_helper_call(func_txt, audit);
                     }
                     return;
                 } else if !in_dead_branch {
@@ -1113,10 +1414,36 @@ fn walk_body_node(
                     .child_by_field_name("name")
                     .map(|n| node_text(n, src).trim())
                     .unwrap_or("");
-                let is_java_assert = name.starts_with("assert")
-                    || matches!(name, "fail" | "verify")
-                    || is_assert_helper_name(name);
-                if is_java_assert {
+                let obj = node
+                    .child_by_field_name("object")
+                    .map(|n| node_text(n, src).trim())
+                    .unwrap_or("");
+                let full_callee = if obj.is_empty() {
+                    name.to_string()
+                } else {
+                    format!("{}.{}", obj, name)
+                };
+                let is_java_builtin = matches!(
+                    name,
+                    "assertTrue"
+                        | "assertFalse"
+                        | "assertEquals"
+                        | "assertNotEquals"
+                        | "assertNull"
+                        | "assertNotNull"
+                        | "assertSame"
+                        | "assertNotSame"
+                        | "assertArrayEquals"
+                        | "assertIterableEquals"
+                        | "assertLinesMatch"
+                        | "assertThrows"
+                        | "assertDoesNotThrow"
+                        | "assertThat"
+                        | "assertAll"
+                        | "fail"
+                        | "verify"
+                );
+                if is_java_builtin {
                     if in_dead_branch {
                         audit.dead_assertions.push((line, raw.to_string()));
                     } else {
@@ -1137,6 +1464,7 @@ fn walk_body_node(
                             "assertEquals" => {
                                 args.len() >= 2
                                     && !args[0].is_empty()
+                                    && !args[0].contains('(')
                                     && normalize_expr_for_eq(&args[0])
                                         == normalize_expr_for_eq(&args[1])
                             }
@@ -1150,8 +1478,18 @@ fn walk_body_node(
                         }
                     }
                     return;
+                } else if is_assert_helper_name(name)
+                    || is_prefixed_assert_call(&full_callee)
+                    || name.starts_with("assert")
+                {
+                    if in_dead_branch {
+                        audit.dead_assertions.push((line, raw.to_string()));
+                    } else {
+                        record_named_helper_call(&full_callee, audit);
+                    }
+                    return;
                 } else if !in_dead_branch {
-                    record_called_fn(name, audit);
+                    record_called_fn(&full_callee, audit);
                 }
             }
         }
@@ -1164,11 +1502,16 @@ fn walk_body_node(
                     .map(|n| node_text(n, src).trim())
                     .unwrap_or("");
                 let leaf = func_txt.rsplit('.').next().unwrap_or(func_txt);
-                let is_cs_assert = func_txt.starts_with("Assert.")
+                let is_cs_builtin = func_txt.starts_with("Assert.")
                     || func_txt.contains(".Should(")
                     || leaf == "Should"
-                    || is_assert_helper_name(func_txt);
-                if is_cs_assert {
+                    || leaf.starts_with("ShouldBe")
+                    || leaf.starts_with("ShouldNot")
+                    || leaf.starts_with("ShouldHave")
+                    || leaf.starts_with("ShouldThrow")
+                    || leaf.starts_with("ShouldSatisfy")
+                    || leaf.starts_with("ShouldContain");
+                if is_cs_builtin {
                     if in_dead_branch {
                         audit.dead_assertions.push((line, raw.to_string()));
                     } else {
@@ -1189,6 +1532,7 @@ fn walk_body_node(
                             "Equal" | "AreEqual" => {
                                 args.len() >= 2
                                     && !args[0].is_empty()
+                                    && !args[0].contains('(')
                                     && normalize_expr_for_eq(&args[0])
                                         == normalize_expr_for_eq(&args[1])
                             }
@@ -1202,54 +1546,97 @@ fn walk_body_node(
                         }
                     }
                     return;
+                } else if is_prefixed_assert_call(func_txt) || is_assert_helper_name(func_txt) {
+                    if in_dead_branch {
+                        audit.dead_assertions.push((line, raw.to_string()));
+                    } else {
+                        record_named_helper_call(func_txt, audit);
+                    }
+                    return;
                 } else if !in_dead_branch {
                     record_called_fn(func_txt, audit);
                 }
             }
         }
-        "c" | "cpp" if k == "call_expression" => {
-            let raw = node_text(node, src).trim();
-            let line = node.start_position().row + 1;
-            let func_txt = node
-                .child_by_field_name("function")
-                .map(|n| node_text(n, src).trim())
-                .unwrap_or("");
-            if is_assert_helper_name(func_txt) {
-                if in_dead_branch {
-                    audit.dead_assertions.push((line, raw.to_string()));
-                } else {
-                    let args_txt = node
-                        .child_by_field_name("arguments")
-                        .map(|a| {
-                            let t = node_text(a, src).trim();
-                            t.strip_prefix('(')
-                                .and_then(|s| s.strip_suffix(')'))
-                                .unwrap_or(t)
-                        })
-                        .unwrap_or("");
-                    let args = split_top_level_comma_args(args_txt);
-                    let is_taut = match func_txt {
-                        "assert" | "EXPECT_TRUE" | "ASSERT_TRUE" => args
-                            .first()
-                            .is_some_and(|a| matches!(normalize_expr_for_eq(a).as_str(), "true" | "1")),
-                        "EXPECT_EQ" | "ASSERT_EQ" => {
-                            args.len() >= 2
-                                && !args[0].is_empty()
-                                && normalize_expr_for_eq(&args[0])
-                                    == normalize_expr_for_eq(&args[1])
-                        }
-                        _ => false,
-                    };
-                    if is_taut {
-                        audit.tautologies.push((line, raw.to_string()));
-                    } else {
-                        audit.assertion_count += 1;
-                        audit.has_real_assertions = true;
-                    }
+        "c" | "cpp" => {
+            if k == "binary_expression" && !in_dead_branch {
+                let txt = node_text(node, src);
+                if (txt.contains("std::cout") || txt.contains("cout <<") || txt.contains("cout<<"))
+                    && txt.contains("<<")
+                {
+                    audit.has_c_stdout_output = true;
                 }
-                return;
-            } else if !in_dead_branch {
-                record_called_fn(func_txt, audit);
+            }
+            if k == "call_expression" {
+                let raw = node_text(node, src).trim();
+                let line = node.start_position().row + 1;
+                let func_txt = node
+                    .child_by_field_name("function")
+                    .map(|n| node_text(n, src).trim())
+                    .unwrap_or("");
+                if !in_dead_branch
+                    && matches!(
+                        func_txt,
+                        "printf" | "fprintf" | "puts" | "putchar" | "fwrite" | "std::printf"
+                    )
+                {
+                    audit.has_c_stdout_output = true;
+                }
+                let is_cpp_builtin = matches!(
+                    func_txt,
+                    "assert" | "EXPECT_TRUE" | "ASSERT_TRUE" | "EXPECT_EQ" | "ASSERT_EQ"
+                ) || func_txt.starts_with("EXPECT_")
+                    || func_txt.starts_with("ASSERT_")
+                    || func_txt.starts_with("TEST_ASSERT")
+                    || matches!(
+                        func_txt,
+                        "REQUIRE" | "CHECK" | "REQUIRE_THROWS" | "CHECK_THROWS"
+                    );
+                if is_cpp_builtin {
+                    if in_dead_branch {
+                        audit.dead_assertions.push((line, raw.to_string()));
+                    } else {
+                        let args_txt = node
+                            .child_by_field_name("arguments")
+                            .map(|a| {
+                                let t = node_text(a, src).trim();
+                                t.strip_prefix('(')
+                                    .and_then(|s| s.strip_suffix(')'))
+                                    .unwrap_or(t)
+                            })
+                            .unwrap_or("");
+                        let args = split_top_level_comma_args(args_txt);
+                        let is_taut = match func_txt {
+                            "assert" | "EXPECT_TRUE" | "ASSERT_TRUE" => args
+                                .first()
+                                .is_some_and(|a| matches!(normalize_expr_for_eq(a).as_str(), "true" | "1")),
+                            "EXPECT_EQ" | "ASSERT_EQ" => {
+                                args.len() >= 2
+                                    && !args[0].is_empty()
+                                    && !args[0].contains('(')
+                                    && normalize_expr_for_eq(&args[0])
+                                        == normalize_expr_for_eq(&args[1])
+                            }
+                            _ => false,
+                        };
+                        if is_taut {
+                            audit.tautologies.push((line, raw.to_string()));
+                        } else {
+                            audit.assertion_count += 1;
+                            audit.has_real_assertions = true;
+                        }
+                    }
+                    return;
+                } else if is_assert_helper_name(func_txt) {
+                    if in_dead_branch {
+                        audit.dead_assertions.push((line, raw.to_string()));
+                    } else {
+                        record_named_helper_call(func_txt, audit);
+                    }
+                    return;
+                } else if !in_dead_branch {
+                    record_called_fn(func_txt, audit);
+                }
             }
         }
         _ => {}
@@ -1388,7 +1775,7 @@ fn python_skip_decorator_marker(dec: &str) -> Option<&'static str> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn analyze_extracted_case(
+fn analyze_extracted_case_with_ctx(
     name: String,
     node: Node<'_>,
     body_node: Option<Node<'_>>,
@@ -1398,17 +1785,23 @@ fn analyze_extracted_case(
     attributes: Vec<String>,
     mut skip_markers: Vec<String>,
     exempt_assertion_attr: bool,
+    js_bound_params: HashSet<String>,
+    js_imports_assert: bool,
 ) -> (ExtractedTestCase, BodyAudit) {
     let raw_source = if lang == "rust" && !attributes.is_empty() {
         format!("{}\n{}", attributes.join("\n"), node_text(node, src))
     } else {
         node_text(node, src).to_string()
     };
-    let mut audit = BodyAudit::default();
+    let mut audit = BodyAudit {
+        js_bound_params,
+        js_imports_assert,
+        ..Default::default()
+    };
     if let Some(b) = body_node {
         walk_body_node(b, src, lang, false, false, &mut audit);
     }
-    if exempt_assertion_attr {
+    if exempt_assertion_attr || audit.has_benchmark_api_call {
         audit.has_real_assertions = true;
         if audit.assertion_count == 0 {
             audit.assertion_count = 1;
@@ -1447,10 +1840,38 @@ fn analyze_extracted_case(
     (case, audit)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn analyze_extracted_case(
+    name: String,
+    node: Node<'_>,
+    body_node: Option<Node<'_>>,
+    src: &[u8],
+    lang: &str,
+    is_inline_rust: bool,
+    attributes: Vec<String>,
+    skip_markers: Vec<String>,
+    exempt_assertion_attr: bool,
+) -> (ExtractedTestCase, BodyAudit) {
+    analyze_extracted_case_with_ctx(
+        name,
+        node,
+        body_node,
+        src,
+        lang,
+        is_inline_rust,
+        attributes,
+        skip_markers,
+        exempt_assertion_attr,
+        HashSet::new(),
+        false,
+    )
+}
+
 #[derive(Debug, Default)]
 struct HelperAudit {
     has_real_assertions: bool,
     called_fns: HashSet<String>,
+    named_helper_calls: HashSet<String>,
 }
 
 fn record_helper_body(
@@ -1476,6 +1897,7 @@ fn record_helper_body(
     let entry = helpers.entry(trimmed.to_string()).or_default();
     entry.has_real_assertions |= audit.has_real_assertions;
     entry.called_fns.extend(audit.called_fns);
+    entry.named_helper_calls.extend(audit.named_helper_calls);
 }
 
 #[derive(Debug, Default)]
@@ -1517,6 +1939,9 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
     let mut res = FileTestExtraction::default();
     let norm = normalize_line_endings(content);
     let norm_rel = normalize_rel_path(rel_file);
+    if is_dedicated_benchmark_file(&norm_rel) {
+        return res;
+    }
     let lang = canonical_lang(&norm_rel, &norm);
     let is_test_path = is_test_file_path(&norm_rel);
 
@@ -1864,10 +2289,13 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
             walk_rs(root, src, is_test_path, None, &[], &mut seen_names, &mut res);
         }
         "javascript" | "typescript" | "tsx" => {
+            let js_imports_assert = file_imports_js_assert(&norm);
+            #[allow(clippy::too_many_arguments)]
             fn walk_js(
                 node: Node<'_>,
                 src: &[u8],
                 lang: &str,
+                js_imports_assert: bool,
                 suite_prefix: Option<&str>,
                 suite_skips: &[String],
                 seen: &mut HashSet<String>,
@@ -1935,6 +2363,7 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                                     ch,
                                     src,
                                     lang,
+                                    js_imports_assert,
                                     next_prefix.as_deref(),
                                     &next_skips,
                                     seen,
@@ -2009,10 +2438,6 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         ) {
                             skips.push(callee.to_string());
                         }
-                        // Jest/Vitest/Mocha register and execute every `test()`/`it()` callback
-                        // even when titles repeat (no runtime shadowing, unlike Python `def` or JS
-                        // `function` declarations). Disambiguate with `#2`, `#3`, ... so each case
-                        // remains independently tracked in diff/drift checks without false duplicates.
                         let case_name = if seen.insert(base_case_name.clone()) {
                             base_case_name
                         } else {
@@ -2025,8 +2450,11 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                                 suffix += 1;
                             }
                         };
+                        let bound_params = callback
+                            .map(|cb| extract_js_callback_param_names(cb, src))
+                            .unwrap_or_default();
                         let body = callback.and_then(|cb| cb.child_by_field_name("body"));
-                        let pair = analyze_extracted_case(
+                        let pair = analyze_extracted_case_with_ctx(
                             case_name,
                             node,
                             body,
@@ -2036,6 +2464,8 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             vec![callee.to_string()],
                             skips,
                             false,
+                            bound_params,
+                            js_imports_assert,
                         );
                         res.cases.push(pair);
                         return;
@@ -2052,8 +2482,9 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         if !seen.insert(raw_name.to_string()) {
                             res.duplicate_test_names.push((line, raw_name.to_string()));
                         }
+                        let bound_params = extract_js_callback_param_names(node, src);
                         let body = node.child_by_field_name("body");
-                        let pair = analyze_extracted_case(
+                        let pair = analyze_extracted_case_with_ctx(
                             raw_name.to_string(),
                             node,
                             body,
@@ -2063,6 +2494,8 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             Vec::new(),
                             suite_skips.to_vec(),
                             false,
+                            bound_params,
+                            js_imports_assert,
                         );
                         res.cases.push(pair);
                         return;
@@ -2111,10 +2544,28 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                 }
                 let mut c = node.walk();
                 for ch in node.named_children(&mut c) {
-                    walk_js(ch, src, lang, suite_prefix, suite_skips, seen, res);
+                    walk_js(
+                        ch,
+                        src,
+                        lang,
+                        js_imports_assert,
+                        suite_prefix,
+                        suite_skips,
+                        seen,
+                        res,
+                    );
                 }
             }
-            walk_js(root, src, lang, None, &[], &mut seen_names, &mut res);
+            walk_js(
+                root,
+                src,
+                lang,
+                js_imports_assert,
+                None,
+                &[],
+                &mut seen_names,
+                &mut res,
+            );
         }
         "go" => {
             let mut c = root.walk();
@@ -2178,11 +2629,16 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
             fn walk_java(
                 node: Node<'_>,
                 src: &[u8],
+                class_name: Option<&str>,
                 class_skips: &[String],
                 seen: &mut HashSet<String>,
                 res: &mut FileTestExtraction,
             ) {
                 if node.kind() == "class_declaration" {
+                    let cname = node
+                        .child_by_field_name("name")
+                        .map(|n| node_text(n, src).trim())
+                        .filter(|s| !s.is_empty());
                     let mut c_skips = class_skips.to_vec();
                     let mut c = node.walk();
                     for ch in node.named_children(&mut c) {
@@ -2199,7 +2655,7 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                     if let Some(body) = node.child_by_field_name("body") {
                         let mut bc = body.walk();
                         for ch in body.named_children(&mut bc) {
-                            walk_java(ch, src, &c_skips, seen, res);
+                            walk_java(ch, src, cname.or(class_name), &c_skips, seen, res);
                         }
                     }
                     return;
@@ -2270,25 +2726,40 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             "java",
                             &mut res.helpers,
                         );
+                        if let Some(cls) = class_name {
+                            record_helper_body(
+                                &format!("{}.{}", cls, raw_name),
+                                node,
+                                node.child_by_field_name("body"),
+                                src,
+                                "java",
+                                &mut res.helpers,
+                            );
+                        }
                     }
                     return;
                 }
                 let mut c = node.walk();
                 for ch in node.named_children(&mut c) {
-                    walk_java(ch, src, class_skips, seen, res);
+                    walk_java(ch, src, class_name, class_skips, seen, res);
                 }
             }
-            walk_java(root, src, &[], &mut seen_names, &mut res);
+            walk_java(root, src, None, &[], &mut seen_names, &mut res);
         }
         "csharp" => {
             fn walk_cs(
                 node: Node<'_>,
                 src: &[u8],
+                class_name: Option<&str>,
                 class_skips: &[String],
                 seen: &mut HashSet<String>,
                 res: &mut FileTestExtraction,
             ) {
                 if node.kind() == "class_declaration" {
+                    let cname = node
+                        .child_by_field_name("name")
+                        .map(|n| node_text(n, src).trim())
+                        .filter(|s| !s.is_empty());
                     let mut c_skips = class_skips.to_vec();
                     let mut c = node.walk();
                     for ch in node.named_children(&mut c) {
@@ -2304,7 +2775,7 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                     let mut bc = node.walk();
                     for ch in node.named_children(&mut bc) {
                         if ch.kind() != "attribute_list" {
-                            walk_cs(ch, src, &c_skips, seen, res);
+                            walk_cs(ch, src, cname.or(class_name), &c_skips, seen, res);
                         }
                     }
                     return;
@@ -2318,6 +2789,7 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                     let mut attrs = Vec::new();
                     let mut skips = class_skips.to_vec();
                     let mut has_test_attr = false;
+                    let mut has_benchmark_attr = false;
                     let mut has_expected_ex = false;
                     let mut c = node.walk();
                     for ch in node.named_children(&mut c) {
@@ -2329,6 +2801,9 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                                 || at.contains("TestMethod")
                             {
                                 has_test_attr = true;
+                            }
+                            if at.contains("[Benchmark") {
+                                has_benchmark_attr = true;
                             }
                             if at.contains("Skip") && (at.contains("Fact") || at.contains("Theory"))
                             {
@@ -2343,7 +2818,11 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             attrs.push(at);
                         }
                     }
-                    if (has_test_attr || raw_name.starts_with("Test"))
+                    // Exempt pure BenchmarkDotNet `[Benchmark]` methods ONLY when they do NOT also carry
+                    // `[Fact]`/`[Theory]`/`[Test]`/`[TestMethod]` (blocks `[Benchmark] [Fact]` bypass!).
+                    let is_pure_benchmark = has_benchmark_attr && !has_test_attr;
+                    if !is_pure_benchmark
+                        && (has_test_attr || raw_name.starts_with("Test"))
                         && seen.insert(raw_name.to_string())
                     {
                         let body = node.child_by_field_name("body");
@@ -2359,7 +2838,7 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             has_expected_ex,
                         );
                         res.cases.push(pair);
-                    } else if !(has_test_attr || raw_name.starts_with("Test")) {
+                    } else if !has_test_attr && !raw_name.starts_with("Test") {
                         record_helper_body(
                             raw_name,
                             node,
@@ -2368,24 +2847,27 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                             "csharp",
                             &mut res.helpers,
                         );
+                        if let Some(cls) = class_name {
+                            record_helper_body(
+                                &format!("{}.{}", cls, raw_name),
+                                node,
+                                node.child_by_field_name("body"),
+                                src,
+                                "csharp",
+                                &mut res.helpers,
+                            );
+                        }
                     }
                     return;
                 }
                 let mut c = node.walk();
                 for ch in node.named_children(&mut c) {
-                    walk_cs(ch, src, class_skips, seen, res);
+                    walk_cs(ch, src, class_name, class_skips, seen, res);
                 }
             }
-            walk_cs(root, src, &[], &mut seen_names, &mut res);
+            walk_cs(root, src, None, &[], &mut seen_names, &mut res);
         }
         "c" | "cpp" => {
-            // Detect `#if 0` disabled preprocessor blocks containing tests
-            for (idx, line) in norm.lines().enumerate() {
-                if line.trim() == "#if 0" {
-                    res.module_disable_markers
-                        .push((idx + 1, "#if 0".to_string()));
-                }
-            }
             fn walk_cpp(
                 node: Node<'_>,
                 src: &[u8],
@@ -2441,6 +2923,8 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                         }
                         if in_preproc_zero {
                             skips.push("#if 0".to_string());
+                            res.module_disable_markers
+                                .push((node.start_position().row + 1, "#if 0".to_string()));
                         }
                         let body = node.child_by_field_name("body");
                         let pair = analyze_extracted_case(
@@ -2478,15 +2962,28 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
     }
 
     // Propagate `has_real_assertions` from same-file non-test helpers (bounded fixpoint for
-    // helper-calls-helper chains). Tautology-only or dead-only helpers never become asserting,
-    // and calls inside dead branches are never recorded in `called_fns`.
-    if !res.helpers.is_empty() && !res.cases.is_empty() {
+    // helper-calls-helper chains) AND resolve `named_helper_calls`:
+    // - If a helper like `check_sum` is defined in THIS file, trust its real AST body (so hollowing
+    //   `def check_sum(): pass` is caught instead of bypassing via its name!).
+    // - If a named helper like `verify_response` is imported/external (not in `res.helpers`), honor it.
+    if !res.cases.is_empty() {
         let mut asserting_helpers: HashSet<String> = res
             .helpers
             .iter()
             .filter(|(_, v)| v.has_real_assertions)
             .map(|(k, _)| k.clone())
             .collect();
+        // Also seed helpers that call external (non-same-file) named assertion helpers
+        for (name, info) in &res.helpers {
+            if !asserting_helpers.contains(name)
+                && info
+                    .named_helper_calls
+                    .iter()
+                    .any(|callee| !res.helpers.contains_key(callee))
+            {
+                asserting_helpers.insert(name.clone());
+            }
+        }
         for _ in 0..8 {
             let mut added = false;
             for (name, info) in &res.helpers {
@@ -2504,14 +3001,17 @@ fn extract_file_tests_internal(content: &str, rel_file: &str) -> FileTestExtract
                 break;
             }
         }
-        if !asserting_helpers.is_empty() {
-            for (case, audit) in &mut res.cases {
-                if !case.has_real_assertions
-                    && audit
-                        .called_fns
-                        .iter()
-                        .any(|callee| asserting_helpers.contains(callee))
-                {
+        for (case, audit) in &mut res.cases {
+            if !case.has_real_assertions {
+                let via_local_helper = audit
+                    .called_fns
+                    .iter()
+                    .any(|callee| asserting_helpers.contains(callee));
+                let via_external_named_helper = audit
+                    .named_helper_calls
+                    .iter()
+                    .any(|callee| !res.helpers.contains_key(callee));
+                if via_local_helper || via_external_named_helper {
                     audit.has_real_assertions = true;
                     if audit.assertion_count == 0 {
                         audit.assertion_count = 1;
@@ -2826,6 +3326,153 @@ fn is_gtest_disabled_variant(base_name: &str, prop_name: &str) -> bool {
     suite_disabled || case_disabled || both_disabled
 }
 
+/// Resolves 1-hop same-directory sibling helpers via Tree-sitter strictly for Java & C#
+/// (`JMustache`, `Serilog`, `Newtonsoft.Json`), returning `(asserting_helpers, all_defined_helpers)`.
+fn resolve_same_dir_java_cs_helpers(
+    repo_root: &Path,
+    norm_rel: &str,
+    lang: &str,
+) -> (HashSet<String>, HashSet<String>) {
+    let mut asserting = HashSet::new();
+    let mut defined = HashSet::new();
+    let expected_ext = match lang {
+        "java" => "java",
+        "csharp" => "cs",
+        _ => return (asserting, defined),
+    };
+    let rel_path = Path::new(norm_rel);
+    let self_name = rel_path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+    let parent_dir = match rel_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => repo_root.join(p),
+        _ => repo_root.to_path_buf(),
+    };
+    let Ok(entries) = std::fs::read_dir(&parent_dir) else {
+        return (asserting, defined);
+    };
+    let mut siblings: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            p.is_file()
+                && p.extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case(expected_ext))
+                && p.file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|n| n != self_name)
+        })
+        .collect();
+    siblings.sort();
+
+    for sib in siblings.into_iter().take(25) {
+        let Ok(meta) = std::fs::metadata(&sib) else {
+            continue;
+        };
+        if meta.len() > 512 * 1024 {
+            continue;
+        }
+        let Ok(content) = std::fs::read_to_string(&sib) else {
+            continue;
+        };
+        let sib_rel = sib
+            .strip_prefix(repo_root)
+            .unwrap_or(&sib)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let ext = extract_file_tests_internal(&content, &sib_rel);
+        let mut local_asserting: HashSet<String> = ext
+            .helpers
+            .iter()
+            .filter(|(_, v)| v.has_real_assertions)
+            .map(|(k, _)| k.clone())
+            .collect();
+        // Base test classes (e.g. JMustache `SharedTests.java`) often name assertion helpers
+        // `test(...)` / `testTemplate(...)` (starting with `test` without `@Test`), which are
+        // extracted into `ext.cases`. Include them in sibling helper resolution too!
+        for (c, a) in &ext.cases {
+            defined.insert(c.name.clone());
+            if c.has_real_assertions
+                || a.named_helper_calls
+                    .iter()
+                    .any(|callee| !ext.helpers.contains_key(callee))
+            {
+                local_asserting.insert(c.name.clone());
+            }
+        }
+        for (name, info) in &ext.helpers {
+            defined.insert(name.clone());
+            if !local_asserting.contains(name)
+                && info
+                    .named_helper_calls
+                    .iter()
+                    .any(|callee| !ext.helpers.contains_key(callee))
+            {
+                local_asserting.insert(name.clone());
+            }
+        }
+        for _ in 0..8 {
+            let mut added = false;
+            for (name, info) in &ext.helpers {
+                if !local_asserting.contains(name)
+                    && info
+                        .called_fns
+                        .iter()
+                        .any(|callee| local_asserting.contains(callee))
+                {
+                    local_asserting.insert(name.clone());
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        asserting.extend(local_asserting);
+    }
+    (asserting, defined)
+}
+
+/// Checks whether a C/C++ test directory contains a sibling golden-output fixture
+/// (`.ans`, `.expected`, `.out`, `.ref`, or `Makefile`/`CMakeLists.txt` diff check).
+fn dir_has_golden_output_fixture(repo_root: &Path, norm_rel: &str) -> bool {
+    let rel_path = Path::new(norm_rel);
+    let parent_dir = match rel_path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => repo_root.join(p),
+        _ => repo_root.to_path_buf(),
+    };
+    let Ok(entries) = std::fs::read_dir(&parent_dir) else {
+        return false;
+    };
+    for ent in entries.flatten().take(120) {
+        let p = ent.path();
+        if !p.is_file() {
+            continue;
+        }
+        let fname = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if fname.ends_with(".ans")
+            || fname.ends_with(".expected")
+            || fname.ends_with(".out")
+            || fname.ends_with(".ref")
+        {
+            return true;
+        }
+        if matches!(fname.as_str(), "makefile" | "cmakelists.txt")
+            && let Ok(txt) = std::fs::read_to_string(&p)
+        {
+            let l = txt.to_ascii_lowercase();
+            if l.contains("diff ") || l.contains("cmp ") || l.contains(".ans") || l.contains(".expected")
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Tier-2 Diff Regression Audit: compares baseline vs proposed test content (for both Day-1 PR diffs and certified `test_graph.json` bindings).
 pub fn audit_test_diff_regression(
     rel_file: &str,
@@ -2834,6 +3481,28 @@ pub fn audit_test_diff_regression(
     source_also_deleted: bool,
     renamed_to_non_test: Option<&str>,
     verified_bindings: &[TestProofBinding],
+) -> Vec<DoctorIssue> {
+    audit_test_diff_regression_with_repo(
+        rel_file,
+        baseline_content,
+        proposed_content,
+        source_also_deleted,
+        renamed_to_non_test,
+        verified_bindings,
+        None,
+    )
+}
+
+/// Tier-2 Diff Regression Audit with optional `repo_root` enabling exploit-proof 1-hop
+/// same-directory sibling AST helper verification (Java/C#) and fixture-verified C/C++ golden-output checks.
+pub fn audit_test_diff_regression_with_repo(
+    rel_file: &str,
+    baseline_content: Option<&str>,
+    proposed_content: Option<&str>,
+    source_also_deleted: bool,
+    renamed_to_non_test: Option<&str>,
+    verified_bindings: &[TestProofBinding],
+    repo_root: Option<&Path>,
 ) -> Vec<DoctorIssue> {
     let norm_rel = normalize_rel_path(rel_file);
     let mut issues = Vec::new();
@@ -2856,9 +3525,9 @@ pub fn audit_test_diff_regression(
         return issues;
     }
 
-    // Whole test file deleted
+    // Whole test file deleted (exempt vendored single-header test frameworks like `catch.hpp` / `doctest.h`)
     if baseline_content.is_some() && proposed_content.is_none() {
-        if !source_also_deleted {
+        if !source_also_deleted && !is_vendored_test_header(&norm_rel) {
             issues.push(DoctorIssue {
                 code: "TEST_FILE_DELETED".to_string(),
                 severity: "error".to_string(),
@@ -2882,6 +3551,7 @@ pub fn audit_test_diff_regression(
     };
 
     let prop_ext = extract_file_tests_internal(prop_str, &norm_rel);
+    let prop_lang = canonical_lang(&norm_rel, prop_str);
 
     // Always run Tier-1 hygiene on proposed content.
     // For brand-new test files report everything; for modified files use a line-number-agnostic
@@ -3104,6 +3774,78 @@ pub fn audit_test_diff_regression(
     for binding in verified_bindings {
         if normalize_rel_path(&binding.test_file) == norm_rel {
             issues.extend(check_verified_binding_test_drift(binding, prop_str));
+        }
+    }
+
+    // Exploit-proof repo-aware resolution:
+    // 1. Java/C# 1-hop same-directory sibling AST helper verification (accepts real asserting
+    //    helpers, REJECTS 2-file hollow helpers even if named `*Assert*` / `Check*`!).
+    // 2. Fixture-verified C/C++ golden-output exemption (requires sibling `.ans`/`.expected`/`.out`/`.ref`
+    //    or Makefile diff check — bare `printf("ok")` without a fixture stays an error!).
+    if let Some(root) = repo_root {
+        if matches!(prop_lang, "java" | "csharp") {
+            let (sib_asserting, sib_defined) =
+                resolve_same_dir_java_cs_helpers(root, &norm_rel, prop_lang);
+            if !sib_asserting.is_empty() {
+                let resolved_targets: HashSet<String> = prop_ext
+                    .cases
+                    .iter()
+                    .filter(|(c, a)| {
+                        !c.has_real_assertions
+                            && a.called_fns.iter().any(|fn_name| sib_asserting.contains(fn_name))
+                    })
+                    .map(|(c, _)| format!("{}::{}", norm_rel, c.name))
+                    .collect();
+                if !resolved_targets.is_empty() {
+                    issues.retain(|i| {
+                        !(i.code == "TEST_ZERO_ASSERTIONS" && resolved_targets.contains(&i.target))
+                    });
+                }
+            }
+            // Catch 2-file hollow-helper exploits where a test ONLY relied on an external named
+            // `*Assert*` / `Check*` helper defined in a sibling file with 0 assertions!
+            if !sib_defined.is_empty() {
+                for (case, audit) in &prop_ext.cases {
+                    if !case.is_unconditionally_skipped
+                        && !audit.named_helper_calls.is_empty()
+                        && audit.assertion_count <= 1
+                    {
+                        let all_named_are_hollow_siblings = audit.named_helper_calls.iter().all(|h| {
+                            !prop_ext.helpers.contains_key(h)
+                                && sib_defined.contains(h)
+                                && !sib_asserting.contains(h)
+                        });
+                        if all_named_are_hollow_siblings {
+                            issues.push(DoctorIssue {
+                                code: "TEST_ZERO_ASSERTIONS".to_string(),
+                                severity: "error".to_string(),
+                                target: format!("{}::{}", norm_rel, case.name),
+                                message: format!(
+                                    "Test `{}` in `{}` delegates only to hollow same-directory helper(s) with 0 assertions.",
+                                    case.name, norm_rel
+                                ),
+                                excerpt: None,
+                                suggested_fix: Some(format!(
+                                    "Add real assertions inside `{}` or its helper.",
+                                    case.name
+                                )),
+                            });
+                        }
+                    }
+                }
+            }
+        } else if matches!(prop_lang, "c" | "cpp") && dir_has_golden_output_fixture(root, &norm_rel) {
+            let golden_targets: HashSet<String> = prop_ext
+                .cases
+                .iter()
+                .filter(|(c, a)| !c.has_real_assertions && a.has_c_stdout_output)
+                .map(|(c, _)| format!("{}::{}", norm_rel, c.name))
+                .collect();
+            if !golden_targets.is_empty() {
+                issues.retain(|i| {
+                    !(i.code == "TEST_ZERO_ASSERTIONS" && golden_targets.contains(&i.target))
+                });
+            }
         }
     }
 

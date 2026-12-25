@@ -2,6 +2,136 @@ use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+fn is_forbidden_secret_subkey(upper_key: &str) -> bool {
+    const FORBIDDEN_MARKERS: &[&str] = &[
+        "TOKEN",
+        "KEY",
+        "SECRET",
+        "PASS",
+        "AUTH",
+        "PROXY",
+        "INDEX_URL",
+        "CRED",
+        "URI",
+        "URL",
+        "DSN",
+    ];
+    FORBIDDEN_MARKERS.iter().any(|m| upper_key.contains(m))
+}
+
+pub(crate) const SPAWN_ERROR_EXIT_CODE: i32 = -127;
+pub(crate) const SPAWN_ERROR_PREFIX: &str = "__REBUT_SPAWN_ERROR__: ";
+
+pub(crate) fn is_safe_sandbox_env_key(key: &str, user_allowlist: &[String]) -> bool {
+    if user_allowlist
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(key))
+    {
+        return true;
+    }
+
+    let upper = key.to_ascii_uppercase();
+    if is_forbidden_secret_subkey(&upper) {
+        return false;
+    }
+
+    const SAFE_EXACT: &[&str] = &[
+        "PATH",
+        "PATHEXT",
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+        "COMSPEC",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "COMMONPROGRAMFILES",
+        "COMMONPROGRAMFILES(X86)",
+        "PROGRAMDATA",
+        "OS",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "HOME",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "USERNAME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "TZ",
+        "TERM",
+        "NO_COLOR",
+        "FORCE_COLOR",
+        "CI",
+        "GITHUB_ACTIONS",
+        "PSMODULEPATH",
+        "VSINSTALLDIR",
+        "VCINSTALLDIR",
+        "VCTOOLSINSTALLDIR",
+        "UCRTVERSION",
+        "UNIVERSALCRTSDKDIR",
+        "WINDOWSSDKDIR",
+        "WINDOWSSDKVERSION",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "INCLUDE",
+        "LIB",
+        "CC",
+        "CXX",
+        "AR",
+        "LD",
+        "VIRTUAL_ENV",
+        "CONDA_PREFIX",
+        "NVM_DIR",
+        "NPM_CONFIG_CACHE",
+        "PNPM_HOME",
+        "JAVA_HOME",
+        "M2_HOME",
+        "GRADLE_USER_HOME",
+        "NUGET_PACKAGES",
+        "RAYON_NUM_THREADS",
+    ];
+    if SAFE_EXACT.contains(&upper.as_str()) {
+        return true;
+    }
+
+    const SAFE_PREFIXES: &[&str] = &[
+        "LC_",
+        "XDG_",
+        "RUST",
+        "CARGO_",
+        "PY",
+        "UV_",
+        "NODE",
+        "GO",
+        "CGO_",
+        "DOTNET_",
+    ];
+    SAFE_PREFIXES.iter().any(|p| upper.starts_with(p))
+}
+
+/// Applies TRUE fail-closed environment scrubbing (`cmd.env_clear()` + explicit OS/toolchain
+/// allowlist + `[runners].sandbox_env_allowlist`) to a child runner command.
+///
+/// MUST be invoked BEFORE setting runner-specific `cmd.env(...)` overrides (`CARGO_TARGET_DIR`,
+/// `PYTHONPATH`, `CARGO_ENCODED_RUSTFLAGS`, etc.) so explicit overrides are preserved.
+pub(crate) fn apply_sandbox_env_allowlist(cmd: &mut Command, user_allowlist: &[String]) {
+    let inherited: Vec<(std::ffi::OsString, std::ffi::OsString)> = std::env::vars_os().collect();
+    cmd.env_clear();
+    for (k, v) in inherited {
+        let key_str = k.to_string_lossy();
+        if is_safe_sandbox_env_key(&key_str, user_allowlist) {
+            cmd.env(k, v);
+        }
+    }
+}
+
 #[cfg(windows)]
 mod win_job {
     use std::os::windows::io::AsRawHandle;
@@ -220,9 +350,39 @@ pub(crate) fn run_cmd_with_timeout(cmd: &mut Command, timeout_ms: u64) -> (bool,
         }
     }
 
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => return (false, 1, e.to_string()),
+    let mut child = {
+        let mut attempt = 0u64;
+        loop {
+            match cmd.spawn() {
+                Ok(c) => break c,
+                Err(e) => {
+                    let is_transient_exec_busy = {
+                        #[cfg(windows)]
+                        {
+                            matches!(e.raw_os_error(), Some(32) | Some(5))
+                        }
+                        #[cfg(unix)]
+                        {
+                            e.raw_os_error() == Some(libc::ETXTBSY)
+                        }
+                        #[cfg(not(any(windows, unix)))]
+                        {
+                            false
+                        }
+                    };
+                    if is_transient_exec_busy && attempt < 5 {
+                        attempt += 1;
+                        std::thread::sleep(Duration::from_millis(25 * attempt));
+                        continue;
+                    }
+                    return (
+                        false,
+                        SPAWN_ERROR_EXIT_CODE,
+                        format!("{}{}", SPAWN_ERROR_PREFIX, e),
+                    );
+                }
+            }
+        }
     };
 
     // Assign to Windows Job Object immediately after spawn (before spawning pipe reader threads)

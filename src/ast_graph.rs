@@ -2521,6 +2521,7 @@ fn error_target_context(
         source_code: String::new(),
         imports: Vec::new(),
         functions: Vec::new(),
+        function_names: Vec::new(),
         callers: Vec::new(),
         callees: Vec::new(),
         suggested_test_file: String::new(),
@@ -2530,6 +2531,7 @@ fn error_target_context(
         graph_rag_prompt: None,
         pinned_lessons: Vec::new(),
         blind_mode: blind,
+        spec_source: None,
         discovered_specs: Vec::new(),
         inferred_invariants: Vec::new(),
         missing_sibling_guards: Vec::new(),
@@ -2855,6 +2857,212 @@ pub fn extract_scoped_context(
     )
 }
 
+/// Strips inline `//`, `#`, `/* ... */` comments and default parameter values (`= <expr>`)
+/// inside the top-level parameter list `(...)` of a function signature so `context --blind`
+/// never leaks coder-authored comments or magic default constants (e.g. `rate = 0.15`).
+fn sanitize_blind_signature(raw_sig: &str) -> String {
+    let mut no_comments = String::with_capacity(raw_sig.len());
+    let chars: Vec<char> = raw_sig.chars().collect();
+    let mut i = 0usize;
+    let mut in_str: Option<char> = None;
+    while i < chars.len() {
+        let ch = chars[i];
+        if let Some(q) = in_str {
+            no_comments.push(ch);
+            if ch == '\\' && i + 1 < chars.len() {
+                i += 1;
+                no_comments.push(chars[i]);
+            } else if ch == q {
+                in_str = None;
+            }
+            i += 1;
+            continue;
+        }
+        if matches!(ch, '"' | '\'' | '`') {
+            in_str = Some(ch);
+            no_comments.push(ch);
+            i += 1;
+            continue;
+        }
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            continue;
+        }
+        if ch == '#' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        no_comments.push(ch);
+        i += 1;
+    }
+
+    // Now strip `= <default_expr>` inside top-level parameter list `(...)`
+    let mut out = String::with_capacity(no_comments.len());
+    let c2: Vec<char> = no_comments.chars().collect();
+    let mut idx = 0usize;
+    let mut paren_depth = 0i32;
+    let mut bracket_depth = 0i32;
+    let mut brace_depth = 0i32;
+    let mut angle_depth = 0i32;
+    let mut skipping_default = false;
+    let mut str_q: Option<char> = None;
+    let mut saw_param_list = false;
+
+    while idx < c2.len() {
+        let ch = c2[idx];
+        if let Some(q) = str_q {
+            if !skipping_default {
+                out.push(ch);
+            }
+            if ch == '\\' && idx + 1 < c2.len() {
+                idx += 1;
+                if !skipping_default {
+                    out.push(c2[idx]);
+                }
+            } else if ch == q {
+                str_q = None;
+            }
+            idx += 1;
+            continue;
+        }
+        if matches!(ch, '"' | '\'' | '`') {
+            str_q = Some(ch);
+            if !skipping_default {
+                out.push(ch);
+            }
+            idx += 1;
+            continue;
+        }
+
+        if skipping_default {
+            if paren_depth == 1 && bracket_depth == 0 && brace_depth == 0 && angle_depth == 0 {
+                if ch == ',' {
+                    skipping_default = false;
+                    let trimmed_len = out.trim_end().len();
+                    out.truncate(trimmed_len);
+                    out.push(',');
+                    idx += 1;
+                    continue;
+                }
+                if ch == ')' {
+                    skipping_default = false;
+                    paren_depth -= 1;
+                    let trimmed_len = out.trim_end().len();
+                    out.truncate(trimmed_len);
+                    out.push(')');
+                    idx += 1;
+                    continue;
+                }
+            }
+            match ch {
+                '(' => paren_depth += 1,
+                ')' => paren_depth -= 1,
+                '[' => bracket_depth += 1,
+                ']' => bracket_depth -= 1,
+                '{' => brace_depth += 1,
+                '}' => brace_depth -= 1,
+                '<' => angle_depth += 1,
+                '>' => angle_depth = (angle_depth - 1).max(0),
+                _ => {}
+            }
+            idx += 1;
+            continue;
+        }
+
+        if ch == '(' {
+            paren_depth += 1;
+            if paren_depth == 1 && !saw_param_list {
+                saw_param_list = true;
+            }
+            out.push(ch);
+            idx += 1;
+            continue;
+        }
+        if ch == ')' {
+            paren_depth = (paren_depth - 1).max(0);
+            out.push(ch);
+            idx += 1;
+            continue;
+        }
+        if paren_depth == 1 && saw_param_list {
+            match ch {
+                '[' => bracket_depth += 1,
+                ']' => bracket_depth = (bracket_depth - 1).max(0),
+                '{' => brace_depth += 1,
+                '}' => brace_depth = (brace_depth - 1).max(0),
+                '<' => angle_depth += 1,
+                '>' => angle_depth = (angle_depth - 1).max(0),
+                '=' if bracket_depth == 0 && brace_depth == 0 && angle_depth == 0 => {
+                    let prev = idx.checked_sub(1).map(|p| c2[p]);
+                    let next = c2.get(idx + 1).copied();
+                    let is_op = matches!(prev, Some('!' | '=' | '<' | '>'))
+                        || matches!(next, Some('=' | '>'));
+                    if !is_op {
+                        let trimmed_len = out.trim_end().len();
+                        out.truncate(trimmed_len);
+                        skipping_default = true;
+                        idx += 1;
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push(ch);
+        idx += 1;
+    }
+
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_public_blind_symbol(fn_span: &FunctionSpan, all_fns: &[FunctionSpan], lang: &str) -> bool {
+    // Exclude nested inner functions (strictly enclosed by another function's span in the same file)
+    let is_nested = all_fns.iter().any(|other| {
+        other.name != fn_span.name && other.start < fn_span.start && fn_span.end <= other.end
+    });
+    if is_nested {
+        return false;
+    }
+    let short = fn_span
+        .name
+        .split('.')
+        .next_back()
+        .unwrap_or(&fn_span.name)
+        .trim();
+    let sig_t = fn_span.signature.trim();
+    match lang {
+        "python" => !short.starts_with('_') || (short.starts_with("__") && short.ends_with("__")),
+        "rust" => {
+            sig_t.starts_with("pub ")
+                || sig_t.starts_with("pub(")
+                || sig_t.starts_with("pub async ")
+                || sig_t.starts_with("pub unsafe ")
+                || sig_t.starts_with("pub const ")
+        }
+        "go" => short.chars().next().is_some_and(|c| c.is_ascii_uppercase()),
+        "typescript" | "javascript" | "tsx" => {
+            !short.starts_with('_')
+                && !short.starts_with('#')
+                && !sig_t.starts_with("private ")
+                && !sig_t.starts_with("protected ")
+        }
+        "java" | "csharp" => !sig_t.starts_with("private ") && !sig_t.starts_with("protected "),
+        _ => !short.starts_with('_'),
+    }
+}
+
 pub fn extract_scoped_context_with_options(
     repo_path: &Path,
     target_id: Option<&str>,
@@ -2910,24 +3118,55 @@ pub fn extract_scoped_context_with_options(
         return error_target_context(effective_tid, lang, resolved_rel, blind);
     }
 
-    let (signature, docstring, raw_source_code, raw_callees, fn_sigs, fn_start_line) =
+    let (signature, docstring, raw_source_code, raw_callees, fn_sigs, fn_names, fn_start_line) =
         if let Some(fn_span) = matched_fn {
+            let eff_sig = if blind {
+                sanitize_blind_signature(&fn_span.signature)
+            } else {
+                fn_span.signature.clone()
+            };
+            let eff_doc = if blind {
+                String::new()
+            } else {
+                fn_span.docstring.clone()
+            };
             (
-                fn_span.signature.clone(),
-                fn_span.docstring.clone(),
+                eff_sig.clone(),
+                eff_doc,
                 fn_span.source.clone(),
                 fn_span.calls.clone(),
-                vec![fn_span.signature.clone()],
+                vec![eff_sig],
+                vec![fn_span.name.clone()],
                 fn_span.start,
             )
         } else {
-            let sigs: Vec<String> = parsed.functions.iter().map(|f| f.signature.clone()).collect();
+            let visible_fns: Vec<&FunctionSpan> = if blind {
+                parsed
+                    .functions
+                    .iter()
+                    .filter(|f| is_public_blind_symbol(f, &parsed.functions, lang))
+                    .collect()
+            } else {
+                parsed.functions.iter().collect()
+            };
+            let sigs: Vec<String> = visible_fns
+                .iter()
+                .map(|f| {
+                    if blind {
+                        sanitize_blind_signature(&f.signature)
+                    } else {
+                        f.signature.clone()
+                    }
+                })
+                .collect();
+            let names: Vec<String> = visible_fns.iter().map(|f| f.name.clone()).collect();
             (
                 format!("File: {} ({} functions/methods)", resolved_rel, sigs.len()),
                 String::new(),
                 content.clone(),
                 Vec::new(),
                 sigs,
+                names,
                 1usize,
             )
         };
@@ -2946,20 +3185,27 @@ pub fn extract_scoped_context_with_options(
         &parsed,
     );
 
-    let discovered_specs = discover_target_specs(
-        repo_path,
-        &resolved_rel,
-        short_sym,
-        &docstring,
-        explicit_spec,
-        &caller_snippets,
-    );
+    let discovered_specs = if blind {
+        // Channel 1 leak protection: NEVER pass coder-authored docstrings or src caller snippets!
+        discover_target_specs(repo_path, &resolved_rel, short_sym, "", explicit_spec, &[])
+    } else {
+        discover_target_specs(
+            repo_path,
+            &resolved_rel,
+            short_sym,
+            &docstring,
+            explicit_spec,
+            &caller_snippets,
+        )
+    };
     let inferred_invariants = if matched_fn.is_some() {
         infer_signature_invariants(&signature, lang)
     } else {
         Vec::new()
     };
-    let missing_sibling_guards = if let Some(fn_span) = matched_fn {
+    let missing_sibling_guards = if blind {
+        Vec::new()
+    } else if let Some(fn_span) = matched_fn {
         detect_missing_sibling_guards_in_file(fn_span, &parsed.functions, lang, Some(&content))
     } else {
         Vec::new()
@@ -2979,6 +3225,24 @@ pub fn extract_scoped_context_with_options(
         .unwrap_or_else(|| suggest_test_file(&resolved_rel));
     let abs_test = repo_path.join(&suggested_test);
     let existing_test = read_bounded_source_file(&abs_test);
+    let existing_test_exists = existing_test.is_some();
+    // Channel 4 leak protection: when `blind == true` and `suggested_test == source_file`
+    // (Rust inline `#[cfg(test)]`), expose ONLY test function names inside `#[cfg(test)]`,
+    // NEVER top-level `src/` production code or imports!
+    let existing_test_preview = if blind
+        && crate::config::normalize_rel_path(&suggested_test)
+            == crate::config::normalize_rel_path(&resolved_rel)
+    {
+        let inline_cases = crate::test_integrity::extract_rust_inline_test_cases(&content, &resolved_rel);
+        if inline_cases.is_empty() {
+            None
+        } else {
+            let names: Vec<String> = inline_cases.into_iter().map(|c| c.name).collect();
+            Some(format!("// #[cfg(test)] existing test cases: {}", names.join(", ")))
+        }
+    } else {
+        existing_test.map(|s| s.chars().take(2000).collect())
+    };
 
     let (
         source_code,
@@ -3089,6 +3353,19 @@ pub fn extract_scoped_context_with_options(
         Vec::new()
     };
 
+    let has_locked_file_spec = structured_spec.is_some()
+        || discovered_specs.iter().any(|s| {
+            matches!(s.source.as_str(), "structured_spec" | "repo_doc")
+                || (s.source == "explicit_spec" && s.location != "--spec")
+        });
+    let spec_source = if has_locked_file_spec {
+        Some("locked_file".to_string())
+    } else if explicit_spec.is_some_and(|s| !s.trim().is_empty()) {
+        Some("inline_unlocked".to_string())
+    } else {
+        None
+    };
+
     TargetContext {
         status: "success".to_string(),
         track: "rust_native".to_string(),
@@ -3099,17 +3376,19 @@ pub fn extract_scoped_context_with_options(
         signature,
         docstring,
         source_code,
-        imports: parsed.imports,
+        imports: if blind { Vec::new() } else { parsed.imports },
         functions: fn_sigs,
+        function_names: fn_names,
         callers,
         callees,
         suggested_test_file: suggested_test,
-        existing_test_file_exists: existing_test.is_some(),
-        existing_test_preview: existing_test.map(|s| s.chars().take(2000).collect()),
+        existing_test_file_exists: existing_test_exists,
+        existing_test_preview,
         repo_memory,
         graph_rag_prompt,
         pinned_lessons,
         blind_mode: blind,
+        spec_source,
         discovered_specs,
         inferred_invariants,
         missing_sibling_guards,

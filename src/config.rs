@@ -21,12 +21,18 @@ pub struct LayerRule {
     pub reason: String,
 }
 
+fn default_state_mode() -> String {
+    "local".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProjectConfig {
     pub max_skill_tokens: usize,
     pub top_k_skills: usize,
     pub cold_write_bounce: bool,
     pub specs_dir: String,
+    #[serde(default = "default_state_mode")]
+    pub state_mode: String,
 }
 
 impl Default for ProjectConfig {
@@ -36,6 +42,7 @@ impl Default for ProjectConfig {
             top_k_skills: 3,
             cold_write_bounce: true,
             specs_dir: "docs/specs".to_string(),
+            state_mode: default_state_mode(),
         }
     }
 }
@@ -58,6 +65,12 @@ fn default_min_timeout_ms() -> u64 {
 
 fn default_max_timeout_ms() -> u64 {
     120_000
+}
+
+fn default_runner_jobs() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().clamp(1, 4))
+        .unwrap_or(2)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -93,6 +106,12 @@ impl Default for GateConfig {
 pub struct RunnersConfig {
     #[serde(default = "default_true")]
     pub sandbox: bool,
+    #[serde(default = "default_true")]
+    pub sandbox_baseline: bool,
+    #[serde(default)]
+    pub sandbox_env_allowlist: Vec<String>,
+    #[serde(default = "default_runner_jobs")]
+    pub jobs: usize,
     #[serde(default = "default_timeout_multiplier")]
     pub timeout_multiplier: u64,
     #[serde(default = "default_min_timeout_ms")]
@@ -107,6 +126,9 @@ impl Default for RunnersConfig {
     fn default() -> Self {
         Self {
             sandbox: true,
+            sandbox_baseline: true,
+            sandbox_env_allowlist: Vec::new(),
+            jobs: default_runner_jobs(),
             timeout_multiplier: default_timeout_multiplier(),
             min_timeout_ms: default_min_timeout_ms(),
             max_timeout_ms: default_max_timeout_ms(),
@@ -641,8 +663,132 @@ pub fn rebut_state_dir(repo_path: &Path) -> Option<PathBuf> {
     resolve_state_dir(repo_path, &raw)
 }
 
+/// Returns the platform-appropriate OS cache directory for external Rebut artifacts
+/// (`mut_target/`, external `state/`, per-repo locks) so the live repo working tree stays 0-byte clean.
+pub fn rebut_os_cache_dir() -> PathBuf {
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA")
+            && !local.is_empty()
+        {
+            return PathBuf::from(local).join("rebut");
+        }
+        std::env::temp_dir().join("rebut-cache")
+    }
+    #[cfg(not(windows))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME")
+            && !xdg.is_empty()
+        {
+            return PathBuf::from(xdg).join("rebut");
+        }
+        if let Some(home) = std::env::var_os("HOME")
+            && !home.is_empty()
+        {
+            return PathBuf::from(home).join(".cache").join("rebut");
+        }
+        std::env::temp_dir().join("rebut-cache")
+    }
+}
+
+fn normalized_repo_identity(repo_path: &Path) -> String {
+    let resolved = fs::canonicalize(repo_path).unwrap_or_else(|_| repo_path.to_path_buf());
+    let raw = resolved.to_string_lossy();
+    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{}", rest)
+    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        raw.into_owned()
+    };
+    let forward = stripped.replace('\\', "/").trim_end_matches('/').to_string();
+    #[cfg(windows)]
+    {
+        forward.to_ascii_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        forward
+    }
+}
+
+/// Deterministic 12-hex-char cache key for a repository path (Windows `\\?\` & case-normalized).
+pub fn repo_cache_key(repo_path: &Path) -> String {
+    let identity = normalized_repo_identity(repo_path);
+    sha256_hex(identity.as_bytes())[..12].to_string()
+}
+
+type StateModeCacheEntry = (Option<(u64, u64)>, &'static str);
+static STATE_MODE_CACHE: OnceLock<Mutex<HashMap<String, StateModeCacheEntry>>> = OnceLock::new();
+
+fn cached_repo_state_mode(repo_path: &Path) -> &'static str {
+    let toml_path = repo_path.join("rebut.toml");
+    let sig = fs::metadata(&toml_path).ok().map(|m| {
+        let mtime_secs = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        (mtime_secs, m.len())
+    });
+
+    let repo_key = normalized_repo_identity(repo_path);
+    let cache = STATE_MODE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    {
+        let guard = match cache.lock() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Some((cached_sig, cached_mode)) = guard.get(&repo_key)
+            && *cached_sig == sig
+        {
+            return cached_mode;
+        }
+    }
+
+    let mode: &'static str = if sig.is_some() {
+        fs::read_to_string(&toml_path)
+            .ok()
+            .and_then(|raw| toml::from_str::<toml::Value>(&raw).ok())
+            .and_then(|doc| {
+                doc.get("project")
+                    .and_then(|p| p.get("state_mode"))
+                    .and_then(toml::Value::as_str)
+                    .map(|s| {
+                        if s.trim().eq_ignore_ascii_case("external") {
+                            "external"
+                        } else {
+                            "local"
+                        }
+                    })
+            })
+            .unwrap_or("local")
+    } else {
+        "local"
+    };
+
+    let mut guard = match cache.lock() {
+        Ok(g) => g,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    if guard.len() >= 1024 {
+        guard.clear();
+    }
+    guard.insert(repo_key, (sig, mode));
+    mode
+}
+
 pub fn rebut_dot_dir(repo_path: &Path) -> PathBuf {
-    rebut_state_dir(repo_path).unwrap_or_else(|| repo_path.join(".rebut"))
+    if let Some(state_dir) = rebut_state_dir(repo_path) {
+        return state_dir;
+    }
+    if cached_repo_state_mode(repo_path) == "external" {
+        return rebut_os_cache_dir()
+            .join("state")
+            .join(repo_cache_key(repo_path));
+    }
+    repo_path.join(".rebut")
 }
 
 pub fn normalize_specs_rel(specs_dir: &str) -> String {
@@ -711,31 +857,38 @@ impl FileLockGuard {
         }
     }
 
-    pub fn try_acquire_with_timeout(
-        repo_path: &Path,
-        lock_name: &str,
+    pub fn try_acquire_at_path(lock_path: PathBuf, timeout: Duration) -> Result<Self, String> {
+        Self::try_acquire_at_path_with_stale(lock_path, timeout, Duration::from_secs(60))
+    }
+
+    pub fn try_acquire_at_path_with_stale(
+        lock_path: PathBuf,
         timeout: Duration,
+        stale_after: Duration,
     ) -> Result<Self, String> {
-        let dot_dir = rebut_dot_dir(repo_path);
-        fs::create_dir_all(&dot_dir).map_err(|e| {
+        let parent = lock_path
+            .parent()
+            .ok_or_else(|| format!("Lock path has no parent directory: {}", lock_path.display()))?;
+        fs::create_dir_all(parent).map_err(|e| {
             format!(
                 "Failed to create lock directory {}: {}",
-                dot_dir.display(),
+                parent.display(),
                 e
             )
         })?;
-        let canon_dir = dot_dir.canonicalize().unwrap_or_else(|_| dot_dir.clone());
-        let clean_name = Path::new(lock_name)
+        let canon_dir = parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf());
+        let clean_name = lock_path
             .file_name()
             .and_then(|s| s.to_str())
             .filter(|s| !s.is_empty())
             .unwrap_or(".rebut.lock");
         let lock_key = canon_dir.join(clean_name);
-        let lock_path = dot_dir.join(clean_name);
+        let lock_path = parent.join(clean_name);
 
         let (table_lock, cvar) =
             INTRA_FILE_LOCKS.get_or_init(|| (Mutex::new(HashMap::new()), Condvar::new()));
         let tid = thread::current().id();
+        let start = Instant::now();
 
         let is_outer = {
             let mut guard = match table_lock.lock() {
@@ -745,9 +898,19 @@ impl FileLockGuard {
             loop {
                 match guard.get(&lock_key).copied() {
                     Some((owner, _)) if owner != tid => {
-                        guard = match cvar.wait(guard) {
-                            Ok(g) => g,
-                            Err(poisoned) => poisoned.into_inner(),
+                        let Some(remaining) = timeout.checked_sub(start.elapsed()) else {
+                            let err_msg = format!(
+                                "Timed out after {}ms waiting for intra-process lock {}",
+                                timeout.as_millis(),
+                                lock_path.display()
+                            );
+                            crate::diag::warn("lock", &err_msg);
+                            return Err(err_msg);
+                        };
+                        let wait_res = cvar.wait_timeout(guard, remaining);
+                        guard = match wait_res {
+                            Ok((g, _)) => g,
+                            Err(poisoned) => poisoned.into_inner().0,
                         };
                     }
                     Some((_, depth)) => {
@@ -771,7 +934,6 @@ impl FileLockGuard {
             });
         }
 
-        let start = Instant::now();
         let last_err: std::io::Error = loop {
             match OpenOptions::new()
                 .write(true)
@@ -793,13 +955,14 @@ impl FileLockGuard {
                         && SystemTime::now()
                             .duration_since(modified)
                             .unwrap_or(Duration::ZERO)
-                            > Duration::from_secs(60)
+                            > stale_after
                     {
                         crate::diag::warn(
                             "lock",
                             format!(
-                                "Removing stale lock file {} (>60s old)",
-                                lock_path.display()
+                                "Removing stale lock file {} (>{}s old)",
+                                lock_path.display(),
+                                stale_after.as_secs()
                             ),
                         );
                         let _ = fs::remove_file(&lock_path);
@@ -822,6 +985,20 @@ impl FileLockGuard {
         );
         crate::diag::warn("lock", &err_msg);
         Err(err_msg)
+    }
+
+    pub fn try_acquire_with_timeout(
+        repo_path: &Path,
+        lock_name: &str,
+        timeout: Duration,
+    ) -> Result<Self, String> {
+        let dot_dir = rebut_dot_dir(repo_path);
+        let clean_name = Path::new(lock_name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(".rebut.lock");
+        Self::try_acquire_at_path(dot_dir.join(clean_name), timeout)
     }
 
     pub fn try_acquire(repo_path: &Path, lock_name: &str) -> Result<Self, String> {
@@ -915,7 +1092,7 @@ pub fn atomic_write_locked(
 }
 
 pub fn ensure_rebut_gitignore(repo_path: &Path) {
-    if rebut_state_dir(repo_path).is_some() {
+    if rebut_dot_dir(repo_path) != repo_path.join(".rebut") {
         return;
     }
     let rebut_dir = repo_path.join(".rebut");
@@ -996,6 +1173,8 @@ struct RawProjectToml {
     cold_write_bounce: bool,
     #[serde(default = "default_specs_dir")]
     specs_dir: String,
+    #[serde(default = "default_state_mode")]
+    state_mode: String,
 }
 
 fn default_max_skill_tokens() -> usize {
@@ -1017,6 +1196,7 @@ impl Default for RawProjectToml {
             top_k_skills: default_top_k_skills(),
             cold_write_bounce: true,
             specs_dir: default_specs_dir(),
+            state_mode: default_state_mode(),
         }
     }
 }
@@ -1056,6 +1236,12 @@ impl Default for RawGateToml {
 struct RawRunnersToml {
     #[serde(default = "default_true")]
     sandbox: bool,
+    #[serde(default = "default_true")]
+    sandbox_baseline: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sandbox_env_allowlist: Vec<String>,
+    #[serde(default = "default_runner_jobs")]
+    jobs: usize,
     #[serde(default = "default_timeout_multiplier")]
     timeout_multiplier: u64,
     #[serde(default = "default_min_timeout_ms")]
@@ -1071,6 +1257,9 @@ impl Default for RawRunnersToml {
         let d = RunnersConfig::default();
         Self {
             sandbox: d.sandbox,
+            sandbox_baseline: d.sandbox_baseline,
+            sandbox_env_allowlist: d.sandbox_env_allowlist,
+            jobs: d.jobs,
             timeout_multiplier: d.timeout_multiplier,
             min_timeout_ms: d.min_timeout_ms,
             max_timeout_ms: d.max_timeout_ms,
@@ -1110,6 +1299,17 @@ static WARNED_TOML_ERRORS: OnceLock<Mutex<HashSet<(PathBuf, String)>>> = OnceLoc
 impl RebutConfig {
     fn from_raw_checked(parsed: RawRebutToml) -> Result<Self, String> {
         let specs_dir = normalize_rel_path(&parsed.project.specs_dir);
+        let state_mode_norm = parsed.project.state_mode.trim().to_ascii_lowercase();
+        let state_mode = match state_mode_norm.as_str() {
+            "local" => "local".to_string(),
+            "external" => "external".to_string(),
+            _ => {
+                return Err(format!(
+                    "Invalid [project].state_mode {:?}: expected \"local\" or \"external\"",
+                    parsed.project.state_mode
+                ));
+            }
+        };
         let project = ProjectConfig {
             max_skill_tokens: parsed.project.max_skill_tokens.max(100),
             top_k_skills: parsed.project.top_k_skills.max(1),
@@ -1119,6 +1319,7 @@ impl RebutConfig {
             } else {
                 specs_dir
             },
+            state_mode,
         };
 
         let mode_norm = parsed.gate.mode.trim().to_ascii_lowercase();
@@ -1142,8 +1343,18 @@ impl RebutConfig {
 
         let min_t = parsed.runners.min_timeout_ms.max(1_000);
         let max_t = parsed.runners.max_timeout_ms.max(min_t);
+        let sandbox_env_allowlist: Vec<String> = parsed
+            .runners
+            .sandbox_env_allowlist
+            .into_iter()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .collect();
         let runners = RunnersConfig {
             sandbox: parsed.runners.sandbox,
+            sandbox_baseline: parsed.runners.sandbox_baseline,
+            sandbox_env_allowlist,
+            jobs: parsed.runners.jobs.clamp(1, 16),
             timeout_multiplier: parsed.runners.timeout_multiplier.max(1),
             min_timeout_ms: min_t,
             max_timeout_ms: max_t,
@@ -1213,6 +1424,7 @@ impl RebutConfig {
                 top_k_skills: self.project.top_k_skills,
                 cold_write_bounce: self.project.cold_write_bounce,
                 specs_dir: self.project.specs_dir.clone(),
+                state_mode: self.project.state_mode.clone(),
             },
             gate: RawGateToml {
                 mode: self.gate.mode.clone(),
@@ -1223,6 +1435,9 @@ impl RebutConfig {
             },
             runners: RawRunnersToml {
                 sandbox: self.runners.sandbox,
+                sandbox_baseline: self.runners.sandbox_baseline,
+                sandbox_env_allowlist: self.runners.sandbox_env_allowlist.clone(),
+                jobs: self.runners.jobs,
                 timeout_multiplier: self.runners.timeout_multiplier,
                 min_timeout_ms: self.runners.min_timeout_ms,
                 max_timeout_ms: self.runners.max_timeout_ms,
@@ -1513,7 +1728,25 @@ reason = "API must call repository layer"
         let timeout_res =
             FileLockGuard::try_acquire_with_timeout(repo, ".contended.lock", Duration::from_millis(40));
         assert!(timeout_res.is_err(), "Expected timeout Err when lock is held");
+        // Verify custom stale_after (600s) preserves active lock without evicting it prematurely
+        let stale_keep_res = FileLockGuard::try_acquire_at_path_with_stale(
+            contended.clone(),
+            Duration::from_millis(40),
+            Duration::from_secs(600),
+        );
+        assert!(
+            stale_keep_res.is_err(),
+            "Active lock younger than stale_after=600s must NOT be evicted"
+        );
         let _ = fs::remove_file(&contended);
+
+        // Verify [runners].jobs clamping (`0 -> 1`, `99 -> 16`) & to_toml() roundtrip
+        let cfg_zero = RebutConfig::parse_toml_checked("[runners]\njobs = 0\n").expect("parse 0");
+        assert_eq!(cfg_zero.runners.jobs, 1);
+        let cfg_hi = RebutConfig::parse_toml_checked("[runners]\njobs = 99\n").expect("parse 99");
+        assert_eq!(cfg_hi.runners.jobs, 16);
+        let rt = RebutConfig::parse_toml_checked(&cfg_hi.to_toml()).expect("roundtrip");
+        assert_eq!(rt.runners.jobs, 16);
 
         let gi = repo.join(".rebut").join(".gitignore");
         fs::write(&gi, "ast_index.json\n").expect("write old gitignore");

@@ -2005,10 +2005,13 @@ fn test_pillar1_blind_spec_discovery_brace_docstrings_and_unverified_literals() 
         .map(|s| s.source.as_str())
         .collect();
     assert!(kinds.contains(&"explicit_spec"), "got specs: {:?}", blind_ctx.discovered_specs);
-    assert!(kinds.contains(&"docstring"), "got specs: {:?}", blind_ctx.discovered_specs);
+    assert!(
+        !kinds.contains(&"docstring") && !kinds.contains(&"caller_usage"),
+        "--blind must NEVER leak coder-authored docstrings or src caller snippets (H0.3 Channel 1): {:?}",
+        blind_ctx.discovered_specs
+    );
     assert!(kinds.contains(&"repo_doc"), "got specs: {:?}", blind_ctx.discovered_specs);
     assert!(kinds.contains(&"git_commit"), "got specs: {:?}", blind_ctx.discovered_specs);
-    assert!(kinds.contains(&"caller_usage"), "got specs: {:?}", blind_ctx.discovered_specs);
 
     // 2. Passing `--spec .env` must never read secret `.env` contents
     assert!(is_secret_env_file(".env"));
@@ -2039,6 +2042,16 @@ fn test_pillar1_blind_spec_discovery_brace_docstrings_and_unverified_literals() 
     );
     assert!(!full_ctx.blind_mode);
     assert!(full_ctx.source_code.contains("0.20"));
+    let full_kinds: Vec<&str> = full_ctx
+        .discovered_specs
+        .iter()
+        .map(|s| s.source.as_str())
+        .collect();
+    assert!(
+        full_kinds.contains(&"docstring") && full_kinds.contains(&"caller_usage"),
+        "Full (non-blind) mode must still discover docstring and caller_usage specs: {:?}",
+        full_ctx.discovered_specs
+    );
     assert!(
         full_ctx
             .unverified_literals
@@ -2098,7 +2111,7 @@ def apply_vip_discount(subtotal: float) -> float:
         Some("FUNC:calc_rust_discount"),
         Some("src/discounts.rs"),
         false,
-        true,
+        false,
         None,
     );
     assert!(
@@ -2111,7 +2124,7 @@ def apply_vip_discount(subtotal: float) -> float:
         Some("FUNC:calcTsRebate"),
         Some("src/discounts.ts"),
         false,
-        true,
+        false,
         None,
     );
     assert!(
@@ -2124,7 +2137,7 @@ def apply_vip_discount(subtotal: float) -> float:
         Some("FUNC:CalcGoFee"),
         Some("pkg/discounts.go"),
         false,
-        true,
+        false,
         None,
     );
     assert!(
@@ -2188,30 +2201,43 @@ def pay_invoice(user, amount: float) -> float:
     );
     assert_eq!(py_blind.status, "success");
     assert!(
-        py_blind
+        py_blind.missing_sibling_guards.is_empty(),
+        "--blind must not leak sibling src/ guard patterns: {:?}",
+        py_blind.missing_sibling_guards
+    );
+    let py_full = extract_scoped_context_with_options(
+        repo_root,
+        Some("FUNC:pay_invoice"),
+        Some("src/payments.py"),
+        false,
+        false,
+        None,
+    );
+    assert!(
+        py_full
             .missing_sibling_guards
             .iter()
             .any(|g| g.guard_pattern.contains("is_locked")
                 && g.observed_in_siblings.contains(&"FUNC:withdraw".to_string())
                 && g.observed_in_siblings.contains(&"FUNC:transfer".to_string())),
         "Missing user.is_locked sibling guard must be detected: {:?}",
-        py_blind.missing_sibling_guards
+        py_full.missing_sibling_guards
     );
     assert!(
-        py_blind
+        py_full
             .missing_sibling_guards
             .iter()
             .any(|g| g.guard_pattern.contains("ensure_kyc_verified")),
         "Missing ensure_kyc_verified sibling helper call must be detected: {:?}",
-        py_blind.missing_sibling_guards
+        py_full.missing_sibling_guards
     );
     assert!(
-        !py_blind
+        !py_full
             .missing_sibling_guards
             .iter()
             .any(|g| g.guard_pattern == "user is None"),
         "Guards already present in pay_invoice (`user is None`) must not be flagged as missing: {:?}",
-        py_blind.missing_sibling_guards
+        py_full.missing_sibling_guards
     );
     assert!(
         py_blind
@@ -2288,12 +2314,25 @@ pub fn ping() -> bool {
         rs_blind.signature
     );
     assert!(
-        rs_blind
+        rs_blind.missing_sibling_guards.is_empty(),
+        "--blind must not leak sibling Rust src/ guard patterns: {:?}",
+        rs_blind.missing_sibling_guards
+    );
+    let rs_full = extract_scoped_context_with_options(
+        repo_root,
+        Some("FUNC:debit_account"),
+        Some("src/vault.rs"),
+        false,
+        false,
+        None,
+    );
+    assert!(
+        rs_full
             .missing_sibling_guards
             .iter()
             .any(|g| g.guard_pattern.contains("authorize_account")),
         "Single sibling sharing first domain param `account` must flag missing `authorize_account`: {:?}",
-        rs_blind.missing_sibling_guards
+        rs_full.missing_sibling_guards
     );
     assert!(
         rs_blind
@@ -2938,7 +2977,7 @@ def drain_wallet(user):
         Some("FUNC:drain_wallet"),
         Some("src/endpoints.py"),
         false,
-        true,
+        false,
         None,
     );
     let guard_patterns: Vec<&str> = drain_ctx
@@ -2987,7 +3026,7 @@ pub fn checkout_handler(sub: i64) -> i64 {
         Some("FUNC:compute_tax"),
         Some("src/billing.rs"),
         false,
-        true,
+        false,
         None,
     );
     assert!(
