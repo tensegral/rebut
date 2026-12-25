@@ -1333,6 +1333,7 @@ impl Drop for CompiledRustTestBin {
                         }
                         #[cfg(not(windows))]
                         {
+                            let _ = e;
                             false
                         }
                     };
