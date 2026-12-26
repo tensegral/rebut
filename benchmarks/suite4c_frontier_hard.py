@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import ast
 import base64
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
@@ -839,7 +840,7 @@ def _run_rebut_audit_and_mutation(
         (proj / "tests").mkdir(parents=True)
         state.mkdir()
         (proj / "rebut.toml").write_text(
-            '[project]\nstate_mode = "external"\n\n[runners]\nsandbox = true\nsandbox_baseline = true\njobs = 4\nsandbox_env_allowlist = ["MPLBACKEND"]\n',
+            '[project]\nstate_mode = "external"\n\n[runners]\nsandbox = true\nsandbox_baseline = true\njobs = 2\nmin_timeout_ms = 5000\nmax_timeout_ms = 15000\nsandbox_env_allowlist = ["MPLBACKEND"]\n',
             encoding="utf-8",
             newline="\n",
         )
@@ -888,7 +889,7 @@ def _run_rebut_audit_and_mutation(
                 "--json",
             ],
             env_overrides={"REBUT_STATE_DIR": str(state), "MPLBACKEND": "Agg"},
-            timeout=120,
+            timeout=60,
         )
         obj = parse_json_output(stdout) or {}
         mp = obj.get("mutation_proof") or {}
@@ -996,51 +997,68 @@ def main() -> int:
             entries = _load_jsonl_entries(p)
             ds_a, ds_b, ai_a, ai_b = [], [], [], []
             pub_fail, ai_test_fail = 0, 0
-            total_ents = len(entries)
-            for idx_e, (tid, ent) in enumerate(sorted(entries.items()), 1):
-                if idx_e == 1 or idx_e % 10 == 0 or idx_e == total_ents:
-                    print(f"  [LCB | {label}] progress {idx_e}/{total_ents} ({tid})...", flush=True)
+            items = sorted(entries.items())
+            total_ents = len(items)
+
+            def _eval_lcb_one(pair: tuple[str, dict[str, Any]]) -> tuple[int, int, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+                tid, ent = pair
                 task = lcb_by_id.get(tid)
                 if not task:
-                    continue
+                    return 0, 0, None, None, None, None
                 fn = task["_func_name"]
                 pub = _decode_lcb_cases(task.get("public_test_cases"))
                 priv = _decode_lcb_cases(task.get("private_test_cases"))
                 if not pub or not priv:
-                    continue
+                    return 0, 0, None, None, None, None
                 sol_src = _prepare_lcb_solution(ent["solution"], fn)
                 chk = _check_lcb_and_coverage(sol_src, fn, pub, priv)
                 target_id = f"FUNC:src/solution.py::Solution.{fn}"
+                pf, af = 0, 0
+                r_dsa = r_dsb = r_aia = r_aib = None
 
-                # Mode A: Dataset thin public_test_cases
                 if not chk["base_pass"]:
-                    pub_fail += 1
+                    pf = 1
                 else:
                     pub_test_src = _generate_lcb_pytest(fn, pub)
                     m_ds = _run_rebut_audit_and_mutation(rebut_bin, sol_src, target_id, pub_test_src, args.max_mutants, run_pr_gate=False)
                     rec_ds = {"model": label, "task_id": tid, "difficulty": task["difficulty"], "coverage_pct": float(chk["coverage_pct"]), **m_ds}
                     if not chk["hidden_pass"]:
-                        ds_a.append(rec_ds)
-                        lcb_ds_a.append(rec_ds)
+                        r_dsa = rec_ds
                     else:
-                        ds_b.append(rec_ds)
-                        lcb_ds_b.append(rec_ds)
+                        r_dsb = rec_ds
 
-                # Mode B: AI's OWN pytest unit tests
                 if ent["tests"].strip():
                     ai_test_src = _prepare_ai_test_file(ent["tests"], "from src.solution import Solution")
                     achk = _check_ai_pytest_and_coverage(sol_src, ai_test_src, ("Solution", fn))
                     if not achk["ai_tests_pass"]:
-                        ai_test_fail += 1
+                        af = 1
                     else:
                         m_ai = _run_rebut_audit_and_mutation(rebut_bin, sol_src, target_id, ai_test_src, args.max_mutants, run_pr_gate=True)
                         rec_ai = {"model": label, "task_id": tid, "difficulty": task["difficulty"], "coverage_pct": float(achk["coverage_pct"]), **m_ai}
                         if not chk["hidden_pass"]:
-                            ai_a.append(rec_ai)
-                            lcb_ai_a.append(rec_ai)
+                            r_aia = rec_ai
                         else:
-                            ai_b.append(rec_ai)
-                            lcb_ai_b.append(rec_ai)
+                            r_aib = rec_ai
+                return pf, af, r_dsa, r_dsb, r_aia, r_aib
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                for idx_e, (pf, af, r_dsa, r_dsb, r_aia, r_aib) in enumerate(ex.map(_eval_lcb_one, items), 1):
+                    pub_fail += pf
+                    ai_test_fail += af
+                    if r_dsa:
+                        ds_a.append(r_dsa)
+                        lcb_ds_a.append(r_dsa)
+                    if r_dsb:
+                        ds_b.append(r_dsb)
+                        lcb_ds_b.append(r_dsb)
+                    if r_aia:
+                        ai_a.append(r_aia)
+                        lcb_ai_a.append(r_aia)
+                    if r_aib:
+                        ai_b.append(r_aib)
+                        lcb_ai_b.append(r_aib)
+                    if idx_e % 10 == 0 or idx_e == total_ents:
+                        print(f"  [LCB | {label}] progress {idx_e}/{total_ents}...", flush=True)
 
             s_dsa, s_dsb = _summarize_cohort(ds_a), _summarize_cohort(ds_b)
             s_aia, s_aib = _summarize_cohort(ai_a), _summarize_cohort(ai_b)
@@ -1073,46 +1091,63 @@ def main() -> int:
             entries = _load_jsonl_entries(p)
             ds_a, ds_b, ai_a, ai_b = [], [], [], []
             base_fail, ai_test_fail = 0, 0
-            total_ents = len(entries)
-            for idx_e, (tid, ent) in enumerate(sorted(entries.items()), 1):
-                if idx_e == 1 or idx_e % 10 == 0 or idx_e == total_ents:
-                    print(f"  [BCB | {label}] progress {idx_e}/{total_ents} ({tid})...", flush=True)
+            items = sorted(entries.items())
+            total_ents = len(items)
+
+            def _eval_bcb_one(pair: tuple[str, dict[str, Any]]) -> tuple[int, int, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
+                tid, ent = pair
                 task = bcb_by_id.get(tid)
                 if not task:
-                    continue
+                    return 0, 0, None, None, None, None
                 sol_src = _prepare_bcb_solution(task, ent["solution"])
                 thin_t, full_t = _split_bcb_unittest(str(task["test"]))
                 chk = _check_bcb_and_coverage(sol_src, thin_t, full_t)
                 target_id = "FUNC:src/solution.py::task_func"
+                bf, af = 0, 0
+                r_dsa = r_dsb = r_aia = r_aib = None
 
-                # Mode A: Dataset thin test_1
                 if not chk["base_pass"]:
-                    base_fail += 1
+                    bf = 1
                 else:
                     m_ds = _run_rebut_audit_and_mutation(rebut_bin, sol_src, target_id, thin_t, args.max_mutants, run_pr_gate=False)
                     rec_ds = {"model": label, "task_id": tid, "coverage_pct": float(chk["coverage_pct"]), **m_ds}
                     if not chk["hidden_pass"]:
-                        ds_a.append(rec_ds)
-                        bcb_ds_a.append(rec_ds)
+                        r_dsa = rec_ds
                     else:
-                        ds_b.append(rec_ds)
-                        bcb_ds_b.append(rec_ds)
+                        r_dsb = rec_ds
 
-                # Mode B: AI's OWN pytest unit tests
                 if ent["tests"].strip():
                     ai_test_src = _prepare_ai_test_file(ent["tests"], "from src.solution import task_func")
                     achk = _check_ai_pytest_and_coverage(sol_src, ai_test_src, (None, "task_func"))
                     if not achk["ai_tests_pass"]:
-                        ai_test_fail += 1
+                        af = 1
                     else:
                         m_ai = _run_rebut_audit_and_mutation(rebut_bin, sol_src, target_id, ai_test_src, args.max_mutants, run_pr_gate=True)
                         rec_ai = {"model": label, "task_id": tid, "coverage_pct": float(achk["coverage_pct"]), **m_ai}
                         if not chk["hidden_pass"]:
-                            ai_a.append(rec_ai)
-                            bcb_ai_a.append(rec_ai)
+                            r_aia = rec_ai
                         else:
-                            ai_b.append(rec_ai)
-                            bcb_ai_b.append(rec_ai)
+                            r_aib = rec_ai
+                return bf, af, r_dsa, r_dsb, r_aia, r_aib
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
+                for idx_e, (bf, af, r_dsa, r_dsb, r_aia, r_aib) in enumerate(ex.map(_eval_bcb_one, items), 1):
+                    base_fail += bf
+                    ai_test_fail += af
+                    if r_dsa:
+                        ds_a.append(r_dsa)
+                        bcb_ds_a.append(r_dsa)
+                    if r_dsb:
+                        ds_b.append(r_dsb)
+                        bcb_ds_b.append(r_dsb)
+                    if r_aia:
+                        ai_a.append(r_aia)
+                        bcb_ai_a.append(r_aia)
+                    if r_aib:
+                        ai_b.append(r_aib)
+                        bcb_ai_b.append(r_aib)
+                    if idx_e % 10 == 0 or idx_e == total_ents:
+                        print(f"  [BCB | {label}] progress {idx_e}/{total_ents}...", flush=True)
 
             s_dsa, s_dsb = _summarize_cohort(ds_a), _summarize_cohort(ds_b)
             s_aia, s_aib = _summarize_cohort(ai_a), _summarize_cohort(ai_b)

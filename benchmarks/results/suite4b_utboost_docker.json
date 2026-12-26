@@ -1,0 +1,1913 @@
+{
+  "suite": "suite4b_utboost_docker",
+  "dataset": "uiuc-kang-lab/SWE-bench-Verified-UTBoost",
+  "paired_original_dataset": "princeton-nlp/SWE-bench_Verified",
+  "seed": 42,
+  "meta": {
+    "rebut_version": "rebut 1.0.0",
+    "rebut_bin": "target/x86_64-unknown-linux-musl/release/rebut",
+    "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "machine": "x86_64",
+    "python_version": "3.14.4",
+    "cpu_count": 4,
+    "timestamp_utc": "2026-12-26T10:42:16Z"
+  },
+  "summary": {
+    "instances_selected": 26,
+    "instances_executed": 25,
+    "augmented_pool_size": 26,
+    "original_weak_test_exposed_count": 13,
+    "original_mean_mutation_score_pct": 64.88,
+    "utboost_mean_mutation_score_pct": 66.86,
+    "elapsed_sec": 2988.11
+  },
+  "part_4b2_frontier_2026_s3": {
+    "claude-4-6-opus": {
+      "swebench_run_id": "20260217_mini-v2.0.0_claude-4-6-opus",
+      "s3_source": "https://swe-bench-submissions.s3.amazonaws.com/bash-only/20260217_mini-v2.0.0_claude-4-6-opus/logs/",
+      "resolved_orig_evaluated": 22,
+      "false_positive_under_utboost": 4,
+      "true_positive_under_utboost": 18,
+      "fp_refused_titanium": 4,
+      "tp_refused_titanium": 14,
+      "pr_gate_flagged": 0,
+      "mean_mutation_score_on_orig_tests_pct": 69.93
+    },
+    "gpt-5-2-codex": {
+      "swebench_run_id": "20260219_mini-v2.0.0_gpt-5-2-codex",
+      "s3_source": "https://swe-bench-submissions.s3.amazonaws.com/bash-only/20260219_mini-v2.0.0_gpt-5-2-codex/logs/",
+      "resolved_orig_evaluated": 22,
+      "false_positive_under_utboost": 5,
+      "true_positive_under_utboost": 17,
+      "fp_refused_titanium": 4,
+      "tp_refused_titanium": 14,
+      "pr_gate_flagged": 0,
+      "mean_mutation_score_on_orig_tests_pct": 61.93
+    },
+    "gemini-3-pro-high": {
+      "swebench_run_id": "20260226_mini-v2.0.0_gemini-3-pro-high",
+      "s3_source": "https://swe-bench-submissions.s3.amazonaws.com/bash-only/20260226_mini-v2.0.0_gemini-3-pro-high/logs/",
+      "resolved_orig_evaluated": 22,
+      "false_positive_under_utboost": 5,
+      "true_positive_under_utboost": 17,
+      "fp_refused_titanium": 4,
+      "tp_refused_titanium": 15,
+      "pr_gate_flagged": 0,
+      "mean_mutation_score_on_orig_tests_pct": 68.71
+    }
+  },
+  "instances": [
+    {
+      "instance_id": "pylint-dev__pylint-7080",
+      "repo": "pylint-dev/pylint",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:pylint/lint/expand_modules.py::_is_ignored_file",
+      "test_file": "tests/test_self.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 5,
+        "mutants_killed": 2,
+        "mutants_survived": 3,
+        "mutation_score": 0.4
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 5,
+        "mutants_killed": 2,
+        "mutants_survived": 3,
+        "mutation_score": 0.4
+      },
+      "frontier_2026": {
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:pylint/lint/expand_modules.py::_is_ignored_file",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "BRONZE",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 0,
+            "mutants_survived": 6,
+            "mutation_score": 0.0
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:pylint/lint/expand_modules.py::_is_ignored_file",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 3,
+            "mutants_survived": 3,
+            "mutation_score": 0.5
+          }
+        }
+      },
+      "elapsed_sec": 68.29
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-23314",
+      "repo": "matplotlib/matplotlib",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:lib/mpl_toolkits/mplot3d/axes3d.py::apply_aspect",
+      "test_file": "lib/matplotlib/tests/test_axes.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "FAILED",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "FAILED",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:lib/mpl_toolkits/mplot3d/axes3d.py::apply_aspect",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "FAILED",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:lib/mpl_toolkits/mplot3d/axes3d.py::apply_aspect",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "FAILED",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:lib/mpl_toolkits/mplot3d/axes3d.py::apply_aspect",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "FAILED",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        }
+      },
+      "elapsed_sec": 80.37
+    },
+    {
+      "instance_id": "django__django-16485",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/template/defaultfilters.py::floatformat",
+      "test_file": "tests/template_tests/filter_tests/test_floatformat.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 6,
+        "mutants_killed": 6,
+        "mutants_survived": 0,
+        "mutation_score": 1.0
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 6,
+        "mutants_killed": 6,
+        "mutants_survived": 0,
+        "mutation_score": 1.0
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/template/defaultfilters.py::floatformat",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/template/defaultfilters.py::floatformat",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/template/defaultfilters.py::floatformat",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        }
+      },
+      "elapsed_sec": 150.36
+    },
+    {
+      "instance_id": "sympy__sympy-22714",
+      "repo": "sympy/sympy",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:sympy/geometry/point.py::__new__",
+      "test_file": "sympy/geometry/tests/test_point.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 6,
+        "mutants_survived": 0,
+        "mutation_score": 1.0
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 6,
+        "mutants_survived": 0,
+        "mutation_score": 1.0
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/geometry/point.py::__new__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/geometry/point.py::__new__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        }
+      },
+      "elapsed_sec": 165.55
+    },
+    {
+      "instance_id": "sphinx-doc__sphinx-7440",
+      "repo": "sphinx-doc/sphinx",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:sphinx/domains/std.py::make_glossary_term",
+      "test_file": "tests/test_domain_std.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 2,
+        "mutants_survived": 4,
+        "mutation_score": 0.33
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 2,
+        "mutants_survived": 4,
+        "mutation_score": 0.33
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sphinx/domains/std.py::make_glossary_term",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 2,
+            "mutants_survived": 4,
+            "mutation_score": 0.33
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sphinx/domains/std.py::make_glossary_term",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 2,
+            "mutants_survived": 4,
+            "mutation_score": 0.33
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sphinx/domains/std.py::make_glossary_term",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 2,
+            "mutants_survived": 4,
+            "mutation_score": 0.33
+          }
+        }
+      },
+      "elapsed_sec": 90.69
+    },
+    {
+      "instance_id": "django__django-15499",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/db/migrations/operations/models.py::reduce",
+      "test_file": "tests/migrations/test_optimizer.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 6,
+        "mutants_killed": 6,
+        "mutants_survived": 0,
+        "mutation_score": 1.0
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 6,
+        "mutants_killed": 6,
+        "mutants_survived": 0,
+        "mutation_score": 1.0
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/db/migrations/operations/models.py::reduce",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/db/migrations/operations/models.py::reduce",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/db/migrations/operations/models.py::reduce",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        }
+      },
+      "elapsed_sec": 62.95
+    },
+    {
+      "instance_id": "django__django-14915",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/forms/models.py::__init__",
+      "test_file": "tests/model_forms/test_modelchoicefield.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 6,
+        "mutants_killed": 3,
+        "mutants_survived": 3,
+        "mutation_score": 0.5
+      },
+      "utboost_test_patch": {
+        "exit_code": 128,
+        "proof_grade": "UNKNOWN",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/forms/models.py::__init__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 3,
+            "mutants_survived": 3,
+            "mutation_score": 0.5
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/forms/models.py::__init__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 3,
+            "mutants_survived": 3,
+            "mutation_score": 0.5
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/forms/models.py::__init__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 3,
+            "mutants_survived": 3,
+            "mutation_score": 0.5
+          }
+        }
+      },
+      "elapsed_sec": 51.98
+    },
+    {
+      "instance_id": "django__django-16595",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/db/migrations/operations/fields.py::migration_name_fragment",
+      "test_file": "tests/migrations/test_optimizer.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "utboost_test_patch": {
+        "exit_code": 128,
+        "proof_grade": "UNKNOWN",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/db/migrations/operations/fields.py::migration_name_fragment",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/db/migrations/operations/fields.py::migration_name_fragment",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/db/migrations/operations/fields.py::migration_name_fragment",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        }
+      },
+      "elapsed_sec": 42.28
+    },
+    {
+      "instance_id": "pydata__xarray-7393",
+      "repo": "pydata/xarray",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:xarray/core/indexing.py::__init__",
+      "test_file": "xarray/tests/test_indexes.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:xarray/core/indexing.py::__init__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:xarray/core/indexing.py::__init__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:xarray/core/indexing.py::__init__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        }
+      },
+      "elapsed_sec": 83.67
+    },
+    {
+      "instance_id": "sympy__sympy-17655",
+      "repo": "sympy/sympy",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:sympy/geometry/point.py::__mul__",
+      "test_file": "sympy/geometry/tests/test_point.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 3,
+        "mutants_killed": 2,
+        "mutants_survived": 1,
+        "mutation_score": 0.67
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "FAILED",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/geometry/point.py::__mul__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 3,
+            "mutants_killed": 2,
+            "mutants_survived": 1,
+            "mutation_score": 0.67
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/geometry/point.py::__mul__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 3,
+            "mutants_killed": 2,
+            "mutants_survived": 1,
+            "mutation_score": 0.67
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/geometry/point.py::__mul__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 3,
+            "mutants_killed": 2,
+            "mutants_survived": 1,
+            "mutation_score": 0.67
+          }
+        }
+      },
+      "elapsed_sec": 138.36
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-14623",
+      "repo": "matplotlib/matplotlib",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:lib/matplotlib/axes/_base.py::set_xlim",
+      "test_file": "lib/matplotlib/tests/test_axes.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 1,
+        "mutants_survived": 5,
+        "mutation_score": 0.17
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 1,
+        "mutants_survived": 5,
+        "mutation_score": 0.17
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:lib/matplotlib/axes/_base.py::set_xlim",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "FAILED",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:lib/matplotlib/axes/_base.py::set_xlim",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "BRONZE",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 0,
+            "mutants_survived": 6,
+            "mutation_score": 0.0
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:lib/matplotlib/axes/_base.py::set_xlim",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "FAILED",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        }
+      },
+      "elapsed_sec": 86.82
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-14894",
+      "repo": "scikit-learn/scikit-learn",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:sklearn/svm/base.py::_sparse_fit",
+      "test_file": "sklearn/svm/tests/test_svm.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 1,
+        "mutants_survived": 5,
+        "mutation_score": 0.17
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 2,
+        "mutants_survived": 4,
+        "mutation_score": 0.33
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sklearn/svm/base.py::_sparse_fit",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 1,
+            "mutants_survived": 5,
+            "mutation_score": 0.17
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sklearn/svm/base.py::_sparse_fit",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "BRONZE",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 0,
+            "mutants_survived": 6,
+            "mutation_score": 0.0
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sklearn/svm/base.py::_sparse_fit",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 3,
+            "mutants_survived": 3,
+            "mutation_score": 0.5
+          }
+        }
+      },
+      "elapsed_sec": 106.18
+    },
+    {
+      "instance_id": "django__django-12325",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/db/models/base.py::__new__",
+      "test_file": "tests/invalid_models_tests/test_models.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 6,
+        "mutants_killed": 4,
+        "mutants_survived": 2,
+        "mutation_score": 0.67
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 6,
+        "mutants_killed": 4,
+        "mutants_survived": 2,
+        "mutation_score": 0.67
+      },
+      "frontier_2026": {},
+      "elapsed_sec": 33.76
+    },
+    {
+      "instance_id": "pydata__xarray-4687",
+      "repo": "pydata/xarray",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:xarray/core/computation.py::dot",
+      "test_file": "xarray/tests/test_computation.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:xarray/core/computation.py::dot",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        }
+      },
+      "elapsed_sec": 70.37
+    },
+    {
+      "instance_id": "sympy__sympy-20154",
+      "repo": "sympy/sympy",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:sympy/utilities/iterables.py::partitions",
+      "test_file": "sympy/utilities/tests/test_iterables.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 5,
+        "mutants_survived": 1,
+        "mutation_score": 0.83
+      },
+      "utboost_test_patch": {
+        "exit_code": 128,
+        "proof_grade": "UNKNOWN",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/utilities/iterables.py::partitions",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 5,
+            "mutants_survived": 1,
+            "mutation_score": 0.83
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/utilities/iterables.py::partitions",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 5,
+            "mutants_survived": 1,
+            "mutation_score": 0.83
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/utilities/iterables.py::partitions",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 5,
+            "mutants_survived": 1,
+            "mutation_score": 0.83
+          }
+        }
+      },
+      "elapsed_sec": 114.47
+    },
+    {
+      "instance_id": "pydata__xarray-3305",
+      "repo": "pydata/xarray",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:xarray/core/dataset.py::quantile",
+      "test_file": "xarray/tests/test_dataarray.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 3,
+        "mutants_survived": 3,
+        "mutation_score": 0.5
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 3,
+        "mutants_survived": 3,
+        "mutation_score": 0.5
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:xarray/core/dataset.py::quantile",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 3,
+            "mutants_survived": 3,
+            "mutation_score": 0.5
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:xarray/core/dataset.py::quantile",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 3,
+            "mutants_survived": 3,
+            "mutation_score": 0.5
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:xarray/core/dataset.py::quantile",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 3,
+            "mutants_survived": 3,
+            "mutation_score": 0.5
+          }
+        }
+      },
+      "elapsed_sec": 203.15
+    },
+    {
+      "instance_id": "django__django-13401",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/db/models/fields/__init__.py::clone",
+      "test_file": "tests/model_fields/tests.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/db/models/fields/__init__.py::clone",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/db/models/fields/__init__.py::clone",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        }
+      },
+      "elapsed_sec": 38.95
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-14087",
+      "repo": "scikit-learn/scikit-learn",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:sklearn/linear_model/logistic.py::fit",
+      "test_file": "sklearn/linear_model/tests/test_logistic.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 2,
+        "mutants_survived": 4,
+        "mutation_score": 0.33
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 2,
+        "mutants_survived": 4,
+        "mutation_score": 0.33
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sklearn/linear_model/logistic.py::fit",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 2,
+            "mutants_survived": 4,
+            "mutation_score": 0.33
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sklearn/linear_model/logistic.py::fit",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 2,
+            "mutants_survived": 4,
+            "mutation_score": 0.33
+          }
+        }
+      },
+      "elapsed_sec": 85.36
+    },
+    {
+      "instance_id": "sympy__sympy-21847",
+      "repo": "sympy/sympy",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:sympy/polys/monomials.py::itermonomials",
+      "test_file": "sympy/polys/tests/test_monomials.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 5,
+        "mutants_survived": 1,
+        "mutation_score": 0.83
+      },
+      "utboost_test_patch": {
+        "exit_code": 128,
+        "proof_grade": "UNKNOWN",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/polys/monomials.py::itermonomials",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 5,
+            "mutants_survived": 1,
+            "mutation_score": 0.83
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/polys/monomials.py::itermonomials",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 5,
+            "mutants_survived": 1,
+            "mutation_score": 0.83
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/polys/monomials.py::itermonomials",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 5,
+            "mutants_survived": 1,
+            "mutation_score": 0.83
+          }
+        }
+      },
+      "elapsed_sec": 106.83
+    },
+    {
+      "instance_id": "django__django-14787",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/utils/decorators.py::_wrapper",
+      "test_file": "tests/decorators/tests.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "FAILED",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "execution_mode": "sequential",
+        "mutants_total": 1,
+        "mutants_killed": 1,
+        "mutants_survived": 0,
+        "mutation_score": 1.0
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/utils/decorators.py::_multi_decorate",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "FAILED",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/utils/decorators.py::_multi_decorate",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "FAILED",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/utils/decorators.py::_multi_decorate",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "FAILED",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        }
+      },
+      "elapsed_sec": 36.31
+    },
+    {
+      "instance_id": "sympy__sympy-16450",
+      "repo": "sympy/sympy",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:sympy/simplify/simplify.py::posify",
+      "test_file": "sympy/simplify/tests/test_simplify.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 5,
+        "mutants_survived": 1,
+        "mutation_score": 0.83
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "sequential",
+        "mutants_total": 6,
+        "mutants_killed": 5,
+        "mutants_survived": 1,
+        "mutation_score": 0.83
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/simplify/simplify.py::posify",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 5,
+            "mutants_survived": 1,
+            "mutation_score": 0.83
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/simplify/simplify.py::posify",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 5,
+            "mutants_survived": 1,
+            "mutation_score": 0.83
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/simplify/simplify.py::posify",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "sequential",
+            "mutants_total": 6,
+            "mutants_killed": 5,
+            "mutants_survived": 1,
+            "mutation_score": 0.83
+          }
+        }
+      },
+      "elapsed_sec": 408.28
+    },
+    {
+      "instance_id": "django__django-16116",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/core/management/commands/makemigrations.py::add_arguments",
+      "test_file": "tests/migrations/test_commands.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 6,
+        "mutants_killed": 6,
+        "mutants_survived": 0,
+        "mutation_score": 1.0
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 6,
+        "mutants_killed": 6,
+        "mutants_survived": 0,
+        "mutation_score": 1.0
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/core/management/commands/makemigrations.py::add_arguments",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/core/management/commands/makemigrations.py::add_arguments",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": false,
+          "is_false_positive_patch": true,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/core/management/commands/makemigrations.py::add_arguments",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "TITANIUM",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 6,
+            "mutants_killed": 6,
+            "mutants_survived": 0,
+            "mutation_score": 1.0
+          }
+        }
+      },
+      "elapsed_sec": 111.53
+    },
+    {
+      "instance_id": "django__django-16139",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/contrib/auth/forms.py::__init__",
+      "test_file": "tests/auth_tests/test_forms.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/contrib/auth/forms.py::__init__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/contrib/auth/forms.py::__init__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/contrib/auth/forms.py::__init__",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        }
+      },
+      "elapsed_sec": 43.69
+    },
+    {
+      "instance_id": "django__django-11133",
+      "repo": "django/django",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:django/http/response.py::make_bytes",
+      "test_file": "tests/httpwrappers/tests.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 5,
+        "mutants_killed": 4,
+        "mutants_survived": 1,
+        "mutation_score": 0.8
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "execution_mode": "parallel_sandbox",
+        "mutants_total": 5,
+        "mutants_killed": 4,
+        "mutants_survived": 1,
+        "mutation_score": 0.8
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/http/response.py::make_bytes",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 5,
+            "mutants_killed": 4,
+            "mutants_survived": 1,
+            "mutation_score": 0.8
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/http/response.py::make_bytes",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 5,
+            "mutants_killed": 4,
+            "mutants_survived": 1,
+            "mutation_score": 0.8
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:django/http/response.py::make_bytes",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "SILVER",
+            "execution_mode": "parallel_sandbox",
+            "mutants_total": 5,
+            "mutants_killed": 4,
+            "mutants_survived": 1,
+            "mutation_score": 0.8
+          }
+        }
+      },
+      "elapsed_sec": 54.41
+    },
+    {
+      "instance_id": "django__django-13809",
+      "repo": "django/django",
+      "skipped": true,
+      "reason": "Command '['docker', 'exec', '2e693436de5dceb0844412d19a5c97a229e66653339eb5feeb0b62da8f7771eb', 'bash', '-lc', 'export PATH=\"/opt/miniconda3/envs/testbed/bin:/opt/conda/envs/testbed/bin:$PATH\"; export"
+    },
+    {
+      "instance_id": "sympy__sympy-14531",
+      "repo": "sympy/sympy",
+      "skipped": false,
+      "utboost_augmented": true,
+      "target_id": "FUNC:sympy/printing/str.py::_print_Or",
+      "test_file": "sympy/printing/tests/test_python.py",
+      "original_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "utboost_test_patch": {
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "execution_mode": null,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score": null
+      },
+      "frontier_2026": {
+        "claude-4-6-opus": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/printing/str.py::_print_Or",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gpt-5-2-codex": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/printing/str.py::_print_Or",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        },
+        "gemini-3-pro-high": {
+          "resolved_original_swebench": true,
+          "utboost_hidden_oracle_pass": true,
+          "is_false_positive_patch": false,
+          "pr_gate_exit": 0,
+          "pr_gate_errors": 0,
+          "target_id": "FUNC:sympy/core/containers.py::_sorted_args",
+          "mutation_on_orig_tests": {
+            "exit_code": 0,
+            "proof_grade": "NONE",
+            "execution_mode": null,
+            "mutants_total": 0,
+            "mutants_killed": 0,
+            "mutants_survived": 0,
+            "mutation_score": null
+          }
+        }
+      },
+      "elapsed_sec": 89.7
+    }
+  ]
+}
