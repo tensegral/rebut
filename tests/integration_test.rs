@@ -6813,6 +6813,7 @@ def test_calc_discount():
 def test_calc_tax():
     assert calc_tax(-10) == 0
     assert calc_tax(0) == 0
+    assert calc_tax(15) == 1
     assert calc_tax(100) == 10
 "#;
     fs::write(root.join("tests/test_pricing.py"), test_v1).unwrap();
@@ -6941,6 +6942,7 @@ def test_calc_discount():
 def test_calc_tax():
     assert calc_tax(-10) == 0
     assert calc_tax(0) == 0
+    assert calc_tax(15) == 1
     assert calc_tax(100) == 10
 "#;
     let pre_edit_shared = serde_json::json!({

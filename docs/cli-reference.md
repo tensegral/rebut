@@ -2,7 +2,7 @@
 
 `rebut` is a single 9-language Rust binary that detects tampered tests, runs diff-scoped `CodeGuard` static checks, and runs opt-in AST mutation testing on changed functions in a temporary workspace copy with fail-closed env allowlisting (OS-level isolation planned for `v1.1`; `$0` LLM cost).
 
-Commands are organized into **Core Verification Commands** (`init`, `pr-gate`, `check-code`, `verify-proof`, `hook`, `mcp`, `doctor`) and **Advanced / Opt-In Agent Workflows** (`spec`, `skill`, `blueprint`, `scan`, `refresh`, `context`, `test`, `arena`, `audit`, `explain-attention`, `impact`, `triage`, `sleep`, `memory`).
+Commands are organized into **4 Front-Door Porcelain Commands** (`verify`, `context`, `doctor`, `init` — shown by `rebut --help`) and **Plumbing / Enterprise Commands** (`pr-gate`, `verify-proof`, `check-code`, `hook`, `mcp`, `spec`, `audit`, `test`, `impact`, `skill`, `blueprint`, `scan`, `refresh`, `arena`, `explain-attention`, `triage`, `sleep`, `memory` — hidden from short `--help` for zero cognitive clutter while remaining 100% callable).
 
 **Global Flags & Common Aliases:**
 - `-v` / `--verbose`: emit verbose diagnostic logs to `stderr`.
@@ -11,7 +11,20 @@ Commands are organized into **Core Verification Commands** (`init`, `pr-gate`, `
 
 ---
 
-## Core Verification Commands
+## Front-Door Porcelain Commands
+
+### 0. Zero-Config Working-Tree Verification (`rebut verify`)
+Runs anti-tamper, hunk-scoped `CodeGuard`, hunk-only AI-bug AST mutation (`±2` lines around changed hunks, including pure deletions), lazy Counterexample Witness (Tier-A pure Python runtime counterexamples + Tier-B polyglot boundary gap hints), and read-only batched 2-hop cross-module caller impact tests inside **one hoisted shared sandbox**.
+
+```bash
+rebut verify                                   # 0 flags: diffs live working tree vs HEAD (compact 5-12 line output)
+rebut verify --base main                       # diffs working tree vs merge-base(main, HEAD)
+rebut verify --fast                            # <50ms Layer-1 only (anti-tamper + hunk CodeGuard)
+rebut verify --max-targets 8 --max-mutants 8 --path . --json
+```
+
+- **Exit codes:** `0` (PASS), `1` (REJECT: test tamper, CodeGuard error, surviving mutant, or `CROSS_MODULE_REGRESSION`), `2` (git/config/sandbox error).
+- **Role Firewall:** Enforces `check_proof_certification_role` uniformly across CLI (`rebut verify`), MCP (`rebut_verify`), and Bash hooks (blocking `coder`, `worker`, `architect`, `planner`, `verifier_blind`).
 
 ### 1. Initialization & Configuration (`rebut init`)
 Creates or validates `rebut.toml`, syncs the skill graph, and optionally installs lifecycle hooks (`--hooks claude|cursor|git|all|none`, default `all`) and the GitHub Actions workflow (`--ci`).
@@ -48,7 +61,7 @@ Runs diff-scoped static checks on production code (`check-code`) or full PR veri
 ```bash
 rebut check-code --files "src/pricing.py" --path . [--strict] --json
 rebut check-code --base main [--head HEAD] --path . [--strict] --json
-rebut pr-gate --base main [--head HEAD] [--mutate-paths "src/auth/**"] [--max-targets 10] [--max-mutants 8] [--mutation-budget-secs 180] [--require-tests] [--out-json report.json] [--out-markdown summary.md] [--github-annotations] --path . --json
+rebut pr-gate --base main [--head HEAD] [--mutate-paths "src/auth/**"] [--hunk-only] [--max-targets 10] [--max-mutants 8] [--mutation-budget-secs 180] [--require-tests] [--out-json report.json] [--out-markdown summary.md] [--github-annotations] --path . --json
 ```
 
 **Exit Code Contract (`pr-gate` / standalone CI):**
@@ -80,7 +93,8 @@ Installs and runs PreToolUse/PostToolUse/Stop/pre-commit hooks and exposes Rebut
 rebut hook install [--target all] --path . [--json]
 rebut hook run --event pre-tool [--payload "<json>"] --path .   # events: pre-tool | post-tool | stop | pre-commit (reads stdin if --payload omitted)
 rebut hook reset-session --path . --json
-rebut mcp serve --path .
+rebut mcp serve --path .          # advertises 3 default front-door tools (rebut_verify, rebut_scoped_context, rebut_doctor)
+rebut mcp serve --full --path .   # advertises all 13 tools (including Spec, Skill, Test Graph, Audit)
 ```
 
 ---

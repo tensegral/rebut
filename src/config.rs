@@ -1500,6 +1500,12 @@ impl SessionState {
         rebut_dot_dir(repo_path).join(Self::state_filename())
     }
 
+    /// Returns `true` only when a session state file for this seat already exists on disk
+    /// (ensuring clean CI checkouts with tracked `.rebut/axioms.md` remain 0-byte read-only).
+    pub fn exists_on_disk(repo_path: &Path) -> bool {
+        Self::state_path(repo_path).is_file()
+    }
+
     pub fn load(repo_path: &Path) -> Self {
         let p = Self::state_path(repo_path);
         if p.symlink_metadata().is_err() {

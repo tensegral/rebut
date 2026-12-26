@@ -458,7 +458,7 @@ pub(crate) fn build_python_runner_env(
     }
 }
 
-fn apply_python_env(cmd: &mut Command, py_env: &PythonRunnerEnv) {
+pub(crate) fn apply_python_env(cmd: &mut Command, py_env: &PythonRunnerEnv) {
     cmd.env("PYTHONPATH", &py_env.pythonpath)
         .env("PYTHONDONTWRITEBYTECODE", "1");
     for (k, v) in &py_env.extra_envs {
@@ -2084,7 +2084,7 @@ fn split_shell_like_args(raw: &str) -> Vec<String> {
     tokens
 }
 
-fn resolve_python_bin(run_root: &Path, config_root: &Path) -> String {
+pub(crate) fn resolve_python_bin(run_root: &Path, config_root: &Path) -> String {
     for base in [run_root, config_root] {
         let venv_candidates = [
             base.join(".venv").join("Scripts").join("python.exe"),
@@ -2360,6 +2360,377 @@ pub(crate) fn is_vitest_runner_for_test_target(run_root: &Path, test_target: &st
     let is_ts = matches!(ext.as_str(), "ts" | "tsx" | "jsx" | "mts" | "cts");
     build_js_ts_runner_plan(run_root, &safe_file_rel, selector_part, is_ts)
         .is_some_and(|p| p.runner_name == "vitest")
+}
+
+/// Result of `run_batched_impact_tests`, distinguishing true single-process batched runs from
+/// sequential per-file executions so callers never re-run already-isolated failures twice.
+pub(crate) enum BatchedImpactOutcome {
+    Batched {
+        passed: bool,
+        exit_code: i32,
+        output: String,
+    },
+    Sequential(Vec<(String, bool, i32, String, u64)>),
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_sequential_impact_files(
+    run_root: &Path,
+    config_root: &Path,
+    lang: &str,
+    safe_files: &[String],
+    runners_cfg: &RunnersConfig,
+    eff_timeout: u64,
+    sandbox: Option<&MutationSandbox>,
+) -> BatchedImpactOutcome {
+    let started = std::time::Instant::now();
+    let mut out: Vec<(String, bool, i32, String, u64)> = Vec::with_capacity(safe_files.len());
+    // Deduplicate identical Rust `--lib` / `--bin` invocations within the same crate so editing
+    // multiple `.rs` files never runs `cargo test --lib` 5x redundantly!
+    type RustPlanCache =
+        std::collections::HashMap<(PathBuf, Vec<String>), (bool, i32, String, u64)>;
+    let mut rust_plan_cache: RustPlanCache = RustPlanCache::new();
+
+    for tf in safe_files {
+        if lang == "rust" && !has_custom_runner_for_test_target(runners_cfg, tf) {
+            let plan = build_rust_cargo_test_plan(run_root, tf, "");
+            if plan.selector.is_none()
+                && !plan.target_args.is_empty()
+                && plan.target_args[0] != "--test"
+            {
+                let key = (plan.manifest_dir.clone(), plan.target_args.clone());
+                if let Some((ok, code, msg, _)) = rust_plan_cache.get(&key) {
+                    out.push((tf.clone(), *ok, *code, msg.clone(), 0));
+                    continue;
+                }
+                let rem = eff_timeout.saturating_sub(started.elapsed().as_millis() as u64);
+                if rem == 0 {
+                    out.push((
+                        tf.clone(),
+                        false,
+                        124,
+                        format!("Impact test budget exhausted ({}ms)", eff_timeout),
+                        0,
+                    ));
+                    continue;
+                }
+                let t0 = std::time::Instant::now();
+                let (ok, code, msg) = run_test_runner_with_phase(
+                    run_root,
+                    config_root,
+                    tf,
+                    None,
+                    runners_cfg,
+                    Some(rem),
+                    RunnerPhase::Baseline,
+                    sandbox,
+                );
+                let dur = t0.elapsed().as_millis() as u64;
+                rust_plan_cache.insert(key, (ok, code, msg.clone(), dur));
+                out.push((tf.clone(), ok, code, msg, dur));
+                continue;
+            }
+        }
+
+        let rem = eff_timeout.saturating_sub(started.elapsed().as_millis() as u64);
+        if rem == 0 {
+            out.push((
+                tf.clone(),
+                false,
+                124,
+                format!("Impact test budget exhausted ({}ms)", eff_timeout),
+                0,
+            ));
+            continue;
+        }
+        let t0 = std::time::Instant::now();
+        let (ok, code, msg) = run_test_runner_with_phase(
+            run_root,
+            config_root,
+            tf,
+            None,
+            runners_cfg,
+            Some(rem),
+            RunnerPhase::Baseline,
+            sandbox,
+        );
+        let dur = t0.elapsed().as_millis() as u64;
+        out.push((tf.clone(), ok, code, msg, dur));
+    }
+    BatchedImpactOutcome::Sequential(out)
+}
+
+/// Executes up to N sibling/caller impact test files in a single batched process per language
+/// inside the hoisted `MutationSandbox` (`pytest -- t1 t2`, `node --test t1 t2`,
+/// `vitest run t1 t2`, `jest --runTestsByPath t1 t2`, `cargo test --quiet --test a --test b`),
+/// falling back cleanly to deduplicated sequential runs when needed.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_batched_impact_tests(
+    run_root: &Path,
+    config_root: &Path,
+    lang: &str,
+    test_files: &[String],
+    runners_cfg: &RunnersConfig,
+    timeout_ms: u64,
+    sandbox: Option<&MutationSandbox>,
+) -> BatchedImpactOutcome {
+    let safe_files: Vec<String> = test_files
+        .iter()
+        .filter_map(|tf| sanitize_repo_relative_path(run_root, tf))
+        .collect();
+    if safe_files.is_empty() {
+        return BatchedImpactOutcome::Batched {
+            passed: true,
+            exit_code: 0,
+            output: String::new(),
+        };
+    }
+
+    let first_ext = Path::new(&safe_files[0])
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let eff_timeout = if lang == "rust"
+        && !has_custom_runner_for_test_target(runners_cfg, &safe_files[0])
+        && !resolve_rust_mut_target_dir(config_root, None)
+            .join("debug")
+            .exists()
+    {
+        timeout_ms.max(MIN_CARGO_WARMUP_TIMEOUT_MS)
+    } else {
+        timeout_ms
+    };
+
+    if safe_files.len() == 1 || custom_runner_for_ext(runners_cfg, &first_ext).is_some() {
+        return run_sequential_impact_files(
+            run_root,
+            config_root,
+            lang,
+            &safe_files,
+            runners_cfg,
+            eff_timeout,
+            sandbox,
+        );
+    }
+
+    match lang {
+        "python" if !run_root.join("tests").join("runtests.py").is_file() => {
+            let py_bin = resolve_python_bin(run_root, config_root);
+            let py_env = build_python_runner_env(run_root, config_root, true, sandbox);
+            let run_pytest = |noconftest: bool| -> (bool, i32, String) {
+                let mut args: Vec<String> = vec![
+                    "-B".to_string(),
+                    "-m".to_string(),
+                    "pytest".to_string(),
+                    "-q".to_string(),
+                    "-p".to_string(),
+                    "no:cacheprovider".to_string(),
+                ];
+                if noconftest {
+                    args.push("--noconftest".to_string());
+                }
+                args.push("--".to_string());
+                args.extend(safe_files.iter().cloned());
+                let mut cmd = Command::new(&py_bin);
+                prep_runner_cmd(&mut cmd, runners_cfg);
+                cmd.args(&args).current_dir(run_root);
+                apply_python_env(&mut cmd, &py_env);
+                run_cmd_with_timeout(&mut cmd, eff_timeout)
+            };
+            let first = run_pytest(false);
+            let (passed, exit_code, output) =
+                if !first.0 && first.2.contains("PluginValidationError") {
+                    run_pytest(true)
+                } else {
+                    first
+                };
+            BatchedImpactOutcome::Batched {
+                passed,
+                exit_code,
+                output,
+            }
+        }
+        "javascript" | "typescript" => {
+            let plans: Vec<Option<NodeRunnerPlan>> = safe_files
+                .iter()
+                .map(|tf| {
+                    let ext = Path::new(tf)
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let is_ts = matches!(ext.as_str(), "ts" | "tsx" | "jsx" | "mts" | "cts");
+                    build_js_ts_runner_plan(run_root, tf, "", is_ts)
+                })
+                .collect();
+
+            // Batch vitest/jest when all files share the same local runner & cwd
+            if let Some(Some(p0)) = plans.first()
+                && matches!(p0.runner_name, "vitest" | "jest")
+                && plans.iter().all(|p| {
+                    p.as_ref().is_some_and(|pl| {
+                        pl.runner_name == p0.runner_name && pl.cwd == p0.cwd && pl.bin == p0.bin
+                    })
+                })
+            {
+                let mut args = if p0.runner_name == "vitest" {
+                    vec!["run".to_string()]
+                } else {
+                    vec!["--runInBand".to_string(), "--runTestsByPath".to_string()]
+                };
+                for p in plans.iter().flatten() {
+                    if let Some(last) = p.args.last() {
+                        args.push(last.clone());
+                    }
+                }
+                let mut cmd = build_resolved_command(&p0.bin.to_string_lossy(), &args);
+                prep_runner_cmd(&mut cmd, runners_cfg);
+                cmd.current_dir(&p0.cwd);
+                let (passed, exit_code, output) = run_cmd_with_timeout(&mut cmd, eff_timeout);
+                return BatchedImpactOutcome::Batched {
+                    passed,
+                    exit_code,
+                    output,
+                };
+            }
+
+            let all_node_test = plans.iter().all(Option::is_none)
+                && safe_files.iter().all(|tf| {
+                    fs::read_to_string(run_root.join(tf))
+                        .map(|t| t.contains("node:test"))
+                        .unwrap_or(false)
+                });
+            if all_node_test {
+                let mut cmd = Command::new("node");
+                prep_runner_cmd(&mut cmd, runners_cfg);
+                cmd.arg("--test").args(&safe_files).current_dir(run_root);
+                let (passed, exit_code, output) = run_cmd_with_timeout(&mut cmd, eff_timeout);
+                return BatchedImpactOutcome::Batched {
+                    passed,
+                    exit_code,
+                    output,
+                };
+            }
+
+            run_sequential_impact_files(
+                run_root,
+                config_root,
+                lang,
+                &safe_files,
+                runners_cfg,
+                eff_timeout,
+                sandbox,
+            )
+        }
+        "rust" => {
+            let plans: Vec<RustCargoTestPlan> = safe_files
+                .iter()
+                .map(|tf| build_rust_cargo_test_plan(run_root, tf, ""))
+                .collect();
+            let same_manifest = plans
+                .first()
+                .map(|p0| plans.iter().all(|p| p.manifest_dir == p0.manifest_dir))
+                .unwrap_or(false);
+            let all_explicit_integration = plans
+                .iter()
+                .all(|p| p.target_args.len() == 2 && p.target_args[0] == "--test");
+            if same_manifest && all_explicit_integration {
+                let use_isolated_target = !same_canonical_dir(run_root, config_root);
+                if use_isolated_target
+                    && let Err(err) = ensure_sandbox_cargo_paths_rewritten(run_root, config_root)
+                {
+                    return BatchedImpactOutcome::Batched {
+                        passed: false,
+                        exit_code: crate::mutation_gate::process::SPAWN_ERROR_EXIT_CODE,
+                        output: err,
+                    };
+                }
+                let mut c_args: Vec<String> = vec!["test".to_string(), "--quiet".to_string()];
+                if let Some(pkg) = plans[0].package_name.as_deref() {
+                    c_args.push("-p".to_string());
+                    c_args.push(pkg.to_string());
+                }
+                let mut seen_targets: HashSet<&str> = HashSet::new();
+                for p in &plans {
+                    let tname = p.target_args[1].as_str();
+                    if seen_targets.insert(tname) {
+                        c_args.push("--test".to_string());
+                        c_args.push(tname.to_string());
+                    }
+                }
+                let mut cmd = build_resolved_command("cargo", &c_args);
+                prep_runner_cmd(&mut cmd, runners_cfg);
+                if std::env::var_os("CARGO_BUILD_JOBS").is_none() {
+                    cmd.env("CARGO_BUILD_JOBS", "4");
+                }
+                cmd.current_dir(&plans[0].cwd);
+                let _cargo_lock = if use_isolated_target {
+                    let mut_target = resolve_rust_mut_target_dir(config_root, None);
+                    let lock_path = resolve_rust_mut_target_lock_path(config_root, &mut_target);
+                    if let Err(e) = fs::create_dir_all(&mut_target) {
+                        return BatchedImpactOutcome::Batched {
+                            passed: false,
+                            exit_code: crate::mutation_gate::process::SPAWN_ERROR_EXIT_CODE,
+                            output: format!(
+                                "Failed to create Cargo mutation target dir '{}': {}",
+                                mut_target.display(),
+                                e
+                            ),
+                        };
+                    }
+                    let cargo_lock_timeout_ms =
+                        runners_cfg.max_timeout_ms.max(MIN_CARGO_WARMUP_TIMEOUT_MS);
+                    let guard = match FileLockGuard::try_acquire_at_path_with_stale(
+                        lock_path,
+                        std::time::Duration::from_millis(cargo_lock_timeout_ms),
+                        std::time::Duration::from_secs(600),
+                    ) {
+                        Ok(g) => g,
+                        Err(err) => {
+                            return BatchedImpactOutcome::Batched {
+                                passed: false,
+                                exit_code: crate::mutation_gate::process::SPAWN_ERROR_EXIT_CODE,
+                                output: format!("Failed to acquire Cargo mutation target lock: {}", err),
+                            };
+                        }
+                    };
+                    if mut_target.join("debug").exists() {
+                        ensure_sandbox_rs_mtimes_refreshed_once(run_root, config_root);
+                    }
+                    cmd.env("CARGO_TARGET_DIR", &mut_target);
+                    Some(guard)
+                } else {
+                    None
+                };
+                let (passed, exit_code, output) = run_cmd_with_timeout(&mut cmd, eff_timeout);
+                return BatchedImpactOutcome::Batched {
+                    passed,
+                    exit_code,
+                    output,
+                };
+            }
+
+            run_sequential_impact_files(
+                run_root,
+                config_root,
+                lang,
+                &safe_files,
+                runners_cfg,
+                eff_timeout,
+                sandbox,
+            )
+        }
+        _ => run_sequential_impact_files(
+            run_root,
+            config_root,
+            lang,
+            &safe_files,
+            runners_cfg,
+            eff_timeout,
+            sandbox,
+        ),
+    }
 }
 
 /// Phase- and sandbox-aware test runner entrypoint.

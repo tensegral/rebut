@@ -444,8 +444,28 @@ pub(crate) fn run_runtime_entry_trap_probe_with_sandbox(
         .saturating_mul(runners_cfg.timeout_multiplier)
         .clamp(min_timeout_ms, runners_cfg.max_timeout_ms);
 
+    struct SandboxRestoreGuard<'a> {
+        sb: &'a MutationSandbox,
+        rel: &'a str,
+        orig: &'a str,
+        armed: bool,
+    }
+    impl Drop for SandboxRestoreGuard<'_> {
+        fn drop(&mut self) {
+            if self.armed {
+                let _ = self.sb.restore_rel(self.rel, self.orig);
+            }
+        }
+    }
+
     let (probe_passed, probe_code, probe_output) = if let Some(sb) = sandbox {
         sb.overwrite_rel(resolved_source, &probe_source)?;
+        let mut restore_guard = SandboxRestoreGuard {
+            sb,
+            rel: resolved_source,
+            orig: src_content,
+            armed: true,
+        };
         let res = run_test_runner_with_phase(
             sb.path(),
             repo_path,
@@ -457,6 +477,7 @@ pub(crate) fn run_runtime_entry_trap_probe_with_sandbox(
             Some(sb),
         );
         sb.restore_rel(resolved_source, src_content)?;
+        restore_guard.armed = false;
         res
     } else {
         let abs_src = repo_path.join(resolved_source);

@@ -1,10 +1,70 @@
 pub(crate) mod classify;
+pub(crate) mod impact;
 pub(crate) mod operators;
 pub(crate) mod probe;
 pub(crate) mod process;
 pub(crate) mod runners;
 pub(crate) mod sandbox;
 pub(crate) mod schemata;
+pub(crate) mod witness;
+
+#[derive(Default)]
+pub(crate) struct VerifyProofOptions<'a> {
+    pub(crate) read_only: bool,
+    pub(crate) jobs_override: Option<usize>,
+    pub(crate) allowed_lines: Option<&'a HashSet<usize>>,
+    pub(crate) enable_witness: bool,
+    pub(crate) shared_sandbox: Option<&'a MutationSandbox>,
+    /// Optional pre-hoisted extra worker sandboxes reused across targets in `rebut verify`
+    /// so parallel Tier-1 runs never re-clone the full repository per changed function.
+    pub(crate) shared_worker_pool: Option<&'a [MutationSandbox]>,
+    pub(crate) cached_baseline_ms: Option<u64>,
+}
+
+fn is_control_flow_header_line(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with("if ")
+        || t.starts_with("if(")
+        || t.starts_with("elif ")
+        || t.starts_with("else if ")
+        || t.starts_with("else if(")
+        || t.starts_with("while ")
+        || t.starts_with("while(")
+        || t.starts_with("for ")
+        || t.starts_with("for(")
+        || t.starts_with("match ")
+}
+
+fn expand_hunk_lines(
+    allowed_lines: Option<&HashSet<usize>>,
+    src: &str,
+    start_line: usize,
+    end_line: usize,
+) -> Option<HashSet<usize>> {
+    let raw = allowed_lines?;
+    if raw.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = src.lines().collect();
+    // Clamp strictly to the changed hunk lines inside `start_line..=end_line` (pure-deletion
+    // hunks already include their `±1` anchor lines from `git_diff.rs`), and include ONLY an
+    // immediately preceding control-flow header line (`if`/`elif`/`while`/`for`/`match`) so
+    // editing a branch body still verifies its guard without bleeding onto untouched sibling
+    // statements in large OSS constructors/functions!
+    let mut clamped: HashSet<usize> = HashSet::new();
+    for &ln in raw {
+        if ln >= start_line && ln <= end_line {
+            clamped.insert(ln);
+            if ln > start_line
+                && let Some(prev) = lines.get(ln - 2)
+                && is_control_flow_header_line(prev)
+            {
+                clamped.insert(ln - 1);
+            }
+        }
+    }
+    Some(clamped)
+}
 
 pub use classify::{has_real_test_execution_failure, is_compile_error_output};
 pub use probe::{
@@ -164,16 +224,21 @@ pub(crate) fn build_verify_proof_consolidated_verdict(
             } else {
                 "error"
             };
-            items.push(VerdictItem {
-                code: "MUTANT_SURVIVED".to_string(),
-                severity: sev.to_string(),
-                location: format!("{}:{}", result.target_id, d.line),
-                action: format!(
+            let action = if let Some(ref w) = d.counterexample_witness {
+                w.to_compact_action(d.line)
+            } else {
+                format!(
                     "Kill surviving {} mutant (`{}` -> `{}`).",
                     d.mutation,
                     d.original_code.trim(),
                     d.mutated_code.trim()
-                ),
+                )
+            };
+            items.push(VerdictItem {
+                code: "MUTANT_SURVIVED".to_string(),
+                severity: sev.to_string(),
+                location: format!("{}:{}", result.target_id, d.line),
+                action,
             });
         }
     }
@@ -234,6 +299,7 @@ fn verify_proof_error(
 #[derive(Default)]
 struct MutantEvalAccumulator {
     details: Vec<MutantEvalDetail>,
+    surviving_sources: HashMap<usize, String>,
     killed: usize,
     survived: usize,
     infra_timeouts: usize,
@@ -274,6 +340,8 @@ impl MutantEvalAccumulator {
             MutantOutcomeKind::Survived => {
                 self.survived += 1;
                 self.viable_count += 1;
+                self.surviving_sources
+                    .insert(self.runs_executed, spec.mutated_source.clone());
             }
             MutantOutcomeKind::Killed => {
                 self.killed += 1;
@@ -304,6 +372,7 @@ impl MutantEvalAccumulator {
             duration_ms: Some(duration_ms),
             output_snippet,
             command: Some(test_target.to_string()),
+            counterexample_witness: None,
         });
     }
 }
@@ -459,6 +528,28 @@ impl MicroMutationGate {
         )
     }
 
+    /// Hunk-filtered variant restricting AST mutant candidates to `allowed_lines` BEFORE round-robin
+    /// selection so mutation budgets concentrate on modified diff hunks.
+    pub(crate) fn collect_mutants_for_target_with_hunk_lines(
+        source_code: &str,
+        rel_path: Option<&str>,
+        lang: Option<&str>,
+        start_line: usize,
+        end_line: usize,
+        max_mutants: usize,
+        allowed_lines: Option<&HashSet<usize>>,
+    ) -> Vec<MutantSpec> {
+        operators::collect_mutants_for_target_with_lines(
+            source_code,
+            rel_path,
+            lang,
+            start_line,
+            end_line,
+            max_mutants,
+            allowed_lines,
+        )
+    }
+
     pub fn evaluate_mutations(
         repo_path: &Path,
         target_id: &str,
@@ -502,6 +593,9 @@ impl MicroMutationGate {
             false,
             None,
             true,
+            None,
+            false,
+            None,
         )
     }
 
@@ -509,6 +603,7 @@ impl MicroMutationGate {
     fn finalize_mutation_gate_result(
         repo_path: &Path,
         target_id: &str,
+        safe_source_rel: &str,
         test_target: &str,
         lang: &str,
         original_code: &str,
@@ -518,10 +613,14 @@ impl MicroMutationGate {
         execution_mode: &'static str,
         baseline_ms: u64,
         mutant_timeout_ms: u64,
+        sandbox: Option<&MutationSandbox>,
+        runners_cfg: &RunnersConfig,
+        enable_witness: bool,
         acc: MutantEvalAccumulator,
     ) -> MutationGateResult {
         let MutantEvalAccumulator {
-            details,
+            mut details,
+            surviving_sources,
             killed,
             survived,
             infra_timeouts,
@@ -530,6 +629,21 @@ impl MicroMutationGate {
             first_stillborn_snippet,
             ..
         } = acc;
+
+        if enable_witness && survived > 0 {
+            witness::enrich_surviving_mutants(
+                repo_path,
+                sandbox,
+                runners_cfg,
+                safe_source_rel,
+                lang,
+                original_code,
+                matched_fn,
+                test_target,
+                &mut details,
+                &surviving_sources,
+            );
+        }
 
         if stillborn > 0 && valid_total == 0 {
             let snippet_note = first_stillborn_snippet
@@ -677,6 +791,7 @@ impl MicroMutationGate {
         read_only: bool,
         runners_cfg: &RunnersConfig,
         sb_tier: Option<String>,
+        enable_witness: bool,
     ) -> RustSchemataOutcome {
         let Some(plan) = schemata::build_rust_function_schemata(
             original_code,
@@ -719,7 +834,15 @@ impl MicroMutationGate {
             Err(
                 runners::RustSchemataCompileFailure::CompileTimeout(err)
                 | runners::RustSchemataCompileFailure::InfraError(err),
-            ) => return RustSchemataOutcome::FatalError(err),
+            ) => {
+                if let Err(r_err) = restore_res {
+                    return RustSchemataOutcome::FatalError(format!(
+                        "SANDBOX_RESTORE_ERROR (fail-closed): {} (during compile failure: {})",
+                        r_err, err
+                    ));
+                }
+                return RustSchemataOutcome::FatalError(err);
+            }
             Err(
                 runners::RustSchemataCompileFailure::CompileFailed(err)
                 | runners::RustSchemataCompileFailure::AmbiguousOrMissingExecutable(err),
@@ -833,6 +956,7 @@ impl MicroMutationGate {
         let result = Self::finalize_mutation_gate_result(
             repo_path,
             target_id,
+            safe_source_rel,
             test_target,
             "rust",
             original_code,
@@ -842,6 +966,9 @@ impl MicroMutationGate {
             "rust_schemata",
             bin_baseline_ms,
             bin_timeout_ms,
+            Some(sb),
+            runners_cfg,
+            enable_witness,
             acc,
         );
         RustSchemataOutcome::Completed {
@@ -865,6 +992,9 @@ impl MicroMutationGate {
         read_only: bool,
         jobs_override: Option<usize>,
         allow_rust_schemata: bool,
+        allowed_lines: Option<&HashSet<usize>>,
+        enable_witness: bool,
+        shared_worker_pool: Option<&[MutationSandbox]>,
     ) -> MutationGateResult {
         let Some(safe_source_rel) = sanitize_repo_relative_path(repo_path, source_file) else {
             return MutationGateResult {
@@ -985,15 +1115,17 @@ impl MicroMutationGate {
             .extension()
             .and_then(|s| s.to_str())
             .and_then(detect_language_for_ext);
+        let expanded_hunk = expand_hunk_lines(allowed_lines, &original_code, start_line, end_line);
         let effective_max = max_mutants.max(1);
         let max_total_runs = effective_max.saturating_mul(2);
-        let specs = Self::collect_mutants_for_target_with_context(
+        let specs = Self::collect_mutants_for_target_with_hunk_lines(
             &original_code,
             Some(&safe_source_rel),
             src_lang,
             start_line,
             end_line,
             effective_max,
+            expanded_hunk.as_ref(),
         );
 
         let raw_tf = test_target.split("::").next().unwrap_or(test_target);
@@ -1006,6 +1138,22 @@ impl MicroMutationGate {
 
         if specs.is_empty() {
             if has_assertions {
+                if expanded_hunk.is_some() && entry_trap_passed {
+                    return MutationGateResult {
+                        status: "passed".to_string(),
+                        mutation_gate_status: "hunk_no_mutants".to_string(),
+                        mutants_total: 0,
+                        mutants_killed: 0,
+                        mutants_survived: 0,
+                        mutation_score: None,
+                        proof_grade: "NO_MUTANTS".to_string(),
+                        message: "HUNK_NO_MUTABLE_OPS: Changed hunk contains 0 mutatable AST operators; real assertions and invocation/entry-trap confirmed.".to_string(),
+                        details: Vec::new(),
+                        causal_reflexion: None,
+                        sandbox_tier: sb_tier,
+                        execution_mode: None,
+                    };
+                }
                 let risk_tier = crate::blueprint::assess_file_risk_tier(
                     repo_path,
                     &safe_source_rel,
@@ -1141,6 +1289,7 @@ impl MicroMutationGate {
                 read_only,
                 &cfg.runners,
                 sb_tier.clone(),
+                enable_witness,
             ) {
                 RustSchemataOutcome::Completed { result, .. } => return *result,
                 RustSchemataOutcome::FatalError(err) => {
@@ -1251,40 +1400,46 @@ impl MicroMutationGate {
             && queue.len() > 1;
         if can_parallel_tier1 && let Some(primary_sb) = active_sandbox {
             let target_pool = effective_jobs.min(effective_max).min(queue.len());
-            let mut extra_sandboxes: Vec<MutationSandbox> =
-                Vec::with_capacity(target_pool.saturating_sub(1));
-            for _ in 1..target_pool {
-                let t_clone = Instant::now();
-                match MutationSandbox::create(repo_path) {
-                    Ok(sb) => {
-                        let clone_ms = t_clone.elapsed().as_millis();
-                        extra_sandboxes.push(sb);
-                        if clone_ms > 500 {
+            let mut owned_extra_sandboxes: Vec<MutationSandbox> = Vec::new();
+            let slots: Vec<&MutationSandbox> = if let Some(ext_pool) = shared_worker_pool {
+                std::iter::once(primary_sb)
+                    .chain(ext_pool.iter().take(target_pool.saturating_sub(1)))
+                    .collect()
+            } else {
+                owned_extra_sandboxes.reserve(target_pool.saturating_sub(1));
+                for _ in 1..target_pool {
+                    let t_clone = Instant::now();
+                    match MutationSandbox::create(repo_path) {
+                        Ok(sb) => {
+                            let clone_ms = t_clone.elapsed().as_millis();
+                            owned_extra_sandboxes.push(sb);
+                            if clone_ms > 500 {
+                                crate::diag::debug(
+                                    "sandbox",
+                                    format!(
+                                        "Throttling parallel sandbox pool at {} slots (clone took {}ms > 500ms)",
+                                        owned_extra_sandboxes.len() + 1,
+                                        clone_ms
+                                    ),
+                                );
+                                break;
+                            }
+                        }
+                        Err(err) => {
                             crate::diag::debug(
                                 "sandbox",
-                                format!(
-                                    "Throttling parallel sandbox pool at {} slots (clone took {}ms > 500ms)",
-                                    extra_sandboxes.len() + 1,
-                                    clone_ms
-                                ),
+                                format!("Stopping parallel sandbox pool expansion: {}", err),
                             );
                             break;
                         }
                     }
-                    Err(err) => {
-                        crate::diag::debug(
-                            "sandbox",
-                            format!("Stopping parallel sandbox pool expansion: {}", err),
-                        );
-                        break;
-                    }
                 }
-            }
+                std::iter::once(primary_sb)
+                    .chain(owned_extra_sandboxes.iter())
+                    .collect()
+            };
 
-            if !extra_sandboxes.is_empty() {
-                let slots: Vec<&MutationSandbox> = std::iter::once(primary_sb)
-                    .chain(extra_sandboxes.iter())
-                    .collect();
+            if slots.len() > 1 {
 
                 while acc.viable_count < effective_max && acc.runs_executed < max_total_runs {
                     let batch_cap = slots
@@ -1297,13 +1452,14 @@ impl MicroMutationGate {
                             if !backfill_loaded && acc.stillborn > 0 {
                                 backfill_loaded = true;
                                 let backfill_pool =
-                                    Self::collect_mutants_for_target_with_context(
+                                    Self::collect_mutants_for_target_with_hunk_lines(
                                         &original_code,
                                         Some(&safe_source_rel),
                                         src_lang,
                                         start_line,
                                         end_line,
                                         max_total_runs,
+                                        expanded_hunk.as_ref(),
                                     );
                                 queue.extend(backfill_pool);
                                 continue;
@@ -1459,6 +1615,7 @@ impl MicroMutationGate {
                 return Self::finalize_mutation_gate_result(
                     repo_path,
                     target_id,
+                    &safe_source_rel,
                     test_target,
                     lang,
                     &original_code,
@@ -1468,6 +1625,9 @@ impl MicroMutationGate {
                     "parallel_sandbox",
                     baseline_ms,
                     mutant_timeout_ms,
+                    active_sandbox,
+                    &cfg.runners,
+                    enable_witness,
                     acc,
                 );
             }
@@ -1477,13 +1637,14 @@ impl MicroMutationGate {
             let Some(spec) = queue.pop_front() else {
                 if !backfill_loaded && acc.stillborn > 0 {
                     backfill_loaded = true;
-                    let backfill_pool = Self::collect_mutants_for_target_with_context(
+                    let backfill_pool = Self::collect_mutants_for_target_with_hunk_lines(
                         &original_code,
                         Some(&safe_source_rel),
                         src_lang,
                         start_line,
                         end_line,
                         max_total_runs,
+                        expanded_hunk.as_ref(),
                     );
                     queue.extend(backfill_pool);
                     continue;
@@ -1570,6 +1731,7 @@ impl MicroMutationGate {
         Self::finalize_mutation_gate_result(
             repo_path,
             target_id,
+            &safe_source_rel,
             test_target,
             lang,
             &original_code,
@@ -1579,6 +1741,9 @@ impl MicroMutationGate {
             "sequential",
             baseline_ms,
             mutant_timeout_ms,
+            active_sandbox,
+            &cfg.runners,
+            enable_witness,
             acc,
         )
     }
@@ -1641,6 +1806,40 @@ impl MicroMutationGate {
         read_only: bool,
         jobs_override: Option<usize>,
     ) -> VerifyProofResult {
+        Self::verify_proof_with_verify_options(
+            repo_path,
+            target_id,
+            test_target,
+            source_file,
+            mutation_check,
+            max_mutants,
+            pytest_args,
+            VerifyProofOptions {
+                read_only,
+                jobs_override,
+                ..VerifyProofOptions::default()
+            },
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn verify_proof_with_verify_options(
+        repo_path: &Path,
+        target_id: &str,
+        test_target: &str,
+        source_file: Option<&str>,
+        mutation_check: bool,
+        max_mutants: usize,
+        pytest_args: Option<&str>,
+        opts: VerifyProofOptions<'_>,
+    ) -> VerifyProofResult {
+        let read_only = opts.read_only;
+        let jobs_override = opts.jobs_override;
+        let allowed_lines = opts.allowed_lines;
+        let enable_witness = opts.enable_witness;
+        let external_sandbox = opts.shared_sandbox;
+        let external_worker_pool = opts.shared_worker_pool;
+        let cached_baseline_ms = opts.cached_baseline_ms;
         if let Some(explicit_src) = source_file
             && !explicit_src.trim().is_empty()
             && sanitize_repo_relative_path(repo_path, explicit_src).is_none()
@@ -1708,111 +1907,120 @@ impl MicroMutationGate {
             resolve_source_file(repo_path, target_id, source_file).unwrap_or_default();
 
         let use_sandbox_baseline = cfg.runners.sandbox && cfg.runners.sandbox_baseline;
-        let mut shared_sandbox: Option<MutationSandbox> = if use_sandbox_baseline {
-            match MutationSandbox::create(repo_path) {
-                Ok(sb) => Some(sb),
-                Err(err) => {
-                    let mut res = verify_proof_error(
-                        target_id,
-                        test_target,
-                        false,
-                        1,
-                        format!(
-                            "SANDBOX_ERROR (fail-closed, live tree untouched): {}",
-                            err
-                        ),
-                    );
-                    res.sandbox_tier = sb_tier;
-                    return res;
+        let mut owned_sandbox: Option<MutationSandbox> =
+            if use_sandbox_baseline && external_sandbox.is_none() {
+                match MutationSandbox::create(repo_path) {
+                    Ok(sb) => Some(sb),
+                    Err(err) => {
+                        let mut res = verify_proof_error(
+                            target_id,
+                            test_target,
+                            false,
+                            1,
+                            format!(
+                                "SANDBOX_ERROR (fail-closed, live tree untouched): {}",
+                                err
+                            ),
+                        );
+                        res.sandbox_tier = sb_tier;
+                        return res;
+                    }
                 }
-            }
-        } else {
-            None
-        };
-
-        let baseline_run_root = shared_sandbox
-            .as_ref()
-            .map(MutationSandbox::path)
-            .unwrap_or(repo_path);
-        let baseline_timeout_ms = if use_sandbox_baseline
-            && is_rust_test_target(test_target)
-            && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
-            && !runners::resolve_rust_mut_target_dir(repo_path, None)
-                .join("debug")
-                .exists()
-        {
-            cfg.runners
-                .max_timeout_ms
-                .max(runners::MIN_CARGO_WARMUP_TIMEOUT_MS)
-        } else {
-            cfg.runners.max_timeout_ms
-        };
-
-        let t0 = Instant::now();
-        let (passed, code, output) = runners::run_test_runner_with_phase(
-            baseline_run_root,
-            repo_path,
-            test_target,
-            pytest_args,
-            &cfg.runners,
-            Some(baseline_timeout_ms),
-            RunnerPhase::Baseline,
-            shared_sandbox.as_ref(),
-        );
-        let mut baseline_ms = (t0.elapsed().as_millis() as u64).max(1);
-
-        if !passed {
-            let tail_snippet = tail_non_empty_lines(&output, 3, 400);
-            let mut err_msg = if code == 124 {
-                format!(
-                    "BASELINE_TIMEOUT: Test runner exceeded {}ms ([runners].max_timeout_ms). Output: {}",
-                    baseline_timeout_ms, tail_snippet
-                )
             } else {
-                format!(
-                    "Test runner failed with exit code {}. Output: {}",
-                    code, tail_snippet
-                )
+                None
             };
-            if use_sandbox_baseline {
-                if output.to_ascii_lowercase().contains("not a git repository") {
+
+        let mut baseline_ms: u64;
+        let runner_notes: Vec<String>;
+        if let Some(cached_ms) = cached_baseline_ms {
+            baseline_ms = cached_ms.max(1);
+            runner_notes = Vec::new();
+        } else {
+            let active_sb_baseline: Option<&MutationSandbox> =
+                external_sandbox.or(owned_sandbox.as_ref());
+            let baseline_run_root = active_sb_baseline
+                .map(MutationSandbox::path)
+                .unwrap_or(repo_path);
+            let baseline_timeout_ms = if use_sandbox_baseline
+                && is_rust_test_target(test_target)
+                && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
+                && !runners::resolve_rust_mut_target_dir(repo_path, None)
+                    .join("debug")
+                    .exists()
+            {
+                cfg.runners
+                    .max_timeout_ms
+                    .max(runners::MIN_CARGO_WARMUP_TIMEOUT_MS)
+            } else {
+                cfg.runners.max_timeout_ms
+            };
+
+            let t0 = Instant::now();
+            let (passed, code, output) = runners::run_test_runner_with_phase(
+                baseline_run_root,
+                repo_path,
+                test_target,
+                pytest_args,
+                &cfg.runners,
+                Some(baseline_timeout_ms),
+                RunnerPhase::Baseline,
+                active_sb_baseline,
+            );
+            baseline_ms = (t0.elapsed().as_millis() as u64).max(1);
+
+            if !passed {
+                let tail_snippet = tail_non_empty_lines(&output, 3, 400);
+                let mut err_msg = if code == 124 {
+                    format!(
+                        "BASELINE_TIMEOUT: Test runner exceeded {}ms ([runners].max_timeout_ms). Output: {}",
+                        baseline_timeout_ms, tail_snippet
+                    )
+                } else {
+                    format!(
+                        "Test runner failed with exit code {}. Output: {}",
+                        code, tail_snippet
+                    )
+                };
+                if use_sandbox_baseline {
+                    if output.to_ascii_lowercase().contains("not a git repository") {
+                        err_msg.push_str(
+                            "\n[rebut hint: test requires .git; set [runners] sandbox_baseline = false in rebut.toml]",
+                        );
+                    }
                     err_msg.push_str(
-                        "\n[rebut hint: test requires .git; set [runners] sandbox_baseline = false in rebut.toml]",
+                        "\n[rebut hint: Tier-1 sandbox scrubbed env vars for safety; if this test requires DATABASE_URL/REDIS_URL/proxy/custom env, add those keys to [runners].sandbox_env_allowlist in rebut.toml]",
                     );
                 }
-                err_msg.push_str(
-                    "\n[rebut hint: Tier-1 sandbox scrubbed env vars for safety; if this test requires DATABASE_URL/REDIS_URL/proxy/custom env, add those keys to [runners].sandbox_env_allowlist in rebut.toml]",
-                );
+                let audit_file = if resolved_source.is_empty() {
+                    source_file
+                } else {
+                    Some(resolved_source.as_str())
+                };
+                if !read_only {
+                    crate::audit::record_audit_event(
+                        repo_path,
+                        "BASELINE_BUG_CAUGHT",
+                        audit_file,
+                        Some(target_id),
+                        &err_msg,
+                        Some(json!({
+                            "test_target": test_target,
+                            "returncode": code,
+                        })),
+                    );
+                }
+                let mut res = verify_proof_error(target_id, test_target, false, code, err_msg);
+                res.sandbox_tier = sb_tier;
+                return res;
             }
-            let audit_file = if resolved_source.is_empty() {
-                source_file
-            } else {
-                Some(resolved_source.as_str())
-            };
-            if !read_only {
-                crate::audit::record_audit_event(
-                    repo_path,
-                    "BASELINE_BUG_CAUGHT",
-                    audit_file,
-                    Some(target_id),
-                    &err_msg,
-                    Some(json!({
-                        "test_target": test_target,
-                        "returncode": code,
-                    })),
-                );
-            }
-            let mut res = verify_proof_error(target_id, test_target, false, code, err_msg);
-            res.sandbox_tier = sb_tier;
-            return res;
-        }
 
-        let runner_notes: Vec<String> = output
-            .lines()
-            .map(str::trim)
-            .filter(|l| l.starts_with("[rebut note:"))
-            .map(ToString::to_string)
-            .collect();
+            runner_notes = output
+                .lines()
+                .map(str::trim)
+                .filter(|l| l.starts_with("[rebut note:"))
+                .map(ToString::to_string)
+                .collect();
+        }
 
         // Verify that the test actually references/invokes the target symbol in executable code
         let clean_sym = target_id
@@ -1910,9 +2118,9 @@ impl MicroMutationGate {
         // The fused 1B happy path still skips legacy warmup at zero extra cost via
         // `precomputed_schemata_result.is_none() && !pseudosweep_rejected`.
         let mut rust_sandbox_warmed = false;
-        if needs_shared_sandbox && shared_sandbox.is_none() {
+        if needs_shared_sandbox && external_sandbox.is_none() && owned_sandbox.is_none() {
             match MutationSandbox::create(repo_path) {
-                Ok(sb) => shared_sandbox = Some(sb),
+                Ok(sb) => owned_sandbox = Some(sb),
                 Err(err) => {
                     let mut res = verify_proof_error(
                         target_id,
@@ -1929,6 +2137,8 @@ impl MicroMutationGate {
                 }
             }
         }
+        let shared_sandbox: Option<&MutationSandbox> =
+            external_sandbox.or(owned_sandbox.as_ref());
 
         let mut pseudosweep_rejected = false;
         let mut precomputed_schemata_result: Option<MutationGateResult> = None;
@@ -1941,18 +2151,20 @@ impl MicroMutationGate {
             && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
             && !is_file_target
             && let (Some(sb), Some(sc), Some(fn_span)) = (
-                shared_sandbox.as_ref(),
+                shared_sandbox,
                 src_content_opt.as_deref(),
                 matched_fn_owned.as_ref(),
             )
         {
-            let specs = Self::collect_mutants_for_target_with_context(
+            let expanded_hunk = expand_hunk_lines(allowed_lines, sc, fn_span.start, fn_span.end);
+            let specs = Self::collect_mutants_for_target_with_hunk_lines(
                 sc,
                 Some(&resolved_source),
                 Some("rust"),
                 fn_span.start,
                 fn_span.end,
                 max_mutants.max(1),
+                expanded_hunk.as_ref(),
             );
             if !specs.is_empty() {
                 match Self::try_run_rust_schemata(
@@ -1968,6 +2180,7 @@ impl MicroMutationGate {
                     read_only,
                     &cfg.runners,
                     sb_tier.clone(),
+                    enable_witness,
                 ) {
                     RustSchemataOutcome::Completed {
                         result,
@@ -1998,7 +2211,7 @@ impl MicroMutationGate {
             && !pseudosweep_rejected
             && needs_shared_sandbox
             && !rust_sandbox_warmed
-            && let Some(ref sb) = shared_sandbox
+            && let Some(sb) = shared_sandbox
             && is_rust_test_target(test_target)
             && !runners::has_custom_runner_for_test_target(&cfg.runners, test_target)
         {
@@ -2028,7 +2241,7 @@ impl MicroMutationGate {
                 (src_content_opt.as_deref(), matched_fn_owned.as_ref())
         {
             match probe::run_runtime_entry_trap_probe_with_sandbox(
-                shared_sandbox.as_ref(),
+                shared_sandbox,
                 repo_path,
                 &resolved_source,
                 lang,
@@ -2197,12 +2410,15 @@ impl MicroMutationGate {
                     max_mutants.max(1),
                     pytest_args,
                     Some(baseline_ms),
-                    shared_sandbox.as_ref(),
+                    shared_sandbox,
                     rust_sandbox_warmed,
                     target_invoked,
                     read_only,
                     jobs_override,
                     false,
+                    allowed_lines,
+                    enable_witness,
+                    external_worker_pool,
                 )
             };
             proof_grade = m_res.proof_grade.clone();
@@ -2215,20 +2431,25 @@ impl MicroMutationGate {
                 .extension()
                 .and_then(|s| s.to_str())
                 .and_then(detect_language_for_ext);
-            let probe_mutants = Self::collect_mutants_for_target_with_context(
+            let expanded_hunk = expand_hunk_lines(allowed_lines, &src_content, start_l, end_l);
+            let probe_mutants = Self::collect_mutants_for_target_with_hunk_lines(
                 &src_content,
                 Some(&resolved_source),
                 src_lang_opt,
                 start_l,
                 end_l,
                 1,
+                expanded_hunk.as_ref(),
             );
             if !probe_mutants.is_empty() || !has_assertions {
                 proof_grade = "BRONZE".to_string();
                 msg.push_str("\nBRONZE: Target has mutatable AST operators or test lacks assertions; re-run with `--mutation-check` to achieve SILVER/TITANIUM.");
             } else {
                 proof_grade = "NO_MUTANTS".to_string();
-                if is_proof_qualifying("NO_MUTANTS", None, &risk_tier, true, target_invoked) {
+                if expanded_hunk.is_some() && target_invoked {
+                    no_mutants_gate_status = Some("hunk_no_mutants".to_string());
+                    msg.push_str("\nHUNK_NO_MUTABLE_OPS: Changed hunk has 0 mutatable AST operators; assertions and invocation confirmed.");
+                } else if is_proof_qualifying("NO_MUTANTS", None, &risk_tier, true, target_invoked) {
                     no_mutants_gate_status = Some("verified_no_mutants".to_string());
                     msg.push_str("\nNO_MUTANTS: Target has 0 mutatable AST operators; assertions and invocation confirmed.");
                 } else {
@@ -2249,15 +2470,17 @@ impl MicroMutationGate {
         }
 
         let eval_score: Option<f64> = mutation_res.as_ref().and_then(|m| m.mutation_score);
+        let hunk_safe_skip = no_mutants_gate_status.as_deref() == Some("hunk_no_mutants");
         let entry_ok_for_no_mutants =
             no_mutants_gate_status.as_deref() == Some("verified_no_mutants");
-        let qualifies = is_proof_qualifying(
-            &proof_grade,
-            eval_score,
-            &risk_tier,
-            has_assertions,
-            entry_ok_for_no_mutants,
-        );
+        let qualifies = hunk_safe_skip
+            || is_proof_qualifying(
+                &proof_grade,
+                eval_score,
+                &risk_tier,
+                has_assertions,
+                entry_ok_for_no_mutants,
+            );
         let proof_status = if qualifies || proof_grade == "SILVER" {
             "pass".to_string()
         } else {
@@ -2273,7 +2496,12 @@ impl MicroMutationGate {
             let norm_ast_sha = normalized_ast_sha256(fn_src_slice, lang);
 
             if qualifies {
-                let sealed_grade_val = format!("{}:{}", proof_grade, norm_ast_sha);
+                let sealed_grade_tag = if hunk_safe_skip {
+                    "HUNK_NO_MUTANTS"
+                } else {
+                    proof_grade.as_str()
+                };
+                let sealed_grade_val = format!("{}:{}", sealed_grade_tag, norm_ast_sha);
 
                 let mut state = crate::config::SessionState::load(repo_path);
                 state.verified_targets.insert(

@@ -71,14 +71,23 @@ def _setup_agent_sandbox_repo(root: Path) -> Path:
     return repo
 
 
-def _mcp_exchange(rebut_bin: Path, repo: Path, messages: list[dict[str, Any]], env_overrides: dict[str, str] | None = None) -> tuple[list[dict[str, Any]], float]:
+def _mcp_exchange(
+    rebut_bin: Path,
+    repo: Path,
+    messages: list[dict[str, Any]],
+    env_overrides: dict[str, str] | None = None,
+    extra_args: list[str] | None = None,
+) -> tuple[list[dict[str, Any]], float]:
     env = dict(os.environ)
     if env_overrides:
         env.update(env_overrides)
     stdin_payload = "\n".join(json.dumps(m) for m in messages) + "\n"
+    cmd = [str(rebut_bin), "mcp", "serve", "--path", str(repo)]
+    if extra_args:
+        cmd.extend(extra_args)
     t0 = time.perf_counter()
     p = subprocess.run(
-        [str(rebut_bin), "mcp", "serve", "--path", str(repo)],
+        cmd,
         input=stdin_payload,
         capture_output=True,
         text=True,
@@ -235,21 +244,35 @@ def run_part_3a(rebut_bin: Path) -> dict[str, Any]:
         )
 
         # --- Category 3: 8 MCP Role Firewall & Blind Isolation Vectors ---
-        # S21: MCP initialize + tools/list
+        # S21: MCP initialize + tools/list (default 3 core tools AND --full >= 13 tools)
+        mcp_init_list = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "bench", "version": "1.0"}}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        ]
         resps21, ms21 = _mcp_exchange(
             rebut_bin,
             repo,
-            [
-                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "bench", "version": "1.0"}}},
-                {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-            ],
+            mcp_init_list,
             env_overrides=base_env,
         )
-        tools_list = []
-        for r in resps21:
-            if r.get("id") == 2:
-                tools_list = r.get("result", {}).get("tools", [])
-        record("S21_mcp_protocol_tools_list", "mcp_role_firewall", "MCP stdio initialize + tools/list returns Rebut tool catalog", len(tools_list) >= 8, f"tools={len(tools_list)}", ms21)
+        resps21_full, ms21_full = _mcp_exchange(
+            rebut_bin,
+            repo,
+            mcp_init_list,
+            env_overrides=base_env,
+            extra_args=["--full"],
+        )
+        tools_default = next((r.get("result", {}).get("tools", []) for r in resps21 if r.get("id") == 2), [])
+        tools_full = next((r.get("result", {}).get("tools", []) for r in resps21_full if r.get("id") == 2), [])
+        s21_ok = (len(tools_default) == 3) and (len(tools_full) >= 13)
+        record(
+            "S21_mcp_protocol_tools_list",
+            "mcp_role_firewall",
+            "MCP stdio tools/list exposes 3 default core tools and >=13 tools with --full",
+            s21_ok,
+            f"default={len(tools_default)} full={len(tools_full)}",
+            ms21 + ms21_full,
+        )
 
         # S22-S25: Role-scoped write firewalls via pre-tool hook
         role_writes = [

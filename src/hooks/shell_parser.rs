@@ -1366,10 +1366,16 @@ pub(super) fn enforce_always_on_shell_guard(
         // 0b. Block `rebut agent`, `rebut hook install`, `rebut init` even with global flags (`-v`, `--verbose`, `--keep-sandbox`)
         if cmd_base == "rebut" {
             let sub_idx = rebut_subcommand_index(&tokens);
-            let sub1 = tokens
+            let raw_sub1 = tokens
                 .get(sub_idx)
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_default();
+            // Normalize CLI aliases (`doc` -> `spec`) so role firewall cannot be bypassed via alias.
+            let sub1 = if raw_sub1 == "doc" {
+                "spec".to_string()
+            } else {
+                raw_sub1
+            };
             let sub2 = tokens
                 .get(sub_idx + 1)
                 .map(|s| s.to_ascii_lowercase())
@@ -1778,13 +1784,25 @@ pub(super) fn enforce_bash_role_firewall(
         }
         let cmd_base = normalize_cmd_base(&tokens[0]);
 
-        // 1. Block forbidden `rebut` CLI governance subcommands (skipping global flags!)
+        // 1. Block forbidden `rebut` CLI governance subcommands (skipping global flags and optional `agent` compat prefix!)
         if cmd_base == "rebut" {
-            let sub_idx = rebut_subcommand_index(&tokens);
-            let sub1 = tokens
+            let mut sub_idx = rebut_subcommand_index(&tokens);
+            if tokens
+                .get(sub_idx)
+                .is_some_and(|s| s.eq_ignore_ascii_case("agent"))
+            {
+                sub_idx += 1;
+            }
+            let raw_sub1 = tokens
                 .get(sub_idx)
                 .map(|s| s.to_ascii_lowercase())
                 .unwrap_or_default();
+            // Normalize CLI aliases (`doc` -> `spec`) so role firewall cannot be bypassed via alias.
+            let sub1 = if raw_sub1 == "doc" {
+                "spec".to_string()
+            } else {
+                raw_sub1
+            };
             let sub2 = tokens
                 .get(sub_idx + 1)
                 .map(|s| s.to_ascii_lowercase())
@@ -1800,7 +1818,7 @@ pub(super) fn enforce_bash_role_firewall(
                 "coder" | "worker" => {
                     if (sub1 == "spec" && matches!(sub2.as_str(), "upsert" | "bootstrap"))
                         || (sub1 == "test" && matches!(sub2.as_str(), "unbind" | "bind"))
-                        || matches!(sub1.as_str(), "verify-proof" | "arena")
+                        || matches!(sub1.as_str(), "verify" | "verify-proof" | "arena")
                         || (sub1 == "doctor"
                             && (has_fix || matches!(sub2.as_str(), "migrate" | "archive")))
                         || is_skill_mutator
@@ -1816,7 +1834,7 @@ pub(super) fn enforce_bash_role_firewall(
                     }
                 }
                 "architect" | "planner" => {
-                    if matches!(sub1.as_str(), "verify-proof" | "arena")
+                    if matches!(sub1.as_str(), "verify" | "verify-proof" | "arena")
                         || (sub1 == "test" && sub2 == "bind")
                     {
                         return Some(block(
@@ -1825,7 +1843,7 @@ pub(super) fn enforce_bash_role_firewall(
                                 "REBUT ROLE FIREWALL (`{}`): Architect/Planner cannot invoke `rebut {} {}` via shell.",
                                 role, sub1, sub2
                             ),
-                            "Hand off runtime proof certification (`verify-proof` / `arena` / `test bind`) to `verifier`.",
+                            "Hand off runtime proof certification (`verify` / `verify-proof` / `arena` / `test bind`) to `verifier`.",
                         ));
                     }
                 }
@@ -1855,7 +1873,7 @@ pub(super) fn enforce_bash_role_firewall(
                         || is_skill_mutator
                         || matches!(
                             sub1.as_str(),
-                            "blueprint" | "check-code" | "verify-proof" | "arena"
+                            "blueprint" | "check-code" | "pr-gate" | "verify" | "verify-proof" | "arena"
                         ) =>
                 {
                     return Some(block(

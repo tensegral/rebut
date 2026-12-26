@@ -633,6 +633,7 @@ fn test_h0_consolidated_verdict_3_states_and_token_cap() {
                 duration_ms: Some(10),
                 output_snippet: None,
                 command: None,
+                counterexample_witness: None,
             }],
             causal_reflexion: None,
             sandbox_tier: Some("workspace_allowlist".to_string()),

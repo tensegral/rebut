@@ -243,6 +243,7 @@ fn test_w5_2_layer2_mutate_paths_auto_discovery_require_tests_and_read_only() {
             max_mutants: 4,
             mutation_budget_secs: 60,
             require_tests: false,
+            ..PrGateOptions::default()
         },
     );
     assert_eq!(rep_warn.exit_code, 0, "{:?}", rep_warn.findings);
@@ -266,6 +267,7 @@ fn test_w5_2_layer2_mutate_paths_auto_discovery_require_tests_and_read_only() {
             max_mutants: 4,
             mutation_budget_secs: 60,
             require_tests: true,
+            ..PrGateOptions::default()
         },
     );
     assert_eq!(rep_req.exit_code, 1);
@@ -287,6 +289,7 @@ fn test_w5_2_layer2_mutate_paths_auto_discovery_require_tests_and_read_only() {
             max_mutants: 4,
             mutation_budget_secs: 60,
             require_tests: true,
+            ..PrGateOptions::default()
         },
     );
     assert_eq!(rep_mut.summary.targets_mutated, 1, "{:?}", rep_mut);
@@ -326,6 +329,7 @@ fn test_w5_2_layer2_mutate_paths_auto_discovery_require_tests_and_read_only() {
             max_mutants: 4,
             mutation_budget_secs: 60,
             require_tests: true,
+            ..PrGateOptions::default()
         },
     );
     assert_eq!(rep_none.exit_code, 1, "Non-invoking test must fail Layer-2: {:?}", rep_none);
@@ -349,6 +353,7 @@ fn test_w5_2_github_annotations_escaping_caps_and_markdown_55kb_and_google_7x_ca
             symbol: Some("calc".into()),
             message: format!("100% failed:\nline {}\r\ndetails,here", i + 1),
             remediation: None,
+            witness: None,
         });
     }
     for i in 0..15 {
@@ -361,6 +366,7 @@ fn test_w5_2_github_annotations_escaping_caps_and_markdown_55kb_and_google_7x_ca
             symbol: None,
             message: format!("Warning #{} — {}", i + 1, "x".repeat(4_500)),
             remediation: None,
+            witness: None,
         });
     }
 
@@ -379,6 +385,7 @@ fn test_w5_2_github_annotations_escaping_caps_and_markdown_55kb_and_google_7x_ca
             targets_skipped_budget: 0,
         },
         findings,
+        impact_test_results: Vec::new(),
         timing_ms: 42,
         consolidated_verdict: None,
     };

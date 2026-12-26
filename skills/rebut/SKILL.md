@@ -1,159 +1,60 @@
 ---
 name: rebut
-description: Verify production code and tests with static guardrails, anti-tamper checks, and AST mutation testing. Use when editing code, writing or running tests, auditing PRs, or orchestrating multi-agent handoffs.
+description: Use when editing production code, writing or running tests, auditing PRs, or orchestrating multi-agent handoffs to verify changes with anti-tamper checks, hunk CodeGuard, AST mutation testing, and caller impact tests. Don't use for pure docs, Q&A, or read-only code explanations.
 version: 1.0.0
-author: Tensegral (LTCD)
 license: MIT OR Apache-2.0
-tags:
-  - governance
-  - testing
-  - mutation-testing
-  - ast
-  - call-graph
-  - specifications
-  - multi-agent
 ---
 
-# Rebut — Deterministic Code Guard, Anti-Tamper & Mutation Verification Skill
+# Rebut — Deterministic Code Guard, Anti-Tamper & Mutation Verification
 
-**Rebut (`rebut`)** is a single Rust binary (`$0` LLM cost) providing Tree-sitter test anti-tamper, diff-scoped `CodeGuard` static checks, isolated AST mutation verification, and opt-in agent governance (8-field specs, function-level skill routing, role isolation, and failure memory) across **9 languages** (`Python`, `Rust`, `Go`, `TypeScript`, `JavaScript`, `C`, `C++`, `Java`, `C#`).
+**Rebut (`rebut`)** is a single 9-language Rust binary (`$0` LLM cost) providing Tree-sitter test anti-tamper, hunk-scoped `CodeGuard`, exact hunk-only AST mutation testing, lazy Counterexample Witnesses, and 2-hop cross-module caller impact testing across `Python`, `Rust`, `Go`, `TypeScript`, `JavaScript`, `C`, `C++`, `Java`, and `C#`.
 
-> **How Invocation Works:** Scripts inside `<skill_dir>/scripts/*.py` are thin Python shims that locate/download and delegate to the single native `rebut` Rust binary (or call `rebut` directly on `PATH` / via `REBUT_BIN`).
-> - **Target syntax:** `FUNC:<rel_file>::<symbol>` (e.g. `FUNC:src/pricing.py::calculate_order_total`), `FUNC:<symbol>`, or `FILE:<rel_file>`.
-> - **Verification rule:** Never stop after running a plain test runner (`pytest`, `cargo test`, `vitest`, `go test`) on modified logic — verify changed functions with `verify_runtime_proof.py --mutation-check` (pass `--strict` / `--fail-on-error` for non-zero exit codes on failures).
+## Front-Door Commands
+
+| Command | When to Run |
+| :--- | :--- |
+| **`rebut verify`** *(0 flags required)* | Default verification loop after editing code & tests. Runs anti-tamper, hunk `CodeGuard`, exact hunk-only AST mutation, lazy Counterexample Witness / Boundary Gap Hint, and batched 2-hop caller impact tests in one shared sandbox. Pass `--base <ref>` for committed branches, `--fast` for `<50ms` Layer-1 only, or `--json`. |
+| **`rebut context --target "FUNC:<file>::<fn>" --file "<file>"`** | Before editing complex symbols or spawning an independent Blind Subagent (`--blind` strips `src/` comments/bodies for black-box test authoring). |
+| **`rebut doctor [--container] [--json]`** | Full-repo audit for graph drift, Dockerfile/localhost/CDN hygiene, and hardcoded secret leaks. |
+| **`rebut init [--external-state] --hooks all --ci`** | One-time repo setup (`rebut.toml`, IDE/Git hooks, CI workflow). |
 
 ---
 
-## Proof Grades (`TITANIUM` / `SILVER` / `NO_MUTANTS` / `INCONCLUSIVE` / `BRONZE` / `NONE` / `FAILED`)
+## Core Verification Workflow
 
-*Glossary:* **Entry-Trap** = an unconditional runtime probe injected at function entry inside the temporary workspace copy to prove the test actually executed the real function (catching mocked targets and unreachable branches). **`risk_tier`** = `"HIGH"` on paths matching `[gate].high_risk_paths` (`src/auth/**`, `src/billing/**`, `src/payment/**`, `src/ledger/**`, `src/security/**`), otherwise `"NORMAL"`.
+Choose **Track A** by default for everyday PRs (`+5%` latency, `$0` extra LLM); switch to **Track B** for high-stakes, complex, or multi-module specs where eliminating mirror-test bias justifies a second independent pass.
 
-| Grade | Criteria | `consolidated_verdict` & `Stop` Gate (`enforce_on_stop = true`) |
-| :--- | :--- | :--- |
-| **`TITANIUM`** | `100%` of viable mutants killed and `0` infrastructure timeouts. | **`APPROVE`** — passes and seals `docs/specs/.snapshots/`, `docs/specs/test_graph.json`, and Session State. |
-| **`SILVER`** | Partial mutant kills (`> 0` killed and `> 0` survived), OR `0` kills with `infra_timeouts > 0`, OR `0` survived with `infra_timeouts > 0` (`infra_timeout`). | **`APPROVE`** and seals `.snapshots/` only when `mutation_score >= 80%`. Sub-80% `SILVER` returns **`REJECT`** in `consolidated_verdict` and **blocks** at `Stop`. |
-| **`NO_MUTANTS`** | `0` mutable AST operators in the target function. | **`APPROVE`** only when `risk_tier != HIGH`, real assertions exist, and invocation/Entry-Trap succeeded (static invocation fallback applies to non-probeable targets such as Rust `const fn`, `FILE:`/`CLASS:`, or bodyless traits). Rejected on `HIGH`-risk targets. |
-| **`INCONCLUSIVE`** | All generated mutants failed to compile/load (`UNVIABLE`) even after backfill. | **`REJECT`** — never sealed; inspect runner/build setup. |
-| **`BRONZE`** | `0` mutants killed (`infra_timeouts == 0`) when `mutants_total > 0`, `--mutation-check` omitted on a mutatable function, or `0` mutants with `0` assertions. | **`REJECT`** — never sealed; always blocks at `Stop`. |
-| **`NONE` / `FAILED`** | `NONE`: baseline passed, but target was never reached at runtime (for every probeable function, Entry-Trap runs unconditionally and overrides static matches to `NONE` / `PSEUDOSWEEP` if the test still passes). `FAILED`: baseline failed, config/path/lock/sandbox/warmup error, role block, or missing target. | **`REJECT`** (`NONE`) / **`ERROR`** (`FAILED`) — blocks at `Stop`. |
+### Track A — Default Single-Agent Loop (`rebut verify`)
+Never sign off after a plain `pytest` / `cargo test` / `node --test` / `go test` pass on modified logic:
 
----
+1. Edit production code and tests.
+2. Run **`rebut verify`** (returns compact `5–12` line summary; exit `0` = `PASS`, `1` = `REJECT`, `2` = git/config error).
+3. **Act rigorously on every finding (Do No Harm):**
+   - **`witness: fn(inputs) => head=X vs mut=Y`:** **STOP and check the specification** before writing a test! If `head=X` violates the spec (e.g., an off-by-one bug), **fix production code first**, then add a regression test asserting the spec-correct value. If `head=X` is spec-correct, pin `fn(inputs) == X` in tests.
+   - **`hint:` (`boundary_gap_hint`):** Inspect the unreferenced boundary literal or surviving operator on stateful/polyglot code, verify spec behavior at that boundary, and add a discriminating assertion. **Never deform clean, spec-compliant production code merely to kill an equivalent mutant.**
+   - **`CROSS_MODULE_REGRESSION`:** A 1–2 hop sibling caller test broke; fix the contract regression in production code (never weaken/delete existing tests).
+4. Re-run `rebut verify` until `REBUT VERIFY: PASS` (`exit 0`).
 
-## Choose Your Execution Track
-
-### Track A — Fast Path *(Same Agent Editing Code + Writing Tests)*
-Use this track for everyday bug fixes, refactors, and features when you already edited the production file:
-
-1. **Diff-Scoped Static Guard (`check_code.py`)**:
-   ```bash
-   python <skill_dir>/scripts/check_code.py --files "<rel_file>" --path . --strict --json
-   ```
-   *(Opt-in governance: run `blueprint.py --file "<rel_file>" --symbol "FUNC:<fn_name>"` and `route_skills.py show "<skill_id>"` if the repo maintains specs or function-level playbooks; for `HIGH`-risk paths or `strict` mode, upsert the contract via `manage_spec.py upsert`.)*
-2. **Optional Context Audit *(Skip `--blind` since you authored the code)***:
-   ```bash
-   python <skill_dir>/scripts/get_target_context.py --target "FUNC:<rel_file>::<fn_name>" --file "<rel_file>" --path . --json
-   ```
-   Inspect sibling guard hints, integration slice (prefer real `:memory:` DB over mocking internal callees), concurrency risks, and pinned failure lessons.
-3. **Isolated AST Mutation Verification *(Replaces plain `pytest`-only sign-off)***:
-   ```bash
-   python <skill_dir>/scripts/verify_runtime_proof.py \
-     --target "FUNC:<rel_file>::<fn_name>" \
-     --test "<test_file>" \
-     --file "<rel_file>" \
-     --mutation-check \
-     --round 1 \
-     --strict \
-     --path . \
-     --json
-   ```
-   Strengthen assertions for any surviving mutants in `mutation_proof.details` until `consolidated_verdict.verdict == "APPROVE"` (`TITANIUM`, or qualifying `SILVER >= 80%`). Modifying a certified test function later triggers `TEST_DRIFT_AFTER_VERIFY` and requires re-running `verify_runtime_proof.py`.
-
----
-
-### Track B — `1+1` Ephemeral Blind Subagent Path *(Recommended for Antigravity, Codex, and Claude Code)*
-Use this track whenever an AI writes BOTH the code AND tests, eliminating "correlated bug / mirror test" bias with **1 cheap ephemeral blind subagent**:
-
-1. **Main Agent (unset `REBUT_AGENT_ROLE`):** Writes a concise contract (or updates `docs/specs/<file>.spec.md`) and implements `src/` in parallel with spawning **1 ephemeral Blind Subagent** (`REBUT_AGENT_ROLE=verifier_blind`).
-2. **Ephemeral Blind Subagent (`REBUT_AGENT_ROLE=verifier_blind` — Phase A):**
-   ```bash
-   python <skill_dir>/scripts/get_target_context.py --target "FUNC:<rel_file>::<fn_name>" --file "<rel_file>" --blind [--spec "<spec>"] --path . --json
-   ```
-   - `context --blind` strips all `src/` comments/docstrings, strips default parameter values, excludes private/nested helpers on file-level queries, isolates Rust inline `#[cfg(test)]` previews, and tags `spec_source` (`locked_file` vs `inline_unlocked`).
-   - Author **Black-Box Tests + a Differential Reference Oracle** (for math/pricing/parser functions, compare against a simple brute-force reference oracle across boundary inputs `0`, `-1`, `1`, empty, `None`). Never rewrite failing spec tests to match broken implementation output.
-3. **Deterministic (`$0` LLM) Verification Loop (`<= 300`-token verdict, max 3 rounds):**
-   ```bash
-   python <skill_dir>/scripts/verify_runtime_proof.py \
-     --target "FUNC:<rel_file>::<fn_name>" --test "<test_file>" --file "<rel_file>" \
-     --mutation-check --round 1 --strict --path . --json
-   ```
-   - Read `consolidated_verdict` (`APPROVE` | `REJECT` | `ERROR`, capped `<= 300` tokens). On `REJECT`, fix strictly from `items` and increment `--round` (`2`, `3`). If `escalate_to_human == true` (round `>= 3`) or `verdict == "ERROR"`, stop and escalate to the user.
-
----
+### Track B — Medium Assurance: `1+1` Independent Blind Spec-Verifier *(Eliminates Mirror-Test Bias)*
+1. **Before editing production code**, spawn 1 fresh Blind Subagent (`REBUT_AGENT_ROLE=verifier_blind`) with ONLY the task specification, protected baseline tests, and `rebut context --blind` signatures. Have it author an independent spec test suite covering explicit requirements without inventing unrequested constraints.
+2. Implement production code and run both protected baseline tests and the blind spec tests.
+3. **Objective Spec Arbitration (Do No Harm):** Whenever a blind spec test fails, check the specification objectively — fix production code if the requirement is genuinely violated; revise the blind test only if it contradicts the spec or invents an unrequested constraint.
+4. Run **`rebut verify`** until `REBUT VERIFY: PASS` (`exit 0`).
 
 ### Track C — Multi-Agent Role Isolation *(Optional)*
-Use `REBUT_AGENT_ROLE` in decoupled pipelines (*"An agent never grades its own homework"*). Role boundaries are enforced across **hooks** (`PreToolUse`, `PostToolUse`, `Stop`), **MCP tools** (`rebut mcp serve`, where env `REBUT_AGENT_ROLE` overrides arguments), and **proof/spec/graph CLI subcommands** (`context`, `verify-proof`, `arena`, `test bind|unbind`, `spec upsert`, `doctor migrate|archive`, `skill bind|unbind --persist`).
+Set `REBUT_AGENT_ROLE` (`architect` | `planner` | `coder` | `worker` | `verifier_blind` | `verifier`) to enforce role boundaries uniformly across CLI (`verify`, `verify-proof`, `pr-gate`), MCP (`rebut mcp serve`, 3 default tools or `--full` for 13), and hooks (`PreToolUse`, `PostToolUse`, `Stop`). Protected governance paths (`rebut.toml`, `docs/specs/test_graph.json`, `docs/specs/.snapshots/**`, `.rebut/**`, hook/CI configs) are write-blocked for all agent roles.
 
-> **Protected Governance Paths (blocked for ALL roles, including `architect` and single-agent mode):** `rebut.toml`, `docs/specs/test_graph.json`, `docs/specs/.snapshots/**`, `.rebut/**`, `.claude/settings*.json`, `.cursor/hooks.json`, `.cursor/rules/**`, `.git/hooks/**`, and `.github/workflows/rebut-gate.yml/.yaml`.
-
-1. **Spec Architect (`REBUT_AGENT_ROLE=architect` or `planner`):**
-   - Writes `.spec.md` contracts (`manage_spec.py upsert`), docs, and `.env.example`; blocked from editing `src/**`, `tests/**`, and blocked from certifying proofs (`verify-proof`, `test bind`, `arena`).
-2. **Implementation Worker (`REBUT_AGENT_ROLE=coder` or `worker`):**
-   - Implements production code and runs `check_code.py`; blocked from editing `.spec.md`, `tests/**`, mutating skills/graphs, and blocked from self-certifying proofs (`verify-proof`, `test bind`, `arena`, MCP `rebut_verify_proof` / `rebut_manage_test_graph:bind`).
-3. **Blind & Mutation Verifier (`REBUT_AGENT_ROLE=verifier_blind` → `verifier`):**
-   - `verifier_blind` is blocked from reading `src/**` (and `context` forces `--blind`) and blocked from running live mutation proofs while writing black-box tests in `tests/**`.
-   - `verifier` runs `verify_runtime_proof.py --mutation-check` and `doctor.py audit --container` (checks Dockerfiles, hardcoded localhost binds, external CDN assets, and hardcoded secret leaks).
-
-### Environment Variables
-
-| Variable | Default | Purpose |
-| :--- | :--- | :--- |
-| `REBUT_AGENT_ROLE` | unset (single-agent) | Enforces role permissions (`architect`, `planner`, `coder`, `worker`, `verifier_blind`, `verifier`). |
-| `REBUT_SEAT_ID` | falls back to role | Partitions `session_state.<seat>.json` across concurrent agent seats. |
-| `REBUT_STATE_DIR` | `<repo>/.rebut` & `<repo>/docs/specs` | Relocates **all** mutable state (both `.rebut/*` AND `docs/specs/*`) outside the repo. *(By contrast, `[project].state_mode = "external"` in `rebut.toml` relocates only `.rebut/*` to OS cache while keeping version-controlled `docs/specs/` in the repo.)* |
-| `REBUT_BIN` | auto-discovered / `PATH` | Explicit path to the `rebut` binary used by wrapper scripts. |
-| `REBUT_DEBUG` | unset | Verbose subsystem logs (`1`, `*`, `all`, `true`, or comma-separated `cache,hooks,state,sandbox`). |
-| `REBUT_KEEP_SANDBOX` | unset | Set `1`/`true`/`yes` to keep temporary mutation workspace copies on disk. |
-| `REBUT_MAX_SANDBOX_FILE_MB` | `32` | Overrides the per-file size limit (MiB) copied into mutation workspaces. |
-| `REBUT_CARGO_MUT_TARGET_DIR` | OS cache (`<cache>/rebut/mut_target/<sha12>`) | Overrides the isolated Cargo target directory for Rust mutation builds. |
-| `REBUT_JOBS` | `min(4, CPUs)` (or `[runners].jobs`) | Overrides parallel Tier-1 sandbox worker count (`1..=16`; CLI `--jobs` takes precedence). |
-| `REBUT_DISABLE_RUST_SCHEMATA` | unset | Set `1`/`true`/`yes` to disable Rust compile-once function-body schemata and force sequential per-mutant Cargo runs. |
+### Fallback & Error Handling
+If `rebut` is missing from `PATH` or exits with code `2` (missing git base ref, invalid `rebut.toml`, sandbox error), run `rebut doctor` or report the exact error to the user — never silently skip verification or weaken/delete protected tests.
 
 ---
 
-## Optional: Governance Commands & Graph Maintenance
+## Reference Index (Plumbing, Proof Grades, Env Vars & Enterprise Specs/Skills)
 
-### 8-Field Spec Contracts (`docs/specs/<rel_file>.spec.md`)
-The 8 contract fields are: `signature`, `intent`, `inputs`, `returns`, `raises`, `guards`, `constants`, and `side_effects_and_invariants` (plus `canonical_cases` examples). A **Spec Lock** freezes the `.spec.md` contract against `coder` edits and validates code literals/guards in `check_code.py`.
-
-```bash
-python <skill_dir>/scripts/manage_spec.py upsert --file "<rel_file>" --symbol "<fn_name>" \
-  --signature "<sig>" --intent "<why>" --returns "<ret>" --cases "<case1>" --path . --json
-python <skill_dir>/scripts/manage_spec.py validate --path . --json
-```
-Pass `--allow-breaking --reason "<why>"` only for intentional contract changes.
-
-### Skill Graph, Doctor Audit, Governance Ledger & Failure Memory (`$0` LLM)
-**CLS (Complementary Learning Systems) Memory** (`consolidate_memory.py` / `rebut sleep`) deterministically groups repeated surviving-mutant lessons into reusable repository axioms with zero LLM calls.
-
-```bash
-python <skill_dir>/scripts/route_skills.py inspect --file "<rel_file>" [--symbol "FUNC:<fn_name>"] --path . --json
-python <skill_dir>/scripts/route_skills.py show "<skill_id>" --path . --json
-python <skill_dir>/scripts/route_skills.py bind --skill "<skill_id>" --target "<rel_file>" --symbol "FUNC:<fn_name>" --reason "<why>" --path . --json
-python <skill_dir>/scripts/doctor.py audit [--container] [--fix] --path . --json
-python <skill_dir>/scripts/audit.py list [--event-type "<TYPE>"] [--role "<ROLE>"] [--limit 50] --path . --json
-python <skill_dir>/scripts/audit.py report --markdown [--out "GOVERNANCE_REPORT.md"] --path .
-python <skill_dir>/scripts/consolidate_memory.py --force --evolve-skills --path . --json
-```
-
----
-
-## Reference Index
-
-| Situation | Reference | Purpose |
-| :--- | :--- | :--- |
-| CLI flags & JSON output schemas | [`references/scripts_api_reference.md`](references/scripts_api_reference.md) | Schemas for `rebut` subcommands and wrapper scripts. |
-| Multi-round mutation feedback | [`references/tri_agent_arena.md`](references/tri_agent_arena.md) | Iterative mutation verification (`rebut arena`, max 3 rounds). |
-| Test failed execution or mutation check | [`references/proof_gate_guide.md`](references/proof_gate_guide.md) | Diagnosis codes (`WEAK_ASSERTION`, `UNCHECKED_SIDE_EFFECT`, `MISSING_EXCEPTION_CONTRACT`). |
-| Impact analysis or reviewer lookup | [`references/tier2_guide.md`](references/tier2_guide.md) | Bounded 3-hop weighted call-graph BFS impact estimation and `git log` triage. |
-| Polyglot projects (Rust, Go, JS, TS, C, C++, Java, C#) | [`references/universal_lcov_guide.md`](references/universal_lcov_guide.md) | 9-language Tree-sitter AST extraction and `[runners]` config. |
-| Installing across agent tools | [`references/agent_integration.md`](references/agent_integration.md) | Setup via `rebut init --hooks all --ci` or `npx skills add`. |
+| Topic | Reference |
+| :--- | :--- |
+| Plumbing commands (`verify-proof`, `pr-gate`, `check-code`, `spec`, `skill`, `audit`, `test`) & JSON schemas | [`references/scripts_api_reference.md`](references/scripts_api_reference.md) |
+| Proof grades (`TITANIUM`/`SILVER`/`NO_MUTANTS`/`BRONZE`/`NONE`), Entry-Trap & failure codes | [`references/proof_gate_guide.md`](references/proof_gate_guide.md) |
+| Iterative mutation loop & Tri-Agent Arena | [`references/tri_agent_arena.md`](references/tri_agent_arena.md) |
+| Call-graph impact, triage & polyglot `[runners]` config | [`references/tier2_guide.md`](references/tier2_guide.md), [`references/universal_lcov_guide.md`](references/universal_lcov_guide.md) |
+| IDE/CI hooks & `REBUT_*` environment variables | [`references/agent_integration.md`](references/agent_integration.md) |

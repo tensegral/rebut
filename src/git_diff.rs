@@ -1,11 +1,17 @@
 use crate::ast_graph::{
-    MAX_SOURCE_FILE_BYTES, detect_language_for_ext, is_declaration_file, is_test_file_path,
+    MAX_SOURCE_FILE_BYTES, detect_language_for_ext, is_declaration_file, is_noisy_rel_dir,
+    is_test_file_path, read_bounded_source_file,
 };
 use crate::config::normalize_rel_path;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::Read;
 use std::path::Path;
 use std::process::Command;
+
+/// Git's universal empty-tree object SHA used when diffing an unborn `HEAD` working tree.
+pub const GIT_EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct GitDiffError {
@@ -54,12 +60,16 @@ pub struct PrDiffSummary {
     pub merge_base: String,
     pub files: Vec<FileDiffEntry>,
     pub changed_code_files: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deleted_code_files: Vec<String>,
     pub changed_test_files: Vec<String>,
     pub rust_inline_test_files: Vec<String>,
     pub binary_files_skipped: Vec<String>,
     pub is_docs_or_non_code_only: bool,
     #[serde(skip)]
     pub added_lines_by_file: HashMap<String, HashSet<usize>>,
+    #[serde(skip)]
+    pub changed_hunk_lines_by_file: HashMap<String, HashSet<usize>>,
 }
 
 /// Validates a single git ref (`main`, `origin/main`, `HEAD~1`, 40-hex SHA, `v1.0.0-rc.1`)
@@ -284,10 +294,48 @@ pub fn parse_unified_zero_hunk_header(line: &str) -> Option<LineRange> {
     })
 }
 
+/// Parses `@@ -a[,b] +c[,d] @@` hunk header returning `(Option<LineRange>, Option<anchor_line>)`
+/// where pure-deletion hunks (`+c,0`) still yield `Some(c.max(1))` as the changed hunk anchor line
+/// so hunk-scoped mutation testing mutates surrounding guards after a guard deletion.
+fn parse_unified_zero_hunk_with_anchor(line: &str) -> Option<(Option<LineRange>, usize)> {
+    let rest = line.strip_prefix("@@ ")?;
+    let header_body = rest.split(" @@").next()?;
+    let plus_part = header_body
+        .split_whitespace()
+        .find(|tok| tok.starts_with('+'))?;
+    let nums = plus_part.strip_prefix('+')?;
+    let (start_s, count_s) = match nums.split_once(',') {
+        Some((s, c)) => (s, Some(c)),
+        None => (nums, None),
+    };
+    let start = start_s.parse::<usize>().ok()?;
+    let count = match count_s {
+        Some(c) => c.parse::<usize>().ok()?,
+        None => 1,
+    };
+    if count == 0 {
+        return Some((None, start.max(1)));
+    }
+    if start == 0 {
+        return None;
+    }
+    Some((
+        Some(LineRange {
+            start,
+            end: start.saturating_add(count - 1),
+        }),
+        start,
+    ))
+}
+
 /// Parses `git diff -U0 --no-ext-diff --no-color --src-prefix=a/ --dst-prefix=b/ -M` output
-/// into per-file `Vec<LineRange>` of 1-based added/modified lines.
-fn parse_u0_added_ranges(diff_text: &str) -> HashMap<String, Vec<LineRange>> {
+/// into `(added_ranges_map, changed_hunk_lines_by_file)` where `changed_hunk_lines_by_file`
+/// also includes pure-deletion hunk anchor lines (`start.max(1)`).
+fn parse_u0_hunk_ranges(
+    diff_text: &str,
+) -> (HashMap<String, Vec<LineRange>>, HashMap<String, HashSet<usize>>) {
     let mut map: HashMap<String, Vec<LineRange>> = HashMap::new();
+    let mut hunk_lines: HashMap<String, HashSet<usize>> = HashMap::new();
     let mut current_file: Option<String> = None;
 
     for raw_line in diff_text.lines() {
@@ -315,9 +363,24 @@ fn parse_u0_added_ranges(diff_text: &str) -> HashMap<String, Vec<LineRange>> {
         }
         if line.starts_with("@@ ")
             && let Some(ref rel) = current_file
-            && let Some(range) = parse_unified_zero_hunk_header(line)
+            && let Some((range_opt, anchor)) = parse_unified_zero_hunk_with_anchor(line)
         {
-            map.entry(rel.clone()).or_default().push(range);
+            let entry = hunk_lines.entry(rel.clone()).or_default();
+            if let Some(range) = range_opt {
+                for ln in range.start..=range.end {
+                    entry.insert(ln);
+                }
+                map.entry(rel.clone()).or_default().push(range);
+            } else {
+                // Pure-deletion hunk (`count == 0`): anchor on immediate neighbors `anchor ± 1`
+                // so deleting a guard line still triggers mutation on the adjacent statement without
+                // bleeding onto untouched lines of added/modified hunks.
+                let lo = anchor.saturating_sub(1).max(1);
+                let hi = anchor.saturating_add(1);
+                for ln in lo..=hi {
+                    entry.insert(ln);
+                }
+            }
         }
     }
 
@@ -335,7 +398,7 @@ fn parse_u0_added_ranges(diff_text: &str) -> HashMap<String, Vec<LineRange>> {
         }
         *ranges = merged;
     }
-    map
+    (map, hunk_lines)
 }
 
 fn normalized_test_stem(rel_path: &str) -> String {
@@ -558,8 +621,238 @@ pub fn compute_pr_diff(
     let status_records = parse_name_status_z(&ns_bytes);
     let numstat_map = parse_numstat_z(&numstat_bytes);
     let u0_text = String::from_utf8_lossy(&u0_bytes);
-    let added_ranges_map = parse_u0_added_ranges(&u0_text);
+    let (added_ranges_map, changed_hunk_lines_by_file) = parse_u0_hunk_ranges(&u0_text);
 
+    Ok(classify_diff_records(
+        repo_path,
+        base.trim().to_string(),
+        base_resolved_ref,
+        head.trim().to_string(),
+        head_sha.clone(),
+        merge_base,
+        status_records,
+        &numstat_map,
+        &added_ranges_map,
+        changed_hunk_lines_by_file,
+        |ap| git_show_file_at_ref(repo_path, &head_sha, ap),
+    ))
+}
+
+/// Resolves the canonical repository top-level directory for `repo_path` when inside a git worktree.
+pub fn resolve_git_toplevel(repo_path: &Path) -> Option<std::path::PathBuf> {
+    let bytes = run_git_bytes(repo_path, &["rev-parse", "--show-toplevel"]).ok()?;
+    let raw = String::from_utf8_lossy(&bytes).trim().to_string();
+    if raw.is_empty() {
+        None
+    } else {
+        Some(std::path::PathBuf::from(raw))
+    }
+}
+
+enum UntrackedFileKind {
+    Skip,
+    Binary,
+    Text(usize),
+}
+
+fn inspect_untracked_file(abs_path: &Path) -> UntrackedFileKind {
+    // Use symlink_metadata so untracked symlinks pointing outside the repo are NEVER followed.
+    let Ok(meta) = fs::symlink_metadata(abs_path) else {
+        return UntrackedFileKind::Skip;
+    };
+    if meta.file_type().is_symlink() || !meta.file_type().is_file() {
+        return UntrackedFileKind::Skip;
+    }
+    if meta.len() > MAX_SOURCE_FILE_BYTES {
+        return UntrackedFileKind::Skip;
+    }
+    let Ok(mut f) = fs::File::open(abs_path) else {
+        return UntrackedFileKind::Skip;
+    };
+    let mut buf = [0u8; 8192];
+    match f.read(&mut buf) {
+        Ok(n) if buf[..n].contains(&0u8) => UntrackedFileKind::Binary,
+        Ok(_) => {
+            let line_count = read_bounded_source_file(abs_path)
+                .map(|c| c.lines().count().max(1))
+                .unwrap_or(1);
+            UntrackedFileKind::Text(line_count)
+        }
+        Err(_) => UntrackedFileKind::Skip,
+    }
+}
+
+/// Computes a hunk-aware git diff against the live working tree (staged + unstaged + untracked).
+///
+/// - When `base` is `None`: diffs working tree vs `HEAD` (or Git's empty-tree SHA on unborn `HEAD`).
+/// - When `base` is `Some(ref)`: resolves `base` fail-closed and diffs working tree vs
+///   `merge-base(base, HEAD)` (falling back to `base` if `HEAD` is unborn).
+pub fn compute_worktree_diff(
+    repo_path: &Path,
+    base: Option<&str>,
+) -> Result<PrDiffSummary, GitDiffError> {
+    let in_wt = run_git_bytes(repo_path, &["rev-parse", "--is-inside-work-tree"]);
+    if in_wt.is_err() {
+        return Err(GitDiffError {
+            code: "NOT_A_GIT_REPO".to_string(),
+            message: format!(
+                "Directory `{}` is not inside a git repository.",
+                repo_path.display()
+            ),
+            remediation: "Run `rebut verify` inside a git checkout.".to_string(),
+        });
+    }
+
+    let head_sha_opt = rev_parse_commit(repo_path, "HEAD");
+    let (base_requested, base_resolved_ref, diff_ref) = if let Some(raw_base) =
+        base.map(str::trim).filter(|s| !s.is_empty())
+    {
+        let (resolved_name, base_sha) = resolve_base_ref(repo_path, raw_base)?;
+        let mb = if let Some(ref head_sha) = head_sha_opt {
+            let mb_bytes = run_git_bytes(repo_path, &["merge-base", &base_sha, head_sha])
+                .map_err(|err| GitDiffError {
+                    code: "SHALLOW_OR_UNRELATED_HISTORY".to_string(),
+                    message: format!(
+                        "Could not compute `git merge-base` between `{}` and HEAD: {}",
+                        resolved_name, err
+                    ),
+                    remediation: "Ensure full git history (`fetch-depth: 0`) or pass a reachable `--base <ref>`.".to_string(),
+                })?;
+            let s = String::from_utf8_lossy(&mb_bytes).trim().to_string();
+            if s.is_empty() { base_sha } else { s }
+        } else {
+            base_sha
+        };
+        (raw_base.to_string(), resolved_name, mb)
+    } else if let Some(head_sha) = head_sha_opt {
+        ("HEAD".to_string(), "HEAD".to_string(), head_sha)
+    } else {
+        (
+            "EMPTY_TREE".to_string(),
+            "EMPTY_TREE".to_string(),
+            GIT_EMPTY_TREE_SHA.to_string(),
+        )
+    };
+
+    let ns_bytes = run_git_bytes(
+        repo_path,
+        &["diff", "--name-status", "-M", "-z", &diff_ref],
+    )
+    .map_err(|err| GitDiffError {
+        code: "GIT_COMMAND_FAILED".to_string(),
+        message: format!("`git diff --name-status` failed: {}", err),
+        remediation: "Verify git repository integrity.".to_string(),
+    })?;
+    let numstat_bytes = run_git_bytes(
+        repo_path,
+        &["diff", "--numstat", "-M", "-z", &diff_ref],
+    )
+    .map_err(|err| GitDiffError {
+        code: "GIT_COMMAND_FAILED".to_string(),
+        message: format!("`git diff --numstat` failed: {}", err),
+        remediation: "Verify git repository integrity.".to_string(),
+    })?;
+    let u0_bytes = run_git_bytes(
+        repo_path,
+        &[
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "-U0",
+            "--no-ext-diff",
+            "--no-color",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            "-M",
+            &diff_ref,
+        ],
+    )
+    .map_err(|err| GitDiffError {
+        code: "GIT_COMMAND_FAILED".to_string(),
+        message: format!("`git diff -U0` failed: {}", err),
+        remediation: "Verify git repository integrity.".to_string(),
+    })?;
+
+    let mut status_records = parse_name_status_z(&ns_bytes);
+    let mut numstat_map = parse_numstat_z(&numstat_bytes);
+    let u0_text = String::from_utf8_lossy(&u0_bytes);
+    let (mut added_ranges_map, mut changed_hunk_lines_by_file) = parse_u0_hunk_ranges(&u0_text);
+
+    // Merge untracked non-ignored files (`git ls-files --others --exclude-standard -z`)
+    if let Ok(untracked_bytes) = run_git_bytes(
+        repo_path,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+    ) {
+        let mut seen_paths: HashSet<String> = status_records
+            .iter()
+            .map(|(_, p, _)| p.clone())
+            .collect();
+        for raw_chunk in untracked_bytes.split(|&b| b == 0) {
+            if raw_chunk.is_empty() {
+                continue;
+            }
+            let raw_p = String::from_utf8_lossy(raw_chunk);
+            let rel = normalize_rel_path(&raw_p);
+            if rel.is_empty() || is_noisy_rel_dir(&rel) || !seen_paths.insert(rel.clone()) {
+                continue;
+            }
+            let abs = repo_path.join(&rel);
+            match inspect_untracked_file(&abs) {
+                UntrackedFileKind::Skip => continue,
+                UntrackedFileKind::Binary => {
+                    status_records.push(("A".to_string(), rel.clone(), None));
+                    numstat_map.insert(rel, (true, 0, 0));
+                    continue;
+                }
+                UntrackedFileKind::Text(line_count) => {
+                    status_records.push(("A".to_string(), rel.clone(), None));
+                    numstat_map.insert(rel.clone(), (false, line_count, 0));
+                    added_ranges_map.insert(
+                        rel.clone(),
+                        vec![LineRange {
+                            start: 1,
+                            end: line_count,
+                        }],
+                    );
+                    let line_set: HashSet<usize> = (1..=line_count).collect();
+                    changed_hunk_lines_by_file.insert(rel, line_set);
+                }
+            }
+        }
+    }
+
+    Ok(classify_diff_records(
+        repo_path,
+        base_requested,
+        base_resolved_ref,
+        "WORKTREE".to_string(),
+        "WORKTREE".to_string(),
+        diff_ref,
+        status_records,
+        &numstat_map,
+        &added_ranges_map,
+        changed_hunk_lines_by_file,
+        |ap| read_bounded_source_file(&repo_path.join(ap)),
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_diff_records<F>(
+    repo_path: &Path,
+    base_requested: String,
+    base_resolved: String,
+    head_requested: String,
+    head_resolved: String,
+    merge_base: String,
+    status_records: Vec<(String, String, Option<String>)>,
+    numstat_map: &HashMap<String, (bool, usize, usize)>,
+    added_ranges_map: &HashMap<String, Vec<LineRange>>,
+    mut changed_hunk_lines_by_file: HashMap<String, HashSet<usize>>,
+    read_proposed: F,
+) -> PrDiffSummary
+where
+    F: Fn(&str) -> Option<String>,
+{
     // Collect deleted supported source files & `(lang_family, stem)` pairs for `source_also_deleted` exemption
     let lang_family = |p: &str| -> &'static str {
         let ext = Path::new(p)
@@ -600,6 +893,7 @@ pub fn compute_pr_diff(
 
     let mut files = Vec::new();
     let mut changed_code_files = Vec::new();
+    let mut deleted_code_files = Vec::new();
     let mut changed_test_files = Vec::new();
     let mut rust_inline_test_files = Vec::new();
     let mut binary_files_skipped = Vec::new();
@@ -635,9 +929,6 @@ pub fn compute_pr_diff(
                 normalize_rel_path(&b.test_file) == path
                     && deleted_source_paths.contains(&normalize_rel_path(&b.source_file))
             });
-            // Exempt splitting a test file `<dir>/<stem>.<ext>` into a same-stem test directory
-            // `<dir>/<stem>/*` in the same PR, ONLY when at least one added file under `<dir>/<stem>/`
-            // contains at least one real AST-parsed test case (blocks empty/comment-only bypasses).
             let split_dir_prefix = path
                 .to_ascii_lowercase()
                 .rsplit_once('.')
@@ -648,7 +939,7 @@ pub fn compute_pr_diff(
                     if !ap.to_ascii_lowercase().starts_with(&split_dir_prefix) {
                         return false;
                     }
-                    git_show_file_at_ref(repo_path, &head_sha, ap).is_some_and(|content| {
+                    read_proposed(ap).is_some_and(|content| {
                         !crate::test_integrity::extract_test_cases(&content, ap).is_empty()
                     })
                 });
@@ -671,6 +962,8 @@ pub fn compute_pr_diff(
                 }
             }
             added_lines_by_file.insert(path.clone(), line_set);
+        } else {
+            changed_hunk_lines_by_file.remove(&path);
         }
 
         if !is_binary {
@@ -678,6 +971,8 @@ pub fn compute_pr_diff(
                 changed_test_files.push(path.clone());
             } else if is_code && status != "D" {
                 changed_code_files.push(path.clone());
+            } else if is_code && status == "D" {
+                deleted_code_files.push(path.clone());
             }
             if is_rust_inline_candidate {
                 rust_inline_test_files.push(path.clone());
@@ -701,23 +996,26 @@ pub fn compute_pr_diff(
     }
 
     let is_docs_or_non_code_only = changed_code_files.is_empty()
+        && deleted_code_files.is_empty()
         && changed_test_files.is_empty()
         && rust_inline_test_files.is_empty();
 
-    Ok(PrDiffSummary {
-        base_requested: base.trim().to_string(),
-        base_resolved: base_resolved_ref,
-        head_requested: head.trim().to_string(),
-        head_resolved: head_sha,
+    PrDiffSummary {
+        base_requested,
+        base_resolved,
+        head_requested,
+        head_resolved,
         merge_base,
         files,
         changed_code_files,
+        deleted_code_files,
         changed_test_files,
         rust_inline_test_files,
         binary_files_skipped,
         is_docs_or_non_code_only,
         added_lines_by_file,
-    })
+        changed_hunk_lines_by_file,
+    }
 }
 
 #[cfg(test)]

@@ -20,11 +20,12 @@ use rebut::graph_rag::CodeGraphRAG;
 use rebut::hooks::{
     check_proof_certification_role, install_ci_workflow, install_hooks, run_hook_event,
 };
-use rebut::mcp::serve_mcp_stdio;
+use rebut::mcp::serve_mcp_stdio_with_options;
 use rebut::memory_cls::GraphMemoryManager;
 use rebut::mutation_gate::MicroMutationGate;
 use rebut::pr_gate::{
-    PrGateOptions, format_github_annotations, run_pr_gate, write_pr_gate_outputs,
+    PrGateOptions, format_github_annotations, format_verify_compact, run_pr_gate,
+    write_pr_gate_outputs,
 };
 use rebut::skill_graph::{
     add_skill_to_graph, bind_skill_with_symbol, catalog_global_skills,
@@ -50,7 +51,8 @@ fn print_json<T: serde::Serialize>(val: &T) {
 #[command(
     name = "rebut",
     version,
-    about = "Catch AI-written fake tests & verify changed functions with <10s diff-scoped AST mutation testing — 1 Rust binary, 9 languages, $0 LLM cost."
+    about = "Zero-config verification kernel: anti-tamper + hunk CodeGuard + hunk AST mutation + witness + 2-hop impact — 1 Rust binary, 9 languages, $0 LLM cost.",
+    after_help = "Plumbing & enterprise commands (`pr-gate`, `verify-proof`, `check-code`, `hook`, `mcp`, `spec`, `audit`, `test`, `impact`, etc.) remain callable; see docs/cli-reference.md."
 )]
 struct Cli {
     /// Enable verbose diagnostic logging to stderr
@@ -65,7 +67,29 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Verify working-tree (or branch) changes: anti-tamper, CodeGuard, hunk AST mutation, witness & 2-hop impact
+    #[command(display_order = 1)]
+    Verify {
+        /// Optional git base ref to diff against (default: live working tree vs HEAD)
+        #[arg(long)]
+        base: Option<String>,
+        /// Fast <50ms Layer-1 check only (anti-tamper + hunk CodeGuard; skips mutation & impact)
+        #[arg(long)]
+        fast: bool,
+        /// Max changed functions to mutate (default 8)
+        #[arg(long, default_value_t = 8)]
+        max_targets: usize,
+        /// Max viable AST mutants per changed function (default 8)
+        #[arg(long, default_value_t = 8)]
+        max_mutants: usize,
+        #[arg(long, alias = "repo", default_value = ".")]
+        path: String,
+        /// Emit full machine-readable JSON report instead of compact summary
+        #[arg(long)]
+        json: bool,
+    },
     /// Scan repository diff/files and list untested functions
+    #[command(hide = true)]
     Scan {
         #[arg(long, alias = "repo", default_value = ".")]
         path: String,
@@ -79,6 +103,7 @@ enum Commands {
         json: bool,
     },
     /// Refresh the repository AST topology and runtime verification map
+    #[command(hide = true)]
     Refresh {
         #[arg(long, alias = "repo", default_value = ".")]
         path: String,
@@ -89,7 +114,8 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Extract scoped AST context, call-graph attention, and failure memory for a target
+    /// Extract scoped AST context (or `--blind` context for independent test authoring)
+    #[command(display_order = 2)]
     Context {
         #[arg(long, alias = "targets")]
         target: Option<String>,
@@ -104,8 +130,8 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// [Core] Run target tests and AST mutation verification
-    #[command(display_order = 3)]
+    /// [Plumbing] Run target tests and AST mutation verification
+    #[command(hide = true)]
     VerifyProof {
         #[arg(long, alias = "targets")]
         target: String,
@@ -131,6 +157,7 @@ enum Commands {
         json: bool,
     },
     /// Explain multi-hop topological attention (GraphRAG) for a target symbol
+    #[command(hide = true)]
     ExplainAttention {
         #[arg(long)]
         target: String,
@@ -148,6 +175,7 @@ enum Commands {
         json: bool,
     },
     /// Predict change impact blast radius
+    #[command(hide = true)]
     Impact {
         #[arg(long)]
         target: String,
@@ -159,6 +187,7 @@ enum Commands {
         json: bool,
     },
     /// Deterministic Graph Bug Triage & Reviewer Recommendation
+    #[command(hide = true)]
     Triage {
         #[arg(allow_hyphen_values = true)]
         query_pos: Option<String>,
@@ -174,6 +203,7 @@ enum Commands {
         json: bool,
     },
     /// Referee a Tri-Agent Adversarial Arena round (Blue vs 3 Red Personas)
+    #[command(hide = true)]
     Arena {
         #[arg(long)]
         target: String,
@@ -191,6 +221,7 @@ enum Commands {
         json: bool,
     },
     /// Run Sleep Consolidation to synthesize empirical lessons into repository axioms
+    #[command(hide = true)]
     Sleep {
         #[arg(long, alias = "repo", default_value = ".")]
         path: String,
@@ -204,13 +235,14 @@ enum Commands {
         json: bool,
     },
     /// Manage empirical failure lessons and repository testing axioms
+    #[command(hide = true)]
     Memory {
         #[arg(long, alias = "repo")]
         path: Option<String>,
         #[command(subcommand)]
         sub: MemorySubcommands,
     },
-    /// [Core] Initialize rebut.toml, optional external state mode, hooks, and CI workflow
+    /// Initialize rebut.toml, optional external state mode, IDE/Git hooks, and CI workflow
     #[command(display_order = 4)]
     Init {
         #[arg(long, alias = "repo", default_value = ".")]
@@ -226,17 +258,19 @@ enum Commands {
         json: bool,
     },
     /// Manage 8-field function contracts, snapshots, and documentation search in the graph
-    #[command(visible_alias = "doc")]
+    #[command(hide = true, alias = "doc")]
     Spec {
         #[command(subcommand)]
         sub: SpecSubcommands,
     },
     /// Manage function-primary Skill-in-Graph discovery, inspection, full skill loading, global catalog, and bindings
+    #[command(hide = true)]
     Skill {
         #[command(subcommand)]
         sub: SkillSubcommands,
     },
     /// Generate pre-code implementation blueprint, function-level skill map, sibling archetype, and Spec Lock
+    #[command(hide = true)]
     Blueprint {
         #[arg(long)]
         file: String,
@@ -251,8 +285,8 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// [Core] Run static code guard checking diff hunks for AI shortcuts, spec drift, and layer rules
-    #[command(display_order = 2)]
+    /// [Plumbing] Run static code guard checking diff hunks for AI shortcuts, spec drift, and layer rules
+    #[command(hide = true)]
     CheckCode {
         #[arg(long, value_delimiter = ',')]
         files: Vec<String>,
@@ -269,26 +303,26 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// [Core] Install and execute lifecycle hooks for Claude Code, Cursor, Codex, and Git
-    #[command(display_order = 6)]
+    /// [Plumbing] Install and execute lifecycle hooks for Claude Code, Cursor, Codex, and Git
+    #[command(hide = true)]
     Hook {
         #[command(subcommand)]
         sub: HookSubcommands,
     },
-    /// [Core] Run built-in JSON-RPC MCP server over stdio
-    #[command(display_order = 5)]
+    /// [Plumbing] Run built-in JSON-RPC MCP server over stdio
+    #[command(hide = true)]
     Mcp {
         #[command(subcommand)]
         sub: McpSubcommands,
     },
-    /// [Advanced] Inspect and manage verified Test-in-Graph registry (`docs/specs/test_graph.json`)
-    #[command(display_order = 20)]
+    /// [Plumbing] Inspect and manage verified Test-in-Graph registry (`docs/specs/test_graph.json`)
+    #[command(hide = true)]
     Test {
         #[command(subcommand)]
         sub: TestSubcommands,
     },
-    /// [Core] Audit repository hygiene, container health, and graph drift
-    #[command(display_order = 7)]
+    /// Audit repository hygiene, container health, secrets, and graph drift
+    #[command(display_order = 3)]
     Doctor {
         #[arg(long)]
         fix: bool,
@@ -301,8 +335,8 @@ enum Commands {
         #[command(subcommand)]
         sub: Option<DoctorSubcommands>,
     },
-    /// [Core] Run Day-1 Zero-Config PR Gate (hunk-scoped anti-tamper + CodeGuard + optional Layer-2 mutation testing)
-    #[command(display_order = 1)]
+    /// [Plumbing] Run Day-1 Zero-Config PR Gate (hunk-scoped anti-tamper + CodeGuard + optional Layer-2 mutation testing)
+    #[command(hide = true)]
     PrGate {
         /// Base git ref to diff against (e.g. `main`, `origin/main`, or PR base SHA)
         #[arg(long)]
@@ -327,6 +361,9 @@ enum Commands {
         /// Promote NO_MATCHING_TEST_FOUND from warning to error in Layer-2 mode
         #[arg(long)]
         require_tests: bool,
+        /// Restrict Layer-2 mutation candidates to lines inside changed diff hunks (+-2 lines)
+        #[arg(long)]
+        hunk_only: bool,
         /// Write machine-readable JSON report to this path (written even on exit code 2)
         #[arg(long)]
         out_json: Option<String>,
@@ -340,6 +377,7 @@ enum Commands {
         json: bool,
     },
     /// Query and report governance telemetry from audit_events.jsonl
+    #[command(hide = true)]
     Audit {
         #[command(subcommand)]
         sub: AuditSubcommands,
@@ -595,6 +633,9 @@ enum McpSubcommands {
     Serve {
         #[arg(long, alias = "repo", default_value = ".")]
         path: String,
+        /// Advertise all 13 MCP tools (including enterprise Spec/Skill/Test/Audit tools) instead of the 3 default front-door tools
+        #[arg(long)]
+        full: bool,
     },
 }
 
@@ -1342,7 +1383,9 @@ fn execute_command(cmd: Commands) {
             }
         },
         Commands::Mcp { sub } => match sub {
-            McpSubcommands::Serve { path } => serve_mcp_stdio(Path::new(&path)),
+            McpSubcommands::Serve { path, full } => {
+                serve_mcp_stdio_with_options(Path::new(&path), full)
+            }
         },
         Commands::Test { sub } => match sub {
             TestSubcommands::List { path, json: _ } => {
@@ -1480,6 +1523,40 @@ fn execute_command(cmd: Commands) {
                 }
             }
         }
+        Commands::Verify {
+            base,
+            fast,
+            max_targets,
+            max_mutants,
+            path,
+            json,
+        } => {
+            if let Err(msg) = check_proof_certification_role(current_agent_role().as_deref()) {
+                if json {
+                    print_json(&serde_json::json!({
+                        "status": "error",
+                        "code": "ROLE_FIREWALL_BLOCK",
+                        "verdict": "fail",
+                        "exit_code": 1,
+                        "message": msg,
+                    }));
+                } else {
+                    eprintln!("REBUT VERIFY: REJECT [ROLE_FIREWALL_BLOCK] {}", msg);
+                }
+                std::process::exit(1);
+            }
+            let repo = Path::new(&path);
+            let opts = PrGateOptions::for_verify(base, fast, max_targets, max_mutants);
+            let report = run_pr_gate(repo, &opts);
+            if json {
+                print_json(&report);
+            } else {
+                println!("{}", format_verify_compact(&report));
+            }
+            if report.exit_code != 0 {
+                std::process::exit(report.exit_code);
+            }
+        }
         Commands::PrGate {
             base,
             head,
@@ -1489,20 +1566,36 @@ fn execute_command(cmd: Commands) {
             max_mutants,
             mutation_budget_secs,
             require_tests,
+            hunk_only,
             out_json,
             out_markdown,
             github_annotations,
             json: _,
         } => {
+            let role_opt = current_agent_role();
+            if role_opt.as_deref() == Some("verifier_blind") || !mutate_paths.is_empty() {
+                if let Err(msg) = check_proof_certification_role(role_opt.as_deref()) {
+                    print_json(&serde_json::json!({
+                        "status": "error",
+                        "code": "ROLE_FIREWALL_BLOCK",
+                        "verdict": "fail",
+                        "exit_code": 1,
+                        "message": msg,
+                    }));
+                    std::process::exit(1);
+                }
+            }
             let repo = Path::new(&path);
             let opts = PrGateOptions {
                 base,
                 head,
                 mutate_paths,
-                max_targets,
-                max_mutants,
+                max_targets: max_targets.min(100),
+                max_mutants: max_mutants.clamp(1, 256),
                 mutation_budget_secs,
                 require_tests,
+                hunk_only_mutation: hunk_only,
+                ..PrGateOptions::default()
             };
             let report = run_pr_gate(repo, &opts);
             if let Err(err) =

@@ -14,7 +14,7 @@ pub fn check_proof_certification_role(role: Option<&str>) -> Result<(), String> 
         return Ok(());
     };
     match raw.to_ascii_lowercase().as_str() {
-        "verifier" => Ok(()),
+        "verifier" | "single" | "default" | "none" => Ok(()),
         "verifier_blind" => Err(
             "REBUT ROLE FIREWALL (`verifier_blind`): proof certification runs live mutations and leaks source diffs; transition to `verifier` (Phase B) before running mutation proof or binding test graph.".to_string(),
         ),
@@ -26,7 +26,10 @@ pub fn check_proof_certification_role(role: Option<&str>) -> Result<(), String> 
             "REBUT ROLE FIREWALL (`{}`): Architect/Planner cannot certify runtime proofs or bind test graph; hand off verification to `verifier`.",
             raw
         )),
-        _ => Ok(()),
+        _ => Err(format!(
+            "REBUT ROLE FIREWALL (`{}`): Unrecognized `REBUT_AGENT_ROLE` blocked fail-closed; use `verifier` or unset `REBUT_AGENT_ROLE`.",
+            raw
+        )),
     }
 }
 

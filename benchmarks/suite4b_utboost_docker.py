@@ -446,9 +446,53 @@ def _eval_one_instance(
                     "mutation_score": mp.get("mutation_score"),
                 }
 
+            def measure_hunk_verify(code_patch: str, test_patch_file: str) -> dict[str, Any]:
+                """Runs Chặng 2 zero-config Hunk-Only `rebut verify` (exact hunk lines + witness + impact)."""
+                cmd = (
+                    "set -e; cd /testbed; git reset --hard -q; git clean -fdq; "
+                    "cp /work_patches/rebut.toml /testbed/rebut.toml; "
+                    f"git apply /work_patches/{code_patch}; "
+                    f"if [ -s /work_patches/{test_patch_file} ]; then git apply /work_patches/{test_patch_file}; fi; "
+                    f"rebut verify --path /testbed --max-targets 4 --max-mutants {max_mutants} --json"
+                )
+                p = run_in_container(cmd)
+                obj = parse_json_output(p.stdout) or {}
+                summ = obj.get("summary") or {}
+                findings = obj.get("findings") or []
+                mk = int(summ.get("mutants_killed") or 0)
+                ms = int(summ.get("mutants_survived") or 0)
+                mt = mk + ms
+                wit_runtime = sum(
+                    1
+                    for f in findings
+                    if isinstance(f.get("witness"), dict) and f["witness"].get("kind") == "runtime_counterexample"
+                )
+                wit_hint = sum(
+                    1
+                    for f in findings
+                    if isinstance(f.get("witness"), dict) and f["witness"].get("kind") == "boundary_gap_hint"
+                )
+                return {
+                    "exit_code": p.returncode,
+                    "verdict": str(obj.get("verdict") or "unknown"),
+                    "errors": int(summ.get("errors") or 0),
+                    "warnings": int(summ.get("warnings") or 0),
+                    "targets_mutated": int(summ.get("targets_mutated") or 0),
+                    "mutants_total": mt,
+                    "mutants_killed": mk,
+                    "mutants_survived": ms,
+                    "mutation_score": round(mk / mt, 4) if mt > 0 else None,
+                    "witness_runtime_count": wit_runtime,
+                    "witness_hint_count": wit_hint,
+                    "impact_runs": len(obj.get("impact_test_results") or []),
+                    "timing_ms": int(obj.get("timing_ms") or 0),
+                }
+
             target_id = resolve_exact_target("gold.patch", gold_patch, target_id, src_file)
             orig_res = measure_mutation("gold.patch", "orig_test.patch", target_id, src_file) if orig_test_patch.strip() else None
             utb_res = measure_mutation("gold.patch", "utb_test.patch", target_id, src_file)
+            orig_hunk_verify = measure_hunk_verify("gold.patch", "orig_test.patch") if orig_test_patch.strip() else None
+            utb_hunk_verify = measure_hunk_verify("gold.patch", "utb_test.patch")
 
             frontier_results: dict[str, Any] = {}
             for label, fpatch in frontier_patches.items():
@@ -477,9 +521,14 @@ def _eval_one_instance(
                 op = run_in_container(oracle_cmd, timeout=240)
                 utboost_pass = op.returncode == 0
 
-                # 3. Rebut Mutation Gate on frontier patch under ORIGINAL weak PR tests
+                # 3. Rebut Mutation Gate on frontier patch under ORIGINAL weak PR tests (whole-fn vs Hunk-Only verify)
                 mut_res = (
                     measure_mutation(pfile, "orig_test.patch", eff_tgt, eff_src)
+                    if orig_test_patch.strip()
+                    else None
+                )
+                hunk_verify_res = (
+                    measure_hunk_verify(pfile, "orig_test.patch")
                     if orig_test_patch.strip()
                     else None
                 )
@@ -491,6 +540,7 @@ def _eval_one_instance(
                     "pr_gate_errors": int(g_obj.get("errors") or 0),
                     "target_id": eff_tgt,
                     "mutation_on_orig_tests": mut_res,
+                    "hunk_verify_on_orig_tests": hunk_verify_res,
                 }
 
             return {
@@ -502,6 +552,8 @@ def _eval_one_instance(
                 "test_file": test_file,
                 "original_test_patch": orig_res,
                 "utboost_test_patch": utb_res,
+                "original_hunk_verify": orig_hunk_verify,
+                "utboost_hunk_verify": utb_hunk_verify,
                 "frontier_2026": frontier_results,
                 "elapsed_sec": round(time.perf_counter() - t0, 2),
             }
@@ -599,6 +651,30 @@ def main() -> int:
             for x in recs
             if x.get("mutation_on_orig_tests") and x["mutation_on_orig_tests"].get("mutation_score") is not None
         ]
+        hv_fp_rejected = sum(
+            1
+            for x in fp_recs
+            if (x.get("hunk_verify_on_orig_tests") or {}).get("exit_code") == 1
+        )
+        hv_tp_rejected = sum(
+            1
+            for x in tp_recs
+            if (x.get("hunk_verify_on_orig_tests") or {}).get("exit_code") == 1
+        )
+        hv_tp_passed = sum(
+            1
+            for x in tp_recs
+            if (x.get("hunk_verify_on_orig_tests") or {}).get("exit_code") == 0
+        )
+        hv_scores = [
+            float(x["hunk_verify_on_orig_tests"]["mutation_score"]) * 100.0
+            for x in recs
+            if x.get("hunk_verify_on_orig_tests") and x["hunk_verify_on_orig_tests"].get("mutation_score") is not None
+        ]
+        hv_wit_rt = sum(
+            int((x.get("hunk_verify_on_orig_tests") or {}).get("witness_runtime_count") or 0)
+            for x in recs
+        )
         frontier_summary[label] = {
             "swebench_run_id": run_dir,
             "s3_source": f"{S3_SWEBENCH_BASE}/{run_dir}/logs/",
@@ -607,9 +683,30 @@ def main() -> int:
             "true_positive_under_utboost": len(tp_recs),
             "fp_refused_titanium": fp_refused,
             "tp_refused_titanium": tp_refused,
+            "hunk_verify_fp_rejected": hv_fp_rejected,
+            "hunk_verify_tp_rejected": hv_tp_rejected,
+            "hunk_verify_tp_passed": hv_tp_passed,
+            "hunk_verify_mean_mutation_score_pct": round(sum(hv_scores) / max(1, len(hv_scores)), 2) if hv_scores else None,
+            "hunk_verify_runtime_witnesses": hv_wit_rt,
             "pr_gate_flagged": sum(1 for x in recs if int(x.get("pr_gate_exit") or 0) != 0),
             "mean_mutation_score_on_orig_tests_pct": round(sum(all_scores) / max(1, len(all_scores)), 2),
         }
+
+    hv_orig_scores = [
+        float(r["original_hunk_verify"]["mutation_score"]) * 100.0
+        for r in executed
+        if r.get("original_hunk_verify") and r["original_hunk_verify"].get("mutation_score") is not None
+    ]
+    hv_utb_scores = [
+        float(r["utboost_hunk_verify"]["mutation_score"]) * 100.0
+        for r in executed
+        if r.get("utboost_hunk_verify") and r["utboost_hunk_verify"].get("mutation_score") is not None
+    ]
+    hv_utb_pass_count = sum(
+        1
+        for r in executed
+        if r.get("utboost_hunk_verify") and int(r["utboost_hunk_verify"].get("exit_code", 1)) == 0
+    )
 
     payload = {
         "suite": "suite4b_utboost_docker",
@@ -624,6 +721,9 @@ def main() -> int:
             "original_weak_test_exposed_count": orig_exposed,
             "original_mean_mutation_score_pct": round(sum(orig_scores) / max(1, len(orig_scores)), 2),
             "utboost_mean_mutation_score_pct": round(sum(utb_scores) / max(1, len(utb_scores)), 2),
+            "hunk_verify_orig_mean_mutation_score_pct": round(sum(hv_orig_scores) / max(1, len(hv_orig_scores)), 2) if hv_orig_scores else None,
+            "hunk_verify_utboost_mean_mutation_score_pct": round(sum(hv_utb_scores) / max(1, len(hv_utb_scores)), 2) if hv_utb_scores else None,
+            "hunk_verify_utboost_gold_pass_count": hv_utb_pass_count,
             "elapsed_sec": round(time.perf_counter() - t0, 2),
         },
         "part_4b2_frontier_2026_s3": frontier_summary,

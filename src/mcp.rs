@@ -10,6 +10,7 @@ use crate::doctor::{
     archive_symbol_across_graphs, migrate_symbol_across_graphs, run_doctor_with_options,
 };
 use crate::mutation_gate::MicroMutationGate;
+use crate::pr_gate::{PrGateOptions, format_verify_compact, run_pr_gate};
 use crate::skill_graph::{
     add_skill_to_graph, bind_skill_with_symbol, catalog_global_skills,
     create_micro_skill_with_symbol, inspect_skills_for_target, list_all_skills_json,
@@ -83,7 +84,71 @@ fn write_mcp_frame<W: Write>(writer: &mut W, payload: &Value, use_content_length
     }
 }
 
-fn tool_definitions() -> Value {
+pub fn tool_definitions() -> Value {
+    tool_definitions_for_mode(true)
+}
+
+pub fn tool_definitions_for_mode(full: bool) -> Value {
+    let core_tools = vec![
+        json!({
+            "name": "rebut_verify",
+            "description": "Zero-config verification kernel: runs anti-tamper, hunk CodeGuard, hunk-scoped AST mutation, counterexample witness, and 2-hop caller impact tests on working-tree (or --base) changes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "base": { "type": "string", "description": "Optional git base ref (default: live working tree vs HEAD)" },
+                    "fast": { "type": "boolean", "description": "Layer-1 <50ms static + anti-tamper check only" },
+                    "max_targets": { "type": "integer", "description": "Max changed functions to mutate (default 8, max 100)" },
+                    "max_mutants": { "type": "integer", "description": "Max viable AST mutants per target (default 8, max 256)" },
+                    "verbose": { "type": "boolean", "description": "Return full PrGateReport JSON instead of lean compact summary" },
+                    "agent_role": { "type": "string", "description": "Optional agent role (overridden by REBUT_AGENT_ROLE env)" }
+                }
+            }
+        }),
+        json!({
+            "name": "rebut_scoped_context",
+            "description": "Extract scoped AST context, sibling guard hints, integration slice, failure memory, or blind black-box context (`blind: true`) without reading full files.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target": { "type": "string", "description": "Target symbol (FUNC:<file>::<symbol> or FILE:<file>)" },
+                    "file": { "type": "string", "description": "Repository-relative file path" },
+                    "blind": { "type": "boolean", "description": "Strip production source code for independent black-box test authoring" },
+                    "spec": { "type": "string", "description": "Optional explicit spec text or path" },
+                    "agent_role": { "type": "string" }
+                }
+            }
+        }),
+        json!({
+            "name": "rebut_doctor",
+            "description": "Audit repository hygiene, container security/secrets, and graph drift (or migrate/archive orphaned symbols).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["audit", "fix", "migrate", "archive"] },
+                    "container": { "type": "boolean", "description": "Include Dockerfile, localhost bind, CDN, and secret leak checks" },
+                    "from": { "type": "string" },
+                    "to": { "type": "string" },
+                    "target": { "type": "string" },
+                    "reason": { "type": "string" },
+                    "agent_role": { "type": "string" }
+                }
+            }
+        }),
+    ];
+
+    if !full {
+        return Value::Array(core_tools);
+    }
+
+    let mut all = core_tools;
+    if let Value::Array(extra) = full_extra_tool_definitions() {
+        all.extend(extra);
+    }
+    Value::Array(all)
+}
+
+fn full_extra_tool_definitions() -> Value {
     json!([
         {
             "name": "rebut_blueprint",
@@ -197,19 +262,6 @@ fn tool_definitions() -> Value {
             }
         },
         {
-            "name": "rebut_scoped_context",
-            "description": "Extract blind or full AST + Call-Graph context, specs, sibling guards, slice/concurrency hints, and unverified literals.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "target": { "type": "string" },
-                    "file": { "type": "string" },
-                    "blind": { "type": "boolean" },
-                    "spec": { "type": "string" }
-                }
-            }
-        },
-        {
             "name": "rebut_verify_proof",
             "description": "Execute tests (direct or 1-3 hop slice) and live AST mutation verification, sealing verified snapshots and updating docs/specs/test_graph.json automatically.",
             "inputSchema": {
@@ -241,21 +293,6 @@ fn tool_definitions() -> Value {
                     "pytest_args": { "type": "string" }
                 },
                 "required": ["action"]
-            }
-        },
-        {
-            "name": "rebut_doctor",
-            "description": "Audit Code/Spec/Skill/Test graph health (CODE_DRIFT_AFTER_VERIFY, ORPHAN_SYMBOL, REGRESSION_TEST_DROPPED, SKILL_CONFLICT, MISSING_REGISTERED_SKILL), auto-fix, or migrate/archive orphan symbols across all 4 ledgers.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "action": { "type": "string", "enum": ["audit", "fix", "migrate", "archive"] },
-                    "container": { "type": "boolean", "description": "Enable container/production Dockerfile, bind, port, CDN, and secret checks" },
-                    "from": { "type": "string", "description": "Old symbol reference `<file>::FUNC:<old>` for migrate" },
-                    "to": { "type": "string", "description": "New symbol reference `<file>::FUNC:<new>` for migrate" },
-                    "target": { "type": "string", "description": "Symbol/file reference `<file>::FUNC:<old>` for archive" },
-                    "reason": { "type": "string" }
-                }
             }
         },
         {
@@ -627,6 +664,44 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
             );
             (json!(ctx), ctx.status == "error")
         }
+        "rebut_verify" => {
+            if let Err(msg) =
+                crate::hooks::check_proof_certification_role(resolved_role.as_deref())
+            {
+                return mcp_role_block(
+                    repo_path,
+                    resolved_role.as_deref().unwrap_or("unknown"),
+                    "rebut_verify",
+                    None,
+                    None,
+                    msg,
+                );
+            }
+            let fast = args["fast"].as_bool().unwrap_or(false);
+            let verbose = args["verbose"].as_bool().unwrap_or(false);
+            let opts = PrGateOptions::for_verify(
+                args["base"].as_str().map(ToString::to_string),
+                fast,
+                args["max_targets"].as_u64().unwrap_or(8).min(100) as usize,
+                args["max_mutants"].as_u64().unwrap_or(8).clamp(1, 256) as usize,
+            );
+            let report = run_pr_gate(repo_path, &opts);
+            let is_err = report.exit_code != 0;
+            if verbose {
+                (json!(report), is_err)
+            } else {
+                (
+                    json!({
+                        "verdict": report.verdict,
+                        "exit_code": report.exit_code,
+                        "compact_summary": format_verify_compact(&report),
+                        "summary": report.summary,
+                        "consolidated_verdict": report.consolidated_verdict,
+                    }),
+                    is_err,
+                )
+            }
+        }
         "rebut_verify_proof" => {
             if let Err(msg) =
                 crate::hooks::check_proof_certification_role(resolved_role.as_deref())
@@ -833,6 +908,14 @@ pub fn dispatch_mcp_tool(repo_path: &Path, name: &str, args: &Value) -> (Value, 
 }
 
 pub fn handle_mcp_request(repo_path: &Path, req: &Value) -> Option<Value> {
+    handle_mcp_request_with_options(repo_path, req, true)
+}
+
+pub fn handle_mcp_request_with_options(
+    repo_path: &Path,
+    req: &Value,
+    full: bool,
+) -> Option<Value> {
     let id = req.get("id").cloned();
     let method = req["method"].as_str().unwrap_or("");
 
@@ -864,14 +947,14 @@ pub fn handle_mcp_request(repo_path: &Path, req: &Value) -> Option<Value> {
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "tools": tool_definitions()
+                "tools": tool_definitions_for_mode(full)
             }
         }),
         "tools/call" => {
             let tool_name = req["params"]["name"].as_str().unwrap_or("");
             let args = &req["params"]["arguments"];
             let (payload, is_err) = dispatch_mcp_tool(repo_path, tool_name, args);
-            let text = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
+            let text = serde_json::to_string(&payload).unwrap_or_else(|_| "{}".to_string());
             json!({
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -896,8 +979,17 @@ pub fn handle_mcp_request(repo_path: &Path, req: &Value) -> Option<Value> {
 
 pub fn serve_mcp_streams<R: BufRead, W: Write>(
     repo_path: &Path,
+    reader: R,
+    writer: W,
+) {
+    serve_mcp_streams_with_options(repo_path, reader, writer, true);
+}
+
+pub fn serve_mcp_streams_with_options<R: BufRead, W: Write>(
+    repo_path: &Path,
     mut reader: R,
     mut writer: W,
+    full: bool,
 ) {
     while let Some((raw_body, use_content_length)) = read_mcp_frame(&mut reader) {
         let Ok(req) = serde_json::from_str::<Value>(&raw_body) else {
@@ -909,7 +1001,7 @@ pub fn serve_mcp_streams<R: BufRead, W: Write>(
             let _ = write_mcp_frame(&mut writer, &err, use_content_length);
             continue;
         };
-        if let Some(resp) = handle_mcp_request(repo_path, &req)
+        if let Some(resp) = handle_mcp_request_with_options(repo_path, &req, full)
             && !write_mcp_frame(&mut writer, &resp, use_content_length)
         {
             break;
@@ -918,11 +1010,15 @@ pub fn serve_mcp_streams<R: BufRead, W: Write>(
 }
 
 pub fn serve_mcp_stdio(repo_path: &Path) {
+    serve_mcp_stdio_with_options(repo_path, false);
+}
+
+pub fn serve_mcp_stdio_with_options(repo_path: &Path, full: bool) {
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let reader = BufReader::new(stdin.lock());
     let writer = BufWriter::new(stdout.lock());
-    serve_mcp_streams(repo_path, reader, writer);
+    serve_mcp_streams_with_options(repo_path, reader, writer, full);
 }
 
 #[cfg(test)]
@@ -942,9 +1038,22 @@ mod tests {
         )
         .expect("write app");
 
-        // tools/list includes rebut_audit_report and container property on rebut_doctor
+        // tools/list default mode returns 3 core tools; --full mode returns all 13 unique tools
+        let default_tools = tool_definitions_for_mode(false);
+        let default_arr = default_tools.as_array().expect("default tools array");
+        assert_eq!(default_arr.len(), 3);
+        let default_names: Vec<&str> = default_arr
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(
+            default_names,
+            vec!["rebut_verify", "rebut_scoped_context", "rebut_doctor"]
+        );
+
         let tools = tool_definitions();
         let arr = tools.as_array().expect("tools array");
+        assert_eq!(arr.len(), 13);
         assert!(arr.iter().any(|t| t["name"] == "rebut_audit_report"));
         let doc_tool = arr
             .iter()

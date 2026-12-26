@@ -431,6 +431,53 @@ pub struct MutantSpec {
     pub mutated_source: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CounterexampleWitness {
+    /// "runtime_counterexample" (Tier A Python) | "boundary_gap_hint" (Tier B Polyglot/Stateful)
+    pub kind: String,
+    pub inputs_repr: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutant_outcome: Option<String>,
+    pub hint: String,
+}
+
+impl CounterexampleWitness {
+    /// Formats a compact, <= 120-char actionable string for ConsolidatedVerdict items.
+    pub fn to_compact_action(&self, line: usize) -> String {
+        let raw = if self.kind == "runtime_counterexample" {
+            let head = self.head_outcome.as_deref().unwrap_or("?");
+            let mut_out = self.mutant_outcome.as_deref().unwrap_or("?");
+            format!(
+                "L{}: {} => head={} vs mut={}. Check spec & add test.",
+                line, self.inputs_repr, head, mut_out
+            )
+        } else {
+            format!("L{}: {}", line, self.hint)
+        };
+        if raw.chars().count() <= 120 {
+            raw
+        } else {
+            let truncated: String = raw.chars().take(117).collect();
+            format!("{}...", truncated)
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ImpactTestRun {
+    pub test_file: String,
+    pub caller_module: String,
+    pub hop_distance: usize,
+    pub passed: bool,
+    pub inconclusive: bool,
+    pub exit_code: i32,
+    pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_snippet: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MutantEvalDetail {
     pub mutant_id: usize,
@@ -449,6 +496,8 @@ pub struct MutantEvalDetail {
     pub output_snippet: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counterexample_witness: Option<CounterexampleWitness>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -460,7 +509,7 @@ pub struct CausalReflexionReport {
     pub reflexion_prompt: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MutationGateResult {
     pub status: String,
     pub mutation_gate_status: String,

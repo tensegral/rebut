@@ -1161,6 +1161,46 @@ fn is_labeled_or_valued_jump(node: Node<'_>, src: &str, tag: &str) -> bool {
         || (t.starts_with("continue ") && t != "continue;")
 }
 
+/// Returns true when a Python `/` binary operator belongs to a `pathlib.Path` join chain
+/// (e.g. `Path("a") / "b"` or `base_dir / "a" / "b"`).
+fn is_python_path_div(node: Node<'_>, src: &str) -> bool {
+    let mut top = node;
+    while let Some(parent) = top.parent() {
+        if parent.kind() == "binary_operator"
+            && find_operator_token_child(parent, src, &["/"]).is_some()
+        {
+            top = parent;
+        } else {
+            break;
+        }
+    }
+    let chain_txt = node_text(top, src);
+    if chain_txt.contains("Path(")
+        || chain_txt.contains("PurePath(")
+        || chain_txt.contains("PosixPath(")
+        || chain_txt.contains("WindowsPath(")
+    {
+        return true;
+    }
+    let mut stack = vec![top];
+    while let Some(cur) = stack.pop() {
+        if is_string_literal_node(cur) {
+            return true;
+        }
+        if cur.kind() == "binary_operator"
+            && find_operator_token_child(cur, src, &["/"]).is_some()
+        {
+            if let Some(l) = cur.child_by_field_name("left").or_else(|| cur.named_child(0)) {
+                stack.push(l);
+            }
+            if let Some(r) = cur.child_by_field_name("right").or_else(|| cur.named_child(1)) {
+                stack.push(r);
+            }
+        }
+    }
+    false
+}
+
 // ============================================================================
 // Main 6-Group AST Candidate Collector
 // ============================================================================
@@ -1876,7 +1916,9 @@ fn collect_candidates_from_ast(
             }
         }
 
-        // 4b. Python safe 1-arg `RemConvFunc` (skip str/dict/kwargs/*xs/unparenthesized generator)
+        // 4b. Python high-signal 1-arg `RemConvFunc` (`abs` and non-condition `bool` only).
+        // Deliberately excludes `list`/`tuple`/`set`/`float`/`sorted`, which are overwhelmingly
+        // equivalent defensive copies/normalizations in real Python code (Suite 6 audit).
         if tag == "python"
             && kind == "call"
             && let Some(func) = node.child_by_field_name("function")
@@ -1885,7 +1927,19 @@ fn collect_candidates_from_ast(
             && args.named_child_count() == 1
         {
             let fname = node_text(func, src).trim();
-            if matches!(fname, "float" | "bool" | "list" | "tuple" | "set" | "abs" | "sorted") {
+            let in_implicit_truthy_ctx = node.parent().is_some_and(|p| {
+                matches!(
+                    p.kind(),
+                    "if_statement"
+                        | "elif_clause"
+                        | "while_statement"
+                        | "assert_statement"
+                        | "not_operator"
+                ) && (p.kind() == "not_operator"
+                    || p.child_by_field_name("condition")
+                        .is_some_and(|c| c.id() == node.id()))
+            });
+            if fname == "abs" || (fname == "bool" && !in_implicit_truthy_ctx) {
                 let arg = args.named_child(0).unwrap();
                 if !matches!(
                     arg.kind(),
@@ -2091,6 +2145,193 @@ fn collect_candidates_from_ast(
                     });
                 }
             }
+
+            // Built-in `min` <-> `max` swap (Python bare min/max, JS/TS Math.min/max, Rust ::min/::max)
+            let min_max_target: Option<(Node<'_>, &str)> = match kind {
+                "call" if tag == "python" => node
+                    .child_by_field_name("function")
+                    .filter(|f| f.kind() == "identifier")
+                    .and_then(|f| {
+                        let name = node_text(f, src).trim();
+                        if !matches!(name, "min" | "max") {
+                            return None;
+                        }
+                        let args = node.child_by_field_name("arguments")?;
+                        let mut pos_count = 0usize;
+                        let mut c = args.walk();
+                        for ch in args.named_children(&mut c) {
+                            if !matches!(
+                                ch.kind(),
+                                "keyword_argument" | "list_splat" | "dictionary_splat" | "comment"
+                            ) {
+                                pos_count += 1;
+                            }
+                        }
+                        if pos_count >= 2 {
+                            Some((f, if name == "min" { "max" } else { "min" }))
+                        } else {
+                            None
+                        }
+                    }),
+                "call_expression" if matches!(tag, "typescript" | "tsx" | "javascript") => node
+                    .child_by_field_name("function")
+                    .filter(|f| f.kind() == "member_expression")
+                    .and_then(|f| {
+                        let obj = f.child_by_field_name("object")?;
+                        let prop = f.child_by_field_name("property")?;
+                        if node_text(obj, src).trim() != "Math" {
+                            return None;
+                        }
+                        let name = node_text(prop, src).trim();
+                        if !matches!(name, "min" | "max") {
+                            return None;
+                        }
+                        let args = node.child_by_field_name("arguments")?;
+                        let mut pos_count = 0usize;
+                        let mut c = args.walk();
+                        for ch in args.named_children(&mut c) {
+                            if !matches!(ch.kind(), "comment" | "spread_element") {
+                                pos_count += 1;
+                            }
+                        }
+                        if pos_count >= 2 {
+                            Some((prop, if name == "min" { "max" } else { "min" }))
+                        } else {
+                            None
+                        }
+                    }),
+                "call_expression" if tag == "rust" => node
+                    .child_by_field_name("function")
+                    .filter(|f| f.kind() == "scoped_identifier")
+                    .and_then(|f| {
+                        let full = node_text(f, src).trim();
+                        if !full.ends_with("::min") && !full.ends_with("::max") {
+                            return None;
+                        }
+                        let name_node = f.child_by_field_name("name")?;
+                        let name = node_text(name_node, src).trim();
+                        if !matches!(name, "min" | "max") {
+                            return None;
+                        }
+                        let args = node.child_by_field_name("arguments")?;
+                        let mut pos_count = 0usize;
+                        let mut c = args.walk();
+                        for ch in args.named_children(&mut c) {
+                            if !matches!(ch.kind(), "line_comment" | "block_comment") {
+                                pos_count += 1;
+                            }
+                        }
+                        if pos_count >= 2 {
+                            Some((name_node, if name == "min" { "max" } else { "min" }))
+                        } else {
+                            None
+                        }
+                    }),
+                _ => None,
+            };
+            if let Some((fn_node, rep)) = min_max_target {
+                out.push(AstCandidate {
+                    group_priority: 4,
+                    line: fn_node.start_position().row + 1,
+                    start_byte: fn_node.start_byte(),
+                    end_byte: fn_node.end_byte(),
+                    replacement: rep.to_string(),
+                    desc: "CALL (min_max_swap)".to_string(),
+                    persona: "Red1_BoundaryHunter",
+                });
+            }
+
+            // Python 1-arg `range(n)` -> `range((n) - 1)` off-by-one boundary check
+            if tag == "python"
+                && kind == "call"
+                && let Some(func) = node.child_by_field_name("function")
+                && func.kind() == "identifier"
+                && node_text(func, src).trim() == "range"
+                && let Some(args) = node.child_by_field_name("arguments")
+            {
+                let mut named_args = Vec::new();
+                let mut c = args.walk();
+                for ch in args.named_children(&mut c) {
+                    if ch.kind() != "comment" {
+                        named_args.push(ch);
+                    }
+                }
+                if named_args.len() == 1 {
+                    let arg = named_args[0];
+                    if !matches!(
+                        arg.kind(),
+                        "keyword_argument" | "list_splat" | "dictionary_splat"
+                    ) {
+                        let arg_txt = node_text(arg, src).trim();
+                        if !arg_txt.is_empty() && arg_txt != "0" && arg_txt != "0.0" {
+                            out.push(AstCandidate {
+                                group_priority: 5,
+                                line: arg.start_position().row + 1,
+                                start_byte: arg.start_byte(),
+                                end_byte: arg.end_byte(),
+                                replacement: format!("({}) - 1", arg_txt),
+                                desc: "BOUNDARY (py_range_slice)".to_string(),
+                                persona: "Red1_BoundaryHunter",
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        // Python slice off-by-one: `[1:]` -> `[0:]` and `[:-1]` -> `[:]`
+        if tag == "python" && kind == "slice" {
+            let mut colon_count = 0usize;
+            let mut start_expr: Option<Node<'_>> = None;
+            let mut stop_expr: Option<Node<'_>> = None;
+            let mut c = node.walk();
+            for ch in node.children(&mut c) {
+                if !ch.is_named() {
+                    if node_text(ch, src) == ":" {
+                        colon_count += 1;
+                    }
+                    continue;
+                }
+                if ch.kind() == "comment" {
+                    continue;
+                }
+                if colon_count == 0 {
+                    start_expr = Some(ch);
+                } else if colon_count == 1 {
+                    stop_expr = Some(ch);
+                }
+            }
+            if colon_count == 1 {
+                if let (Some(st), None) = (start_expr, stop_expr) {
+                    if node_text(st, src).trim() == "1" {
+                        out.push(AstCandidate {
+                            group_priority: 5,
+                            line: st.start_position().row + 1,
+                            start_byte: st.start_byte(),
+                            end_byte: st.end_byte(),
+                            replacement: "0".to_string(),
+                            desc: "BOUNDARY (py_range_slice)".to_string(),
+                            persona: "Red1_BoundaryHunter",
+                        });
+                    }
+                } else if let (None, Some(sp)) = (start_expr, stop_expr) {
+                    let compact_stop: String = node_text(sp, src)
+                        .chars()
+                        .filter(|ch| !ch.is_whitespace())
+                        .collect();
+                    if compact_stop == "-1" {
+                        out.push(AstCandidate {
+                            group_priority: 5,
+                            line: sp.start_position().row + 1,
+                            start_byte: sp.start_byte(),
+                            end_byte: sp.end_byte(),
+                            replacement: String::new(),
+                            desc: "BOUNDARY (py_range_slice)".to_string(),
+                            persona: "Red1_BoundaryHunter",
+                        });
+                    }
+                }
+            }
         }
 
         // --------------------------------------------------------------------
@@ -2145,11 +2386,20 @@ fn collect_candidates_from_ast(
                         }
                     }
                     "/" if !right.is_some_and(|r| is_numeric_val(r, src, &["0", "1", "-1"])) => {
-                        emit_aor("*", "Div -> Mult");
+                        if tag == "python" {
+                            if !has_str && !is_python_path_div(node, src) {
+                                emit_aor("//", "AOR (py_div_swap)");
+                                emit_aor("*", "Div -> Mult");
+                            }
+                        } else {
+                            emit_aor("*", "Div -> Mult");
+                        }
                     }
                     "//" if tag == "python"
+                        && !has_str
                         && !right.is_some_and(|r| is_numeric_val(r, src, &["0", "1", "-1"])) =>
                     {
+                        emit_aor("/", "AOR (py_div_swap)");
                         emit_aor("*", "FloorDiv -> Mult");
                     }
                     "**" if tag == "python"
@@ -2378,7 +2628,7 @@ fn collect_candidates_from_ast(
             }
         }
 
-        // 6d. Loop-safe `continue` -> `break` and `break` -> `continue`
+        // 6d. Loop-safe `continue` -> `break` and `break` -> `continue` (promoted to priority 3)
         if matches!(kind, "continue_statement" | "continue_expression")
             && !is_labeled_or_valued_jump(node, src, tag)
             && nearest_breakable_ancestor(node).is_some()
@@ -2386,7 +2636,7 @@ fn collect_candidates_from_ast(
             let full = node_text(node, src);
             if let Some(rel) = full.find("continue") {
                 out.push(AstCandidate {
-                    group_priority: 6,
+                    group_priority: 3,
                     line: node.start_position().row + 1,
                     start_byte: node.start_byte() + rel,
                     end_byte: node.start_byte() + rel + "continue".len(),
@@ -2404,7 +2654,7 @@ fn collect_candidates_from_ast(
             let full = node_text(node, src);
             if let Some(rel) = full.find("break") {
                 out.push(AstCandidate {
-                    group_priority: 6,
+                    group_priority: 3,
                     line: node.start_position().row + 1,
                     start_byte: node.start_byte() + rel,
                     end_byte: node.start_byte() + rel + "break".len(),
@@ -2514,7 +2764,9 @@ fn select_round_robin_candidates(
         }
     }
 
-    let mut chosen: Vec<AstCandidate> = Vec::with_capacity(max_mutants);
+    let total_queued: usize = group_queues.iter().map(std::collections::VecDeque::len).sum();
+    let cap = max_mutants.min(total_queued);
+    let mut chosen: Vec<AstCandidate> = Vec::with_capacity(cap);
     let mut used_lines: HashSet<usize> = HashSet::new();
     let mut deferred_same_line: [std::collections::VecDeque<AstCandidate>; 6] = Default::default();
 
@@ -2607,6 +2859,28 @@ pub(crate) fn collect_mutants_for_target_with_context(
     end_line: usize,
     max_mutants: usize,
 ) -> Vec<MutantSpec> {
+    collect_mutants_for_target_with_lines(
+        source_code,
+        rel_path,
+        lang,
+        start_line,
+        end_line,
+        max_mutants,
+        None,
+    )
+}
+
+/// Same as `collect_mutants_for_target_with_context`, with an optional `allowed_lines` hunk filter
+/// applied BEFORE round-robin selection so mutation budget concentrates on changed lines only.
+pub(crate) fn collect_mutants_for_target_with_lines(
+    source_code: &str,
+    rel_path: Option<&str>,
+    lang: Option<&str>,
+    start_line: usize,
+    end_line: usize,
+    max_mutants: usize,
+    allowed_lines: Option<&HashSet<usize>>,
+) -> Vec<MutantSpec> {
     if max_mutants == 0 || source_code.is_empty() {
         return Vec::new();
     }
@@ -2638,6 +2912,9 @@ pub(crate) fn collect_mutants_for_target_with_context(
         &mut go_stats_cache,
         &mut raw_candidates,
     );
+    if let Some(lines) = allowed_lines {
+        raw_candidates.retain(|c| lines.contains(&c.line));
+    }
 
     let chosen = select_round_robin_candidates(raw_candidates, max_mutants);
     let mut mutants = Vec::with_capacity(chosen.len());

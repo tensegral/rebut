@@ -1768,6 +1768,65 @@ pub fn build_repo_graph_parallel(repo_path: &Path) -> RepoGraph {
     build_repo_graph_from_cached(&loaded.summaries, &loaded.git_commits)
 }
 
+/// Strictly read-only in-memory repository graph builder for `rebut verify` 2-hop impact analysis.
+///
+/// Guarantees ZERO disk writes (never creates `.rebut/graph_cache.json`), ZERO `git log` spawns,
+/// and returns `None` immediately when the repository exceeds `max_files`.
+pub(crate) fn build_repo_graph_read_only(repo_path: &Path, max_files: usize) -> Option<RepoGraph> {
+    let mut source_files: Vec<(PathBuf, String, String)> = Vec::new();
+    let walker = WalkDir::new(repo_path)
+        .max_depth(16)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| {
+            if e.file_type().is_dir() {
+                if e.depth() == 0 {
+                    return true;
+                }
+                let name = e.file_name().to_string_lossy();
+                let rel = e
+                    .path()
+                    .strip_prefix(repo_path)
+                    .unwrap_or(e.path())
+                    .to_string_lossy();
+                return !is_noisy_dir(&name, &rel);
+            }
+            true
+        });
+
+    for entry in walker.flatten() {
+        if entry.file_type().is_file()
+            && let Some(ext) = entry.path().extension().and_then(|s| s.to_str())
+            && let Some(lang) = detect_language_for_ext(ext)
+        {
+            let rel = entry
+                .path()
+                .strip_prefix(repo_path)
+                .unwrap_or(entry.path())
+                .to_string_lossy()
+                .replace('\\', "/");
+            if !is_declaration_file(&rel) {
+                source_files.push((entry.path().to_path_buf(), rel, lang.to_string()));
+                if source_files.len() > max_files {
+                    return None;
+                }
+            }
+        }
+    }
+
+    source_files.sort_by(|a, b| a.1.cmp(&b.1));
+    let summaries: Vec<CachedFileSummary> = source_files
+        .par_iter()
+        .filter_map(|(abs_p, rel_p, lang)| {
+            let content = read_bounded_source_file(abs_p)?;
+            let parsed = parse_source_content(&content, rel_p, lang);
+            Some(CachedFileSummary::from_parsed(&parsed))
+        })
+        .collect();
+
+    Some(build_repo_graph_from_cached(&summaries, &[]))
+}
+
 pub fn build_repo_graph_from_cached(
     summaries: &[CachedFileSummary],
     git_commits: &[CachedGitCommit],

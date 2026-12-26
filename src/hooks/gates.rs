@@ -751,7 +751,7 @@ pub(super) fn collect_unverified_modified_function_cmds(
                     raw.as_str()
                 };
                 match grade {
-                    "TITANIUM" => !has_non_qualifying_current_binding,
+                    "TITANIUM" | "HUNK_NO_MUTANTS" => !has_non_qualifying_current_binding,
                     "SILVER" => in_test_graph && !has_non_qualifying_current_binding,
                     "NO_MUTANTS" => {
                         !has_non_qualifying_current_binding
