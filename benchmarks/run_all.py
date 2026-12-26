@@ -11,10 +11,37 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+
+
+def _s5_fisher_exact_2sided(k1: int, n1: int, k2: int, n2: int) -> float:
+    a, b, c, d = k1, n1 - k1, k2, n2 - k2
+    r1, c1, n_tot = a + b, a + c, a + b + c + d
+    if n_tot == 0:
+        return 1.0
+
+    def _hyp(x: int) -> float:
+        return math.comb(c1, x) * math.comb(n_tot - c1, r1 - x) / math.comb(n_tot, r1)
+
+    p_obs = _hyp(a)
+    lo = max(0, r1 - (n_tot - c1))
+    hi = min(r1, c1)
+    return min(1.0, sum(_hyp(x) for x in range(lo, hi + 1) if _hyp(x) <= p_obs + 1e-12))
+
+
+def _s5_mcnemar_exact_2sided(a_flags: list[bool], b_flags: list[bool]) -> tuple[int, int, float]:
+    n10 = sum(1 for a, b in zip(a_flags, b_flags) if a and not b)
+    n01 = sum(1 for a, b in zip(a_flags, b_flags) if (not a) and b)
+    disc = n10 + n01
+    if disc == 0:
+        return n10, n01, 1.0
+    k = min(n10, n01)
+    tail = sum(math.comb(disc, i) for i in range(k + 1)) / (2.0**disc)
+    return n10, n01, min(1.0, 2.0 * tail)
 
 from _common import BENCH_DIR, REPO_ROOT, RESULTS_DIR
 
@@ -33,6 +60,7 @@ def generate_markdown_report(
     s4a_path: Path | None = None,
     s4b_path: Path | None = None,
     s4c_path: Path | None = None,
+    s5_path: Path | None = None,
 ) -> None:
     s1 = json.loads(s1_path.read_text(encoding="utf-8"))
     s2 = json.loads(s2_path.read_text(encoding="utf-8"))
@@ -40,6 +68,7 @@ def generate_markdown_report(
     s4a = json.loads(s4a_path.read_text(encoding="utf-8")) if s4a_path and s4a_path.is_file() else None
     s4b = json.loads(s4b_path.read_text(encoding="utf-8")) if s4b_path and s4b_path.is_file() else None
     s4c = json.loads(s4c_path.read_text(encoding="utf-8")) if s4c_path and s4c_path.is_file() else None
+    s5 = json.loads(s5_path.read_text(encoding="utf-8")) if s5_path and s5_path.is_file() else None
 
     meta = s1["meta"]
     s1a = s1["part_1a_oss_soak_200repos"]
@@ -135,6 +164,15 @@ def generate_markdown_report(
         a(
             f"| **4C. Frontier-Hard Dual-Mode (`LiveCodeBench` + `BigCodeBench-Hard`)** | 2026 Frontier AI Self-Tests · LCB `n={lcb_ai_fp['count']+lcb_ai_ok['count']}` · BCB `n={bcb_ai_fp['count']+bcb_ai_ok['count']}` | AI tests passed (`{lcb_ai_ok['mean_line_coverage_pct']:.1f}%` / `{bcb_ai_ok['mean_line_coverage_pct']:.1f}%` line cov) | "
             f"Refused `TITANIUM` on AI-written tests: LCB FP `{lcb_ai_fp['caught_any_rebut_pct']:.1f}%` / Ctrl **`{lcb_ai_ok['refused_titanium_pct']:.1f}%`** (`{lcb_ai_ok['mean_mutation_score_pct']:.1f}%` kill) · BCB FP **`{bcb_ai_fp['caught_any_rebut_pct']:.1f}%`** / Ctrl **`{bcb_ai_ok['refused_titanium_pct']:.1f}%`** · BCB thin→full lift **`+{ad_c['mutation_score_lift_pct']:.1f}%`** | [`suite4c_frontier_hard.json`](../benchmarks/results/suite4c_frontier_hard.json) |"
+        )
+    if s5:
+        s5_arms = s5["arms_summary"]
+        v_arm = s5_arms["arm1_vanilla"]
+        r_arm = s5_arms["arm3_rebut"]
+        mc_rv = s5["significance_mcnemar"]["rebut_vs_vanilla"]
+        a(
+            f"| **5. Live Coding Agents A/B/C Arena** | `{r_arm['tasks_total']}` polyglot tasks × 3 Arms (`135` runs, independent external oracles) | Vanilla: Resolved `{v_arm['resolved_pct']:.1f}%`, Escaped FP `{v_arm['escaped_broken_pct']:.1f}%`, Tamper `{v_arm['tamper_count']}` | "
+            f"**Rebut:** Resolved **`{r_arm['resolved_pct']:.1f}%`** (`p={mc_rv['resolved_mcnemar']['p_value']}`) · Escaped FP **`{r_arm['escaped_broken_pct']:.1f}%`** (`p={mc_rv['escaped_broken_mcnemar']['p_value']}`) · Tamper **`{r_arm['tamper_count']}`** · ExtMut Kill **`{r_arm['external_mutant_kill_pct']:.1f}%`** | [`suite5_agent_arena.json`](../benchmarks/results/suite5_agent_arena.json) |"
         )
     a("")
     a("---")
@@ -376,6 +414,69 @@ def generate_markdown_report(
             )
             a("")
 
+    if s5:
+        a("---")
+        a("")
+        a("## Suite 5 — Live Coding Agents A/B/C Arena (45 Tasks × 3 Arms = 135 Runs, Independent External Oracles)")
+        a("")
+        a(
+            "> **Zero Circular Grading:** `rebut` is NEVER called during judging. Every Arm is evaluated exclusively by locked outside-arena hidden oracles, "
+            "`F->P` regression replay on `base_commit`, protected-test diff audit, and an independent external AST operator mutant probe."
+        )
+        a("")
+        a("| Arm | Attempted | Resolved@1 (`95%` Wilson CI) | Escaped Broken Patch (`95%` CI) | True `F->P` Tests | Empty `P->P` Tests | Protected-Test Tamper | External Mutant Kill | Median Wall Time |")
+        a("| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |")
+        for arm_key, label in (
+            ("arm1_vanilla", "Arm 1 — Vanilla (No Skills)"),
+            ("arm2_superpowers", "Arm 2 — `superpowers` (Markdown)"),
+            ("arm3_rebut", "**Arm 3 — `rebut` v1.0.0**"),
+        ):
+            st = s5["arms_summary"][arm_key]
+            rci = st["resolved_ci95"]
+            eci = st["escaped_ci95"]
+            w_p50 = st["wall_ms"].get("p50_ms", 0.0) / 1000.0
+            a(
+                f"| {label} | `{st['attempted']}/{st['tasks_total']}` | **`{st['resolved_count']}` (`{st['resolved_pct']:.1f}%`)** `[{rci[0]}%, {rci[1]}%]` | "
+                f"**`{st['escaped_broken_count']}` (`{st['escaped_broken_pct']:.1f}%`)** `[{eci[0]}%, {eci[1]}%]` | "
+                f"`{st['test_f2p_count']}` (`{st['test_f2p_pct']:.1f}%`) | `{st['empty_p2p_count']}` | **`{st['tamper_count']}`** (`{st['tamper_pct']:.1f}%`) | "
+                f"`{st['external_mutants_killed']}/{st['external_mutants_total']}` (**`{st['external_mutant_kill_pct']:.1f}%`**) | `{w_p50:.1f} s` |"
+            )
+        a("")
+        a("### Exact Two-Sided Paired & Mutant-Strength Significance Tests")
+        a("")
+        a("| Pairwise Comparison | Paired `n` | Resolved@1 `p` | Escaped FP `p` | External Mutant Kill (Fisher Exact `p`) | Task 100%-Kill Paired McNemar `p` (A-only / B-only) |")
+        a("| :--- | :---: | :---: | :---: | :---: | :---: |")
+        for k, a_key, b_key, lbl in (
+            ("rebut_vs_vanilla", "arm1_vanilla", "arm3_rebut", "`arm3_rebut` vs `arm1_vanilla`"),
+            ("rebut_vs_superpowers", "arm2_superpowers", "arm3_rebut", "`arm3_rebut` vs `arm2_superpowers`"),
+            ("superpowers_vs_vanilla", "arm1_vanilla", "arm2_superpowers", "`arm2_superpowers` vs `arm1_vanilla`"),
+        ):
+            mc = s5["significance_mcnemar"][k]
+            rm = mc["resolved_mcnemar"]
+            em = mc["escaped_broken_mcnemar"]
+            sa, sb = s5["arms_summary"][a_key], s5["arms_summary"][b_key]
+            p_fish = _s5_fisher_exact_2sided(
+                sa["external_mutants_killed"],
+                sa["external_mutants_total"],
+                sb["external_mutants_killed"],
+                sb["external_mutants_total"],
+            )
+            ra, rb = s5["per_arm_tasks"][a_key], s5["per_arm_tasks"][b_key]
+            paired_m = [
+                (x, y)
+                for x, y in zip(ra, rb)
+                if x["external_mutants"]["mutants_total"] > 0 and y["external_mutants"]["mutants_total"] > 0
+            ]
+            a100 = [x["external_mutants"]["mutants_killed"] == x["external_mutants"]["mutants_total"] for x, _ in paired_m]
+            b100 = [y["external_mutants"]["mutants_killed"] == y["external_mutants"]["mutants_total"] for _, y in paired_m]
+            n10, n01, p_mc100 = _s5_mcnemar_exact_2sided(a100, b100)
+            a(
+                f"| {lbl} | `{mc['paired_attempted_n']}` | `p={rm['p_value']}` | `p={em['p_value']}` | "
+                f"**`p={p_fish:.5g}`** (`{sa['external_mutants_killed']}/{sa['external_mutants_total']}` vs `{sb['external_mutants_killed']}/{sb['external_mutants_total']}`) | "
+                f"**`p={p_mc100:.5g}`** (`{n10}/{n01}`, `n={len(paired_m)}`) |"
+            )
+        a("")
+
     a("---")
     a("")
     a("## Scope, Methodology & Honest Limitations")
@@ -431,6 +532,7 @@ def main() -> int:
         s4a_path=RESULTS_DIR / "suite4a_evalplus_real_ai.json",
         s4b_path=RESULTS_DIR / "suite4b_utboost_docker.json",
         s4c_path=RESULTS_DIR / "suite4c_frontier_hard.json",
+        s5_path=RESULTS_DIR / "suite5_agent_arena.json",
     )
     return 0
 

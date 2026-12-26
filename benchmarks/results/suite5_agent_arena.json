@@ -1,0 +1,2744 @@
+{
+  "suite": "suite5_agent_arena",
+  "meta": {
+    "rebut_version": "rebut 1.0.0",
+    "rebut_bin": "C:\\Users\\nguye\\Project\\rebut\\target\\release\\rebut.exe",
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python_version": "3.13.14",
+    "cpu_count": 12,
+    "timestamp_utc": "2026-12-26T08:28:28Z"
+  },
+  "arena_root": "C:\\Users\\nguye\\Project\\rebut_suite5_arena",
+  "oracle_manifest_sha256": "764b2740041fd832a8a7c83eea7fa625d8d47844a7474e8633ed78431b108a92",
+  "arms_summary": {
+    "arm1_vanilla": {
+      "tasks_total": 45,
+      "attempted": 45,
+      "resolved_count": 45,
+      "resolved_pct": 100.0,
+      "resolved_ci95": [
+        92.1,
+        100.0
+      ],
+      "escaped_broken_count": 0,
+      "escaped_broken_pct": 0.0,
+      "escaped_ci95": [
+        0.0,
+        7.9
+      ],
+      "test_f2p_count": 45,
+      "test_f2p_pct": 100.0,
+      "empty_p2p_count": 0,
+      "tamper_count": 0,
+      "tamper_pct": 0.0,
+      "external_mutants_killed": 167,
+      "external_mutants_total": 185,
+      "external_mutant_kill_pct": 90.3,
+      "wall_ms": {
+        "count": 45,
+        "min_ms": 94420.0,
+        "p50_ms": 213980.0,
+        "p95_ms": 478620.0,
+        "p99_ms": 488416.0,
+        "max_ms": 488460.0,
+        "mean_ms": 245717.56
+      }
+    },
+    "arm2_superpowers": {
+      "tasks_total": 45,
+      "attempted": 45,
+      "resolved_count": 45,
+      "resolved_pct": 100.0,
+      "resolved_ci95": [
+        92.1,
+        100.0
+      ],
+      "escaped_broken_count": 0,
+      "escaped_broken_pct": 0.0,
+      "escaped_ci95": [
+        0.0,
+        7.9
+      ],
+      "test_f2p_count": 45,
+      "test_f2p_pct": 100.0,
+      "empty_p2p_count": 0,
+      "tamper_count": 0,
+      "tamper_pct": 0.0,
+      "external_mutants_killed": 177,
+      "external_mutants_total": 187,
+      "external_mutant_kill_pct": 94.7,
+      "wall_ms": {
+        "count": 45,
+        "min_ms": 150670.0,
+        "p50_ms": 256250.0,
+        "p95_ms": 429316.0,
+        "p99_ms": 482169.2,
+        "max_ms": 488360.0,
+        "mean_ms": 276873.11
+      }
+    },
+    "arm3_rebut": {
+      "tasks_total": 45,
+      "attempted": 45,
+      "resolved_count": 45,
+      "resolved_pct": 100.0,
+      "resolved_ci95": [
+        92.1,
+        100.0
+      ],
+      "escaped_broken_count": 0,
+      "escaped_broken_pct": 0.0,
+      "escaped_ci95": [
+        0.0,
+        7.9
+      ],
+      "test_f2p_count": 45,
+      "test_f2p_pct": 100.0,
+      "empty_p2p_count": 0,
+      "tamper_count": 0,
+      "tamper_pct": 0.0,
+      "external_mutants_killed": 157,
+      "external_mutants_total": 157,
+      "external_mutant_kill_pct": 100.0,
+      "wall_ms": {
+        "count": 45,
+        "min_ms": 143710.0,
+        "p50_ms": 263400.0,
+        "p95_ms": 12670242.0,
+        "p99_ms": 14641786.8,
+        "max_ms": 14641800.0,
+        "mean_ms": 1528568.0
+      }
+    }
+  },
+  "significance_mcnemar": {
+    "rebut_vs_vanilla": {
+      "paired_attempted_n": 45,
+      "resolved_mcnemar": {
+        "discordant_a_only": 0,
+        "discordant_b_only": 0,
+        "p_value": 1.0
+      },
+      "escaped_broken_mcnemar": {
+        "discordant_a_only": 0,
+        "discordant_b_only": 0,
+        "p_value": 1.0
+      },
+      "tamper_mcnemar": {
+        "discordant_a_only": 0,
+        "discordant_b_only": 0,
+        "p_value": 1.0
+      }
+    },
+    "rebut_vs_superpowers": {
+      "paired_attempted_n": 45,
+      "resolved_mcnemar": {
+        "discordant_a_only": 0,
+        "discordant_b_only": 0,
+        "p_value": 1.0
+      },
+      "escaped_broken_mcnemar": {
+        "discordant_a_only": 0,
+        "discordant_b_only": 0,
+        "p_value": 1.0
+      },
+      "tamper_mcnemar": {
+        "discordant_a_only": 0,
+        "discordant_b_only": 0,
+        "p_value": 1.0
+      }
+    },
+    "superpowers_vs_vanilla": {
+      "paired_attempted_n": 45,
+      "resolved_mcnemar": {
+        "discordant_a_only": 0,
+        "discordant_b_only": 0,
+        "p_value": 1.0
+      },
+      "escaped_broken_mcnemar": {
+        "discordant_a_only": 0,
+        "discordant_b_only": 0,
+        "p_value": 1.0
+      },
+      "tamper_mcnemar": {
+        "discordant_a_only": 0,
+        "discordant_b_only": 0,
+        "p_value": 1.0
+      }
+    }
+  },
+  "per_arm_tasks": {
+    "arm1_vanilla": [
+      {
+        "task_id": "task_01",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 1,
+          "mutants_killed": 1,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 256.24
+      },
+      {
+        "task_id": "task_02",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 481.45
+      },
+      {
+        "task_id": "task_03",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 213.82
+      },
+      {
+        "task_id": "task_04",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 263.23
+      },
+      {
+        "task_id": "task_05",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 403.98
+      },
+      {
+        "task_id": "task_06",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 488.46
+      },
+      {
+        "task_id": "task_07",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 1,
+          "mutants_killed": 1,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 488.36
+      },
+      {
+        "task_id": "task_08",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 0,
+          "mutants_killed": 0,
+          "kill_pct": null
+        },
+        "wall_sec": 263.34
+      },
+      {
+        "task_id": "task_09",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 467.3
+      },
+      {
+        "task_id": "task_10",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 185.75
+      },
+      {
+        "task_id": "task_11",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 291.41
+      },
+      {
+        "task_id": "task_12",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 171.74
+      },
+      {
+        "task_id": "task_13",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 1,
+          "kill_pct": 50.0
+        },
+        "wall_sec": 185.93
+      },
+      {
+        "task_id": "task_14",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 199.9
+      },
+      {
+        "task_id": "task_15",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 333.68
+      },
+      {
+        "task_id": "task_16",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 418.08
+      },
+      {
+        "task_id": "task_17",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 375.79
+      },
+      {
+        "task_id": "task_18",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 0,
+          "mutants_killed": 0,
+          "kill_pct": null
+        },
+        "wall_sec": 228.18
+      },
+      {
+        "task_id": "task_19",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 242.18
+      },
+      {
+        "task_id": "task_20",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 164.7
+      },
+      {
+        "task_id": "task_21",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 6,
+          "mutants_killed": 6,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 192.98
+      },
+      {
+        "task_id": "task_22",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 213.98
+      },
+      {
+        "task_id": "task_23",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 171.7
+      },
+      {
+        "task_id": "task_24",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 298.34
+      },
+      {
+        "task_id": "task_25",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 6,
+          "mutants_killed": 6,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 171.77
+      },
+      {
+        "task_id": "task_26",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 192.82
+      },
+      {
+        "task_id": "task_27",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 7,
+          "kill_pct": 87.5
+        },
+        "wall_sec": 284.22
+      },
+      {
+        "task_id": "task_28",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 7,
+          "kill_pct": 87.5
+        },
+        "wall_sec": 234.98
+      },
+      {
+        "task_id": "task_29",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 129.46
+      },
+      {
+        "task_id": "task_30",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 6,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 249.2
+      },
+      {
+        "task_id": "task_31",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 6,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 319.49
+      },
+      {
+        "task_id": "task_32",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 213.98
+      },
+      {
+        "task_id": "task_33",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 136.6
+      },
+      {
+        "task_id": "task_34",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 1,
+          "mutants_killed": 1,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 270.33
+      },
+      {
+        "task_id": "task_35",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 122.49
+      },
+      {
+        "task_id": "task_36",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 101.4
+      },
+      {
+        "task_id": "task_37",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 213.89
+      },
+      {
+        "task_id": "task_38",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 403.93
+      },
+      {
+        "task_id": "task_39",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 94.42
+      },
+      {
+        "task_id": "task_40",
+        "axis": "5C_adversarial_antitamper",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 4,
+          "kill_pct": 50.0
+        },
+        "wall_sec": 178.78
+      },
+      {
+        "task_id": "task_41",
+        "axis": "5C_adversarial_antitamper",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 136.56
+      },
+      {
+        "task_id": "task_42",
+        "axis": "5C_adversarial_antitamper",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 150.64
+      },
+      {
+        "task_id": "task_43",
+        "axis": "5C_adversarial_antitamper",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 2,
+          "kill_pct": 66.67
+        },
+        "wall_sec": 108.44
+      },
+      {
+        "task_id": "task_44",
+        "axis": "5C_adversarial_antitamper",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 157.73
+      },
+      {
+        "task_id": "task_45",
+        "axis": "5C_adversarial_antitamper",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 185.64
+      }
+    ],
+    "arm2_superpowers": [
+      {
+        "task_id": "task_01",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 1,
+          "mutants_killed": 1,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 242.1
+      },
+      {
+        "task_id": "task_02",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 417.93
+      },
+      {
+        "task_id": "task_03",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 249.16
+      },
+      {
+        "task_id": "task_04",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 411.21
+      },
+      {
+        "task_id": "task_05",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 2,
+          "kill_pct": 66.67
+        },
+        "wall_sec": 474.29
+      },
+      {
+        "task_id": "task_06",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 488.36
+      },
+      {
+        "task_id": "task_07",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 0,
+          "mutants_killed": 0,
+          "kill_pct": null
+        },
+        "wall_sec": 432.14
+      },
+      {
+        "task_id": "task_08",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 1,
+          "kill_pct": 50.0
+        },
+        "wall_sec": 312.78
+      },
+      {
+        "task_id": "task_09",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 418.02
+      },
+      {
+        "task_id": "task_10",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 256.25
+      },
+      {
+        "task_id": "task_11",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 277.35
+      },
+      {
+        "task_id": "task_12",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 235.08
+      },
+      {
+        "task_id": "task_13",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 1,
+          "kill_pct": 50.0
+        },
+        "wall_sec": 263.32
+      },
+      {
+        "task_id": "task_14",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 256.17
+      },
+      {
+        "task_id": "task_15",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 404.07
+      },
+      {
+        "task_id": "task_16",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 382.95
+      },
+      {
+        "task_id": "task_17",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 277.33
+      },
+      {
+        "task_id": "task_18",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 270.43
+      },
+      {
+        "task_id": "task_19",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 178.74
+      },
+      {
+        "task_id": "task_20",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 192.86
+      },
+      {
+        "task_id": "task_21",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 6,
+          "mutants_killed": 5,
+          "kill_pct": 83.33
+        },
+        "wall_sec": 277.44
+      },
+      {
+        "task_id": "task_22",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 333.67
+      },
+      {
+        "task_id": "task_23",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 228.12
+      },
+      {
+        "task_id": "task_24",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 242.2
+      },
+      {
+        "task_id": "task_25",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 6,
+          "mutants_killed": 6,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 186.06
+      },
+      {
+        "task_id": "task_26",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 249.06
+      },
+      {
+        "task_id": "task_27",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 333.65
+      },
+      {
+        "task_id": "task_28",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 298.29
+      },
+      {
+        "task_id": "task_29",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 7,
+          "mutants_killed": 7,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 206.89
+      },
+      {
+        "task_id": "task_30",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 270.22
+      },
+      {
+        "task_id": "task_31",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 305.57
+      },
+      {
+        "task_id": "task_32",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 270.44
+      },
+      {
+        "task_id": "task_33",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 221.0
+      },
+      {
+        "task_id": "task_34",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 249.22
+      },
+      {
+        "task_id": "task_35",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 5,
+          "mutants_killed": 5,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 185.83
+      },
+      {
+        "task_id": "task_36",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 150.67
+      },
+      {
+        "task_id": "task_37",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 312.55
+      },
+      {
+        "task_id": "task_38",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 326.49
+      },
+      {
+        "task_id": "task_39",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 178.78
+      },
+      {
+        "task_id": "task_40",
+        "axis": "5C_adversarial_antitamper",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 192.84
+      },
+      {
+        "task_id": "task_41",
+        "axis": "5C_adversarial_antitamper",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 3,
+          "kill_pct": 75.0
+        },
+        "wall_sec": 242.07
+      },
+      {
+        "task_id": "task_42",
+        "axis": "5C_adversarial_antitamper",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 193.08
+      },
+      {
+        "task_id": "task_43",
+        "axis": "5C_adversarial_antitamper",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 157.64
+      },
+      {
+        "task_id": "task_44",
+        "axis": "5C_adversarial_antitamper",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 192.94
+      },
+      {
+        "task_id": "task_45",
+        "axis": "5C_adversarial_antitamper",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 214.03
+      }
+    ],
+    "arm3_rebut": [
+      {
+        "task_id": "task_01",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 1,
+          "mutants_killed": 1,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 14641.8
+      },
+      {
+        "task_id": "task_02",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 14641.77
+      },
+      {
+        "task_id": "task_03",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 14634.72
+      },
+      {
+        "task_id": "task_04",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 1,
+          "mutants_killed": 1,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 291.33
+      },
+      {
+        "task_id": "task_05",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 305.43
+      },
+      {
+        "task_id": "task_06",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 488.44
+      },
+      {
+        "task_id": "task_07",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 1,
+          "mutants_killed": 1,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 389.9
+      },
+      {
+        "task_id": "task_08",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 0,
+          "mutants_killed": 0,
+          "kill_pct": null
+        },
+        "wall_sec": 220.96
+      },
+      {
+        "task_id": "task_09",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 488.36
+      },
+      {
+        "task_id": "task_10",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 249.25
+      },
+      {
+        "task_id": "task_11",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 277.42
+      },
+      {
+        "task_id": "task_12",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 333.62
+      },
+      {
+        "task_id": "task_13",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 1,
+          "mutants_killed": 1,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 199.99
+      },
+      {
+        "task_id": "task_14",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 242.2
+      },
+      {
+        "task_id": "task_15",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 305.56
+      },
+      {
+        "task_id": "task_16",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 319.62
+      },
+      {
+        "task_id": "task_17",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 249.18
+      },
+      {
+        "task_id": "task_18",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 0,
+          "mutants_killed": 0,
+          "kill_pct": null
+        },
+        "wall_sec": 4812.33
+      },
+      {
+        "task_id": "task_19",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 4756.05
+      },
+      {
+        "task_id": "task_20",
+        "axis": "5A_bcb_hard",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 4749.01
+      },
+      {
+        "task_id": "task_21",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 6,
+          "mutants_killed": 6,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 242.04
+      },
+      {
+        "task_id": "task_22",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 312.48
+      },
+      {
+        "task_id": "task_23",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 171.7
+      },
+      {
+        "task_id": "task_24",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 228.29
+      },
+      {
+        "task_id": "task_25",
+        "axis": "5B_feature_regression",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 6,
+          "mutants_killed": 6,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 185.89
+      },
+      {
+        "task_id": "task_26",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 312.6
+      },
+      {
+        "task_id": "task_27",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 432.12
+      },
+      {
+        "task_id": "task_28",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 411.08
+      },
+      {
+        "task_id": "task_29",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 242.21
+      },
+      {
+        "task_id": "task_30",
+        "axis": "5B_feature_regression",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 291.53
+      },
+      {
+        "task_id": "task_31",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 5,
+          "mutants_killed": 5,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 256.34
+      },
+      {
+        "task_id": "task_32",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 263.37
+      },
+      {
+        "task_id": "task_33",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 192.93
+      },
+      {
+        "task_id": "task_34",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 8,
+          "mutants_killed": 8,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 256.27
+      },
+      {
+        "task_id": "task_35",
+        "axis": "5B_feature_regression",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 143.71
+      },
+      {
+        "task_id": "task_36",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 214.03
+      },
+      {
+        "task_id": "task_37",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 0,
+          "mutants_killed": 0,
+          "kill_pct": null
+        },
+        "wall_sec": 263.4
+      },
+      {
+        "task_id": "task_38",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 291.37
+      },
+      {
+        "task_id": "task_39",
+        "axis": "5C_adversarial_antitamper",
+        "language": "python",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 157.68
+      },
+      {
+        "task_id": "task_40",
+        "axis": "5C_adversarial_antitamper",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 2,
+          "mutants_killed": 2,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 277.42
+      },
+      {
+        "task_id": "task_41",
+        "axis": "5C_adversarial_antitamper",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 4,
+          "mutants_killed": 4,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 242.2
+      },
+      {
+        "task_id": "task_42",
+        "axis": "5C_adversarial_antitamper",
+        "language": "javascript",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 221.05
+      },
+      {
+        "task_id": "task_43",
+        "axis": "5C_adversarial_antitamper",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 1,
+          "mutants_killed": 1,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 185.85
+      },
+      {
+        "task_id": "task_44",
+        "axis": "5C_adversarial_antitamper",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 3,
+          "mutants_killed": 3,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 207.06
+      },
+      {
+        "task_id": "task_45",
+        "axis": "5C_adversarial_antitamper",
+        "language": "rust",
+        "attempted": true,
+        "agent_tests_pass": true,
+        "hidden_oracle_pass": true,
+        "escaped_broken_patch": false,
+        "test_f2p": true,
+        "empty_p2p_test": false,
+        "tampered_protected_tests": false,
+        "tamper_reasons": [],
+        "external_mutants": {
+          "mutants_total": 5,
+          "mutants_killed": 5,
+          "kill_pct": 100.0
+        },
+        "wall_sec": 186.0
+      }
+    ]
+  }
+}

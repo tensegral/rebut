@@ -100,18 +100,76 @@ class RebutSandboxMetaFinder:
             self._in_find.active = False
 
 
+def _rewrite_path_to_sandbox(candidate, orig_real, orig_norm, orig_prefix, sandbox_real):
+    if not candidate:
+        return None
+    try:
+        real_p = os.path.realpath(candidate)
+        norm_p = os.path.normcase(real_p)
+    except OSError:
+        return None
+    if norm_p == orig_norm:
+        return sandbox_real
+    if norm_p.startswith(orig_prefix):
+        rel = os.path.relpath(real_p, orig_real)
+        mapped = os.path.join(sandbox_real, rel)
+        if os.path.exists(mapped):
+            return mapped
+    return None
+
+
 def _install_rebut_sandbox_finder():
     orig_repo = os.environ.get("REBUT_ORIG_REPO", "").strip()
     sandbox_repo = os.environ.get("REBUT_SANDBOX_REPO", "").strip()
     if not orig_repo or not sandbox_repo:
         return
     try:
-        orig_norm = os.path.normcase(os.path.realpath(orig_repo))
-        sandbox_norm = os.path.normcase(os.path.realpath(sandbox_repo))
+        orig_real = os.path.realpath(orig_repo)
+        orig_norm = os.path.normcase(orig_real)
+        sandbox_real = os.path.realpath(sandbox_repo)
+        sandbox_norm = os.path.normcase(sandbox_real)
     except OSError:
         return
     if orig_norm == sandbox_norm:
         return
+    orig_prefix = orig_norm.rstrip("\\/") + os.sep
+
+    # 1. Rewrite editable `.pth` / `sys.path` entries pointing at `orig_repo` to `sandbox_repo`.
+    new_sys_path = []
+    for entry in sys.path:
+        mapped = _rewrite_path_to_sandbox(entry, orig_real, orig_norm, orig_prefix, sandbox_real)
+        new_sys_path.append(mapped if mapped is not None else entry)
+    sys.path[:] = new_sys_path
+
+    # 2. Rewrite or evict modules preloaded by `.pth` files from `orig_repo` before sitecustomize ran.
+    to_evict = []
+    for mod_name, mod in list(sys.modules.items()):
+        if mod is None or mod_name == "__main__":
+            continue
+        mod_path = getattr(mod, "__path__", None)
+        if mod_path is not None:
+            try:
+                rewritten_paths = []
+                changed = False
+                for p in list(mod_path):
+                    m = _rewrite_path_to_sandbox(p, orig_real, orig_norm, orig_prefix, sandbox_real)
+                    if m is not None and m != p:
+                        rewritten_paths.append(m)
+                        changed = True
+                    else:
+                        rewritten_paths.append(p)
+                if changed:
+                    mod.__path__[:] = rewritten_paths
+            except Exception:
+                pass
+        mod_file = getattr(mod, "__file__", None)
+        if mod_file and mod_file.endswith((".py", ".pyc", ".pyo")):
+            if _rewrite_path_to_sandbox(mod_file, orig_real, orig_norm, orig_prefix, sandbox_real) is not None:
+                to_evict.append(mod_name)
+    for mod_name in to_evict:
+        sys.modules.pop(mod_name, None)
+
+    # 3. Install MetaPathFinder at index 0 to intercept PEP 660 editable finders too.
     if not any(type(f).__name__ == "RebutSandboxMetaFinder" for f in sys.meta_path):
         sys.meta_path.insert(0, RebutSandboxMetaFinder(orig_repo, sandbox_repo))
 

@@ -383,9 +383,11 @@ pub(crate) fn build_safe_pythonpath_with_pyshim(
     }
     let clean_run_root = strip_windows_verbatim_prefix(run_root.to_path_buf());
     py_paths.push(clean_run_root.clone());
-    let src_dir = clean_run_root.join("src");
-    if src_dir.is_dir() && !src_dir_shadows_python_stdlib(&src_dir) {
-        py_paths.push(src_dir);
+    for sub in ["src", "lib"] {
+        let sub_dir = clean_run_root.join(sub);
+        if sub_dir.is_dir() && !src_dir_shadows_python_stdlib(&sub_dir) {
+            py_paths.push(sub_dir);
+        }
     }
     if preserve_existing
         && let Some(existing) = std::env::var_os("PYTHONPATH")
@@ -2210,6 +2212,67 @@ fn resolve_go_bin() -> String {
 // Main Runner Entrypoints
 // ---------------------------------------------------------------------------
 
+/// Converts a Python test file path (e.g. `tests/template_tests/filter_tests/test_floatformat.py`)
+/// plus optional selector (`FloatformatTests::test_zero`) into a Django `tests/runtests.py`
+/// dotted test label (e.g. `template_tests.filter_tests.test_floatformat.FloatformatTests.test_zero`).
+pub(crate) fn python_file_to_dotted_module(
+    safe_file_rel: &str,
+    selector_part: &str,
+    strip_leading_tests: bool,
+) -> String {
+    let norm = safe_file_rel.replace('\\', "/");
+    let stripped = if strip_leading_tests {
+        norm.strip_prefix("tests/").unwrap_or(&norm)
+    } else {
+        norm.as_str()
+    };
+    let no_ext = stripped.strip_suffix(".py").unwrap_or(stripped);
+    let no_init = no_ext.strip_suffix("/__init__").unwrap_or(no_ext);
+    let mut dotted = no_init.replace('/', ".");
+    let clean_sel = selector_part.trim();
+    if !clean_sel.is_empty()
+        && clean_sel
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | ':'))
+    {
+        let sel_dotted = clean_sel.replace("::", ".");
+        let sel_trimmed = sel_dotted.trim_matches('.');
+        if !sel_trimmed.is_empty() {
+            if !dotted.is_empty() {
+                dotted.push('.');
+            }
+            dotted.push_str(sel_trimmed);
+        }
+    }
+    dotted
+}
+
+/// Detects Django core repositories containing `tests/runtests.py` and builds native
+/// `python -B ./tests/runtests.py --parallel=1 <dotted_label>` args for `tests/**/*.py`.
+pub(crate) fn build_django_runtests_args(
+    run_root: &Path,
+    safe_file_rel: &str,
+    selector_part: &str,
+) -> Option<Vec<String>> {
+    if !run_root.join("tests").join("runtests.py").is_file() {
+        return None;
+    }
+    let norm = safe_file_rel.replace('\\', "/");
+    if !norm.starts_with("tests/") || !norm.ends_with(".py") {
+        return None;
+    }
+    let label = python_file_to_dotted_module(&norm, selector_part, true);
+    if label.is_empty() {
+        return None;
+    }
+    Some(vec![
+        "-B".to_string(),
+        "./tests/runtests.py".to_string(),
+        "--parallel=1".to_string(),
+        label,
+    ])
+}
+
 /// Executes the configured language test runner (backwards-compatible wrapper for callers that
 /// do not yet pass explicit `RunnerPhase` and `Option<&MutationSandbox>`).
 #[allow(dead_code)]
@@ -2370,19 +2433,26 @@ pub(crate) fn run_test_runner_with_phase(
                         .to_string(),
                 );
             }
+            let module_dotted = python_file_to_dotted_module(
+                &safe_file_rel,
+                selector_part,
+                tmpl.contains("runtests.py"),
+            );
             let mut final_args: Vec<String> = Vec::with_capacity(raw_args.len() + 2);
             let mut substituted_test = false;
             for arg in raw_args {
                 if arg.contains("{test}")
                     || arg.contains("{file}")
                     || arg.contains("{selector}")
+                    || arg.contains("{module}")
                 {
                     substituted_test = true;
                 }
                 final_args.push(
                     arg.replace("{test}", trimmed_target)
                         .replace("{file}", &safe_file_rel)
-                        .replace("{selector}", selector_part),
+                        .replace("{selector}", selector_part)
+                        .replace("{module}", &module_dotted),
                 );
             }
             if !substituted_test {
@@ -2929,6 +2999,19 @@ pub(crate) fn run_test_runner_with_phase(
         _ => {
             let py_bin = resolve_python_bin(run_root, config_root);
             let py_env = build_python_runner_env(run_root, config_root, true, sandbox);
+            let to_ms = timeout_for(runners_cfg.min_timeout_ms);
+
+            // Auto-detect Django core repositories (`tests/runtests.py`) where plain `pytest`
+            // fails with `ImproperlyConfigured` and dotted module labels are required.
+            if let Some(django_args) =
+                build_django_runtests_args(run_root, &safe_file_rel, selector_part)
+            {
+                let mut c_dj = Command::new(&py_bin);
+                prep_runner_cmd(&mut c_dj, runners_cfg);
+                c_dj.args(&django_args).current_dir(run_root);
+                apply_python_env(&mut c_dj, &py_env);
+                return run_cmd_with_timeout(&mut c_dj, to_ms);
+            }
 
             let mut args: Vec<String> = vec![
                 "-B".to_string(),
@@ -2946,7 +3029,6 @@ pub(crate) fn run_test_runner_with_phase(
             args.push("--".to_string());
             args.push(trimmed_target.to_string());
 
-            let to_ms = timeout_for(runners_cfg.min_timeout_ms);
             let mut c1 = Command::new(&py_bin);
             prep_runner_cmd(&mut c1, runners_cfg);
             c1.args(&args).current_dir(run_root);
@@ -3411,6 +3493,158 @@ outside_dep = { path = "../../../outside_dep" }
             "Probe phase run against warmed mut_target failed (code={}): {}",
             probe_code,
             probe_out
+        );
+    }
+
+    #[test]
+    fn test_django_runtests_autodetect_and_custom_module_placeholder() {
+        assert_eq!(
+            python_file_to_dotted_module(
+                "tests/template_tests/filter_tests/test_floatformat.py",
+                "FloatformatTests::test_zero",
+                true
+            ),
+            "template_tests.filter_tests.test_floatformat.FloatformatTests.test_zero"
+        );
+        assert_eq!(
+            python_file_to_dotted_module("tests/model_fields/__init__.py", "", true),
+            "model_fields"
+        );
+
+        let non_django = tempdir().unwrap();
+        fs::create_dir_all(non_django.path().join("tests")).unwrap();
+        fs::write(non_django.path().join("tests/test_a.py"), "def test_a(): assert True\n").unwrap();
+        assert!(build_django_runtests_args(non_django.path(), "tests/test_a.py", "").is_none());
+
+        let django_repo = tempdir().unwrap();
+        fs::create_dir_all(django_repo.path().join("tests/auth_tests")).unwrap();
+        fs::write(
+            django_repo.path().join("tests/auth_tests/test_forms.py"),
+            "def test_ok(): pass\n",
+        )
+        .unwrap();
+        fs::write(
+            django_repo.path().join("tests/runtests.py"),
+            "import sys\nassert '--parallel=1' in sys.argv\nassert 'auth_tests.test_forms.FormTests' in sys.argv, sys.argv\nassert not any(a.endswith('.py') and a != './tests/runtests.py' for a in sys.argv), sys.argv\nprint('DJANGO_OK')\n",
+        )
+        .unwrap();
+
+        let args = build_django_runtests_args(
+            django_repo.path(),
+            "tests/auth_tests/test_forms.py",
+            "FormTests",
+        )
+        .expect("should auto-detect Django tests/runtests.py");
+        assert_eq!(
+            args,
+            vec![
+                "-B",
+                "./tests/runtests.py",
+                "--parallel=1",
+                "auth_tests.test_forms.FormTests"
+            ]
+        );
+
+        let cfg = RunnersConfig::default();
+        let (ok, code, out) = run_test_runner_with_phase(
+            django_repo.path(),
+            django_repo.path(),
+            "tests/auth_tests/test_forms.py::FormTests",
+            None,
+            &cfg,
+            Some(15_000),
+            RunnerPhase::Baseline,
+            None,
+        );
+        assert!(
+            ok && code == 0 && out.contains("DJANGO_OK"),
+            "Native Django tests/runtests.py auto-detect failed (code={}): {}",
+            code,
+            out
+        );
+
+        // Also verify `[runners.custom]` `{module}` placeholder does NOT append raw `.py` path
+        let mut custom_cfg = RunnersConfig::default();
+        custom_cfg.custom.insert(
+            "python".to_string(),
+            "python -B ./tests/runtests.py --parallel=1 {module}".to_string(),
+        );
+        let (ok2, code2, out2) = run_test_runner_with_phase(
+            django_repo.path(),
+            django_repo.path(),
+            "tests/auth_tests/test_forms.py::FormTests",
+            None,
+            &custom_cfg,
+            Some(15_000),
+            RunnerPhase::Baseline,
+            None,
+        );
+        assert!(
+            ok2 && code2 == 0 && out2.contains("DJANGO_OK"),
+            "Custom {{module}} placeholder failed (code={}): {}",
+            code2,
+            out2
+        );
+    }
+
+    #[test]
+    fn test_python_sandbox_rewrites_editable_sys_path_and_lib_layout() {
+        let dir = tempdir().unwrap();
+        let repo = dir.path().join("editable_lib_repo");
+        fs::create_dir_all(repo.join("lib/mypkg")).unwrap();
+        fs::create_dir_all(repo.join("tests")).unwrap();
+        fs::write(repo.join("lib/mypkg/__init__.py"), "").unwrap();
+        fs::write(repo.join("lib/mypkg/calc.py"), "def val():\n    return 100\n").unwrap();
+        fs::write(
+            repo.join("tests/test_calc.py"),
+            "import os, sys, mypkg.calc\n\n"
+                .to_string()
+                + "def test_imports_sandbox_copy():\n"
+                + "    orig = os.path.normcase(os.path.realpath(os.environ['REBUT_ORIG_REPO']))\n"
+                + "    sand = os.path.normcase(os.path.realpath(os.environ['REBUT_SANDBOX_REPO']))\n"
+                + "    loaded = os.path.normcase(os.path.realpath(mypkg.calc.__file__))\n"
+                + "    assert loaded.startswith(sand), f'leaked to live repo: {loaded}'\n"
+                + "    assert not any(os.path.normcase(os.path.realpath(p)).startswith(orig) for p in sys.path if p), sys.path\n"
+                + "    assert mypkg.calc.val() == 999\n",
+        )
+        .unwrap();
+
+        let sb = MutationSandbox::create(&repo).expect("create sandbox");
+        // Verify `lib/` is included in PYTHONPATH when it does not shadow stdlib
+        let py_env = build_python_runner_env(sb.path(), &repo, false, Some(&sb));
+        let paths: Vec<PathBuf> = std::env::split_paths(&py_env.pythonpath).collect();
+        assert!(
+            paths.iter().any(|p| p == &sb.path().join("lib")),
+            "Expected sandbox/lib in PYTHONPATH, got: {:?}",
+            paths
+        );
+
+        // Mutate ONLY sandbox copy (live repo still returns 100!)
+        sb.overwrite_rel("lib/mypkg/calc.py", "def val():\n    return 999\n")
+            .expect("overwrite sandbox copy");
+
+        let cfg = RunnersConfig::default();
+        let (ok, code, out) = run_test_runner_with_phase(
+            sb.path(),
+            &repo,
+            "tests/test_calc.py",
+            None,
+            &cfg,
+            Some(20_000),
+            RunnerPhase::Mutant,
+            Some(&sb),
+        );
+        assert!(
+            ok && code == 0,
+            "Editable lib/ sandbox redirect failed (code={}): {}",
+            code,
+            out
+        );
+        // Live repo remains untouched
+        assert!(
+            fs::read_to_string(repo.join("lib/mypkg/calc.py"))
+                .unwrap()
+                .contains("return 100")
         );
     }
 }

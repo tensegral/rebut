@@ -138,6 +138,36 @@ def _fetch_s3_frontier_patch(run_dir: str, instance_id: str) -> dict[str, Any] |
         return None
 
 
+def _extract_edited_py_file_and_lines(patch_text: str) -> tuple[str | None, list[int]]:
+    """Parses unified diff to find the first non-test `.py` file and its modified new-file line numbers."""
+    cur_file: str | None = None
+    target_file: str | None = None
+    cur_new_line = 0
+    edited_lines: list[int] = []
+    for line in patch_text.splitlines():
+        if line.startswith("+++ b/"):
+            cand = line[6:].strip()
+            if cand.endswith(".py") and "test" not in cand.lower():
+                cur_file = cand
+                if target_file is None:
+                    target_file = cand
+            else:
+                cur_file = None
+        elif cur_file and cur_file == target_file and line.startswith("@@"):
+            m = re.search(r"\+(\d+)(?:,(\d+))?", line)
+            if m:
+                cur_new_line = int(m.group(1))
+        elif cur_file and cur_file == target_file and cur_new_line > 0:
+            if line.startswith("+") and not line.startswith("+++"):
+                edited_lines.append(cur_new_line)
+                cur_new_line += 1
+            elif line.startswith("-") and not line.startswith("---"):
+                edited_lines.append(cur_new_line)
+            elif not line.startswith("\\"):
+                cur_new_line += 1
+    return target_file, sorted(set(edited_lines))
+
+
 def _extract_edited_py_file_and_func(patch_text: str) -> tuple[str | None, str | None]:
     cur_file = None
     for line in patch_text.splitlines():
@@ -150,6 +180,16 @@ def _extract_edited_py_file_and_func(patch_text: str) -> tuple[str | None, str |
             if m:
                 return cur_file, m.group(1)
     return cur_file, None
+
+
+def _extract_added_test_names(patch_text: str) -> list[str]:
+    names: list[str] = []
+    for line in patch_text.splitlines():
+        if line.startswith("+") and not line.startswith("+++"):
+            m = re.search(r"^\+\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(", line)
+            if m and m.group(1) not in names:
+                names.append(m.group(1))
+    return names
 
 
 def _extract_test_file(test_patch: str) -> str | None:
@@ -174,8 +214,20 @@ def _parse_fail_to_pass(raw_val: Any) -> list[str]:
     return []
 
 
-def _targeted_test_selectors(repo_name: str, test_file: str, f2p_list: list[str]) -> tuple[str, str]:
-    """Returns (rebut_custom_runner_cmd, direct_oracle_cmd) scoped to FAIL_TO_PASS tests for fast execution."""
+def _targeted_test_selectors(
+    repo_name: str,
+    test_file: str,
+    f2p_list: list[str],
+    extra_test_names: list[str] | None = None,
+) -> tuple[str | None, str, str]:
+    """Returns `(rebut_custom_runner_or_None, rebut_test_arg, direct_oracle_cmd)`.
+
+    - Django (`django/django`): uses Rebut's native `tests/runtests.py` auto-detection
+      (or `{module}` placeholder) so `.py` paths are never double-appended.
+    - SymPy (`sympy/sympy`): runs `python -B bin/test {file}` (SymPy's `bin/test -k`
+      does NOT support pytest `"a or b"` boolean expressions!).
+    - Pytest repos: scopes `-k` to union of `FAIL_TO_PASS` and test-patch function names.
+    """
     low = repo_name.lower()
     if "django/django" in low:
         classes: list[str] = []
@@ -183,38 +235,38 @@ def _targeted_test_selectors(repo_name: str, test_file: str, f2p_list: list[str]
             m = re.search(r"\(([^)]+)\)", item)
             if m and m.group(1) not in classes:
                 classes.append(m.group(1))
+        mod = test_file.removeprefix("tests/").removesuffix(".py").replace("/", ".")
+        if len(classes) == 1 and classes[0].startswith(mod + "."):
+            cls_suffix = classes[0][len(mod) + 1 :]
+            # Native Rebut Django auto-detect handles `tests/foo/bar.py::ClassName`!
+            return None, f"{test_file}::{cls_suffix}", f"python -B ./tests/runtests.py --parallel=1 {classes[0]}"
         if classes:
             joined = " ".join(classes[:6])
-            custom = f"python ./tests/runtests.py --parallel=1 {joined}"
-            return custom, custom
-        mod = test_file.removeprefix("tests/").removesuffix(".py").replace("/", ".")
-        cmd = f"python ./tests/runtests.py --parallel=1 {mod}"
-        return cmd, cmd
+            return None, test_file, f"python -B ./tests/runtests.py --parallel=1 {joined}"
+        return None, test_file, f"python -B ./tests/runtests.py --parallel=1 {mod}"
 
     if "sympy/sympy" in low:
-        names: list[str] = []
-        for item in f2p_list:
-            base = item.split("::")[-1].split("[")[0].strip()
-            if base and base not in names:
-                names.append(base)
-        if names:
-            k_expr = " or ".join(names[:8])
-            return f'python bin/test -k "{k_expr}" {{file}}', f"python bin/test -k '{k_expr}' '{test_file}'"
-        return "python bin/test {file}", f"python bin/test '{test_file}'"
+        # SymPy's `bin/test -k` treats `"a or b"` as a literal substring (running 0 tests!);
+        # running the single test file is fast (~3-8s) and runs all original + UTBoost tests.
+        return "python -B bin/test {file}", test_file, f"python -B bin/test '{test_file}'"
 
     # Default pytest repos (matplotlib, scikit-learn, xarray, pylint, sphinx, astropy, etc.)
-    names = []
+    names: list[str] = []
     for item in f2p_list:
         base = item.split("::")[-1].split("[")[0].strip()
         if base and base not in names:
             names.append(base)
+    for nm in (extra_test_names or []):
+        if nm and nm not in names:
+            names.append(nm)
     if names:
-        k_expr = " or ".join(names[:10])
+        k_expr = " or ".join(names[:14])
         return (
             f'pytest -q -p no:cacheprovider -k "{k_expr}" {{file}}',
+            test_file,
             f"pytest -q -p no:cacheprovider -k '{k_expr}' '{test_file}'",
         )
-    return "pytest -q -p no:cacheprovider {test}", f"pytest -q -p no:cacheprovider '{test_file}'"
+    return "pytest -q -p no:cacheprovider {test}", test_file, f"pytest -q -p no:cacheprovider '{test_file}'"
 
 
 def _docker_image_for_instance(instance_id: str) -> str:
@@ -257,7 +309,10 @@ def _eval_one_instance(
     image = _docker_image_for_instance(iid)
     target_id = f"FUNC:{src_file}::{fn_name}" if fn_name else f"FILE:{src_file}"
     f2p_list = _parse_fail_to_pass(row.get("FAIL_TO_PASS"))
-    custom_cmd, direct_utb_cmd = _targeted_test_selectors(repo_name, test_file, f2p_list)
+    extra_tests = _extract_added_test_names(orig_test_patch) + _extract_added_test_names(utb_test_patch)
+    custom_cmd, rebut_test_arg, direct_utb_cmd = _targeted_test_selectors(
+        repo_name, test_file, f2p_list, extra_test_names=extra_tests
+    )
     cid: str | None = None
     t0 = time.perf_counter()
 
@@ -269,28 +324,22 @@ def _eval_one_instance(
         for label, ptxt in frontier_patches.items():
             (tmp / f"frontier_{label}.patch").write_text(ptxt, encoding="utf-8", newline="\n")
 
-        escaped_custom = custom_cmd.replace("\\", "\\\\").replace('"', '\\"')
-        (tmp / "rebut.toml").write_text(
-            "\n".join(
-                [
-                    "[project]",
-                    'state_mode = "external"',
-                    "",
-                    "[runners]",
-                    "sandbox = true",
-                    "sandbox_baseline = true",
-                    "jobs = 2",
-                    "max_timeout_ms = 180000",
-                    'sandbox_env_allowlist = ["CONDA_PREFIX", "CONDA_DEFAULT_ENV", "VIRTUAL_ENV", "PYTHONPATH"]',
-                    "",
-                    "[runners.custom]",
-                    f'python = "{escaped_custom}"',
-                    "",
-                ]
-            ),
-            encoding="utf-8",
-            newline="\n",
-        )
+        toml_lines = [
+            "[project]",
+            'state_mode = "external"',
+            "",
+            "[runners]",
+            "sandbox = true",
+            "sandbox_baseline = true",
+            "jobs = 2",
+            "max_timeout_ms = 180000",
+            'sandbox_env_allowlist = ["CONDA_PREFIX", "CONDA_DEFAULT_ENV", "VIRTUAL_ENV", "PYTHONPATH"]',
+            "",
+        ]
+        if custom_cmd:
+            escaped_custom = custom_cmd.replace("\\", "\\\\").replace('"', '\\"')
+            toml_lines.extend(["[runners.custom]", f'python = "{escaped_custom}"', ""])
+        (tmp / "rebut.toml").write_text("\n".join(toml_lines), encoding="utf-8", newline="\n")
         try:
             pull = subprocess.run(["docker", "pull", image], capture_output=True, text=True, timeout=600)
             if pull.returncode != 0:
@@ -339,13 +388,49 @@ def _eval_one_instance(
                     timeout=timeout,
                 )
 
+            def resolve_exact_target(code_patch: str, raw_patch_text: str, fallback_tgt: str, s_file: str) -> str:
+                """Uses Python AST inside container on the patched file to pinpoint exact `ClassName.method`."""
+                _, edited_lines = _extract_edited_py_file_and_lines(raw_patch_text)
+                if not edited_lines:
+                    return fallback_tgt
+                lines_csv = ",".join(str(x) for x in edited_lines[:30])
+                py_probe = (
+                    "import ast, sys; "
+                    f"src = open({s_file!r}, encoding='utf-8', errors='replace').read(); "
+                    "tree = ast.parse(src); "
+                    f"edits = set([{lines_csv}]); "
+                    "best = None\n"
+                    "def walk(node, cls=None):\n"
+                    "  global best\n"
+                    "  for ch in ast.iter_child_nodes(node):\n"
+                    "    if isinstance(ch, ast.ClassDef): walk(ch, ch.name)\n"
+                    "    elif isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef)):\n"
+                    "      s = getattr(ch, 'lineno', 0); e = getattr(ch, 'end_lineno', s)\n"
+                    "      hits = sum(1 for ln in edits if s <= ln <= e)\n"
+                    "      if hits > 0:\n"
+                    "        sym = f'{cls}.{ch.name}' if cls else ch.name\n"
+                    "        cand = (hits, -(e - s), sym)\n"
+                    "        if best is None or cand > best: best = cand\n"
+                    "      walk(ch, cls)\n"
+                    "walk(tree)\n"
+                    "print(best[2] if best else '')"
+                )
+                cmd = (
+                    "set -e; cd /testbed; git reset --hard -q; git clean -fdq; "
+                    f"git apply /work_patches/{code_patch}; "
+                    f"python -c {json.dumps(py_probe)}"
+                )
+                rp = run_in_container(cmd, timeout=60)
+                sym = rp.stdout.strip().splitlines()[-1].strip() if rp.returncode == 0 and rp.stdout.strip() else ""
+                return f"FUNC:{s_file}::{sym}" if sym else fallback_tgt
+
             def measure_mutation(code_patch: str, test_patch_file: str, tgt_id: str, s_file: str) -> dict[str, Any]:
                 cmd = (
                     "set -e; cd /testbed; git reset --hard -q; git clean -fdq; "
                     "cp /work_patches/rebut.toml /testbed/rebut.toml; "
                     f"git apply /work_patches/{code_patch}; "
                     f"if [ -s /work_patches/{test_patch_file} ]; then git apply /work_patches/{test_patch_file}; fi; "
-                    f"rebut verify-proof --path /testbed --target '{tgt_id}' --test '{test_file}' "
+                    f"rebut verify-proof --path /testbed --target '{tgt_id}' --test '{rebut_test_arg}' "
                     f"--file '{s_file}' --mutation-check --max-mutants {max_mutants} --jobs 2 --json"
                 )
                 p = run_in_container(cmd)
@@ -361,6 +446,7 @@ def _eval_one_instance(
                     "mutation_score": mp.get("mutation_score"),
                 }
 
+            target_id = resolve_exact_target("gold.patch", gold_patch, target_id, src_file)
             orig_res = measure_mutation("gold.patch", "orig_test.patch", target_id, src_file) if orig_test_patch.strip() else None
             utb_res = measure_mutation("gold.patch", "utb_test.patch", target_id, src_file)
 
@@ -368,8 +454,9 @@ def _eval_one_instance(
             for label, fpatch in frontier_patches.items():
                 f_src, f_fn = _extract_edited_py_file_and_func(fpatch)
                 eff_src = f_src or src_file
-                eff_tgt = f"FUNC:{eff_src}::{f_fn}" if f_fn else target_id
+                fallback_eff = f"FUNC:{eff_src}::{f_fn}" if f_fn else target_id
                 pfile = f"frontier_{label}.patch"
+                eff_tgt = resolve_exact_target(pfile, fpatch, fallback_eff, eff_src)
 
                 # 1. PR-Gate anti-tamper & CodeGuard check on frontier diff
                 gate_cmd = (
