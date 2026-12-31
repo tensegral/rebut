@@ -394,6 +394,18 @@ class TestRenderPrCommentAndRustParity(unittest.TestCase):
         self.assertIn("waiver-approvers", parsed["inputs"])
         self.assertEqual(len(parsed["runs"]["steps"]), 6)
 
+        bash_bin = shutil.which("bash")
+        if os.name == "nt" and bash_bin and "system32" in bash_bin.lower():
+            git_bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"
+            bash_bin = str(git_bash) if git_bash.is_file() else None
+        for step in parsed["runs"]["steps"]:
+            run_body = step.get("run") or ""
+            # Never embed GitHub Actions `${{ ... }}` expressions directly inside `run:` shell code.
+            self.assertNotIn("${{", run_body, f"Step {step.get('name')!r} embeds raw Actions expression in run:")
+            if bash_bin and run_body:
+                res = subprocess.run([bash_bin, "-n"], input=run_body.replace("\r\n", "\n"), capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, f"bash -n failed on step {step.get('name')!r}: {res.stderr}")
+
     def test_hints_waivable_vs_unwaivable_and_sanitization(self) -> None:
         base_md = "<!-- rebut-pr-gate -->\n## Rebut PR Gate — `FAIL` (v1.0.0)\n"
         # Pure unwaivable -> ZERO hints

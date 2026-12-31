@@ -552,7 +552,7 @@ runs:
             || ! "${SAFE_GIT[@]}" cat-file -e "${BASE_REF}^{commit}" 2>/dev/null \
             || ! "${SAFE_GIT[@]}" merge-base "$BASE_REF" "$HEAD_REF" >/dev/null 2>&1 \
             || ! "${SAFE_GIT[@]}" merge-base --is-ancestor "$HEAD_REF" HEAD 2>/dev/null; then
-            echo "::error::REBUT CHECKOUT ERROR: Working tree or git history does not contain PR commit '${HEAD_REF}' on top of '${BASE_REF}' (on pull_request_review, actions/checkout defaults to the default branch). Configure actions/checkout@v4 with \`ref: \${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}\` and \`fetch-depth: 0\`."
+            echo "::error::REBUT CHECKOUT ERROR: Working tree or git history does not contain PR commit '${HEAD_REF}' on top of '${BASE_REF}' (on pull_request_review, actions/checkout defaults to the default branch). Configure actions/checkout@v4 with ref pointing to refs/pull/<PR_NUMBER>/head and fetch-depth: 0 (see docs/quickstart.md)."
             exit 2
           fi
         fi
