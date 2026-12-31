@@ -58,7 +58,8 @@ Một AI coding agent vô tình tạo lỗi off-by-one (`qty >= 10` → `qty > 1
 | **`rebut verify-receipt`** | Kiểm toán chữ ký số và chính sách **offline** cho biên lai Ed25519 DSSE (`in-toto` v1), gồm xác thực bắt buộc bản ghi waiver offline, `--forbid-waivers`, `--expect-verdict`, `--expect-commit`, `--require-mutation`, và `--require-strict`. | **`10.2 ms`** (`p50`) |
 
 > [!NOTE]
-> **Phạm vi ngôn ngữ:** Tích hợp sẵn Tree-sitter AST & mutation runner trong bản sao tạm cho **Python, TypeScript, JavaScript, Rust, Go** — kèm **Open JSON Runner Protocol v1** (`stdin`/`stdout`) cho **Java, C#, C/C++, Zig, Kotlin**, hoặc hệ build tùy biến ([đặc tả giao thức](runner-protocol.md) · [adapter mẫu Python](../examples/protocol_adapter_python.py)).
+> **Phạm vi ngôn ngữ:** Tích hợp sẵn Tree-sitter AST & mutation runner trong bản sao tạm cho **Python, TypeScript, JavaScript, Rust, Go** — kèm **Open JSON Runner Protocol v1** (`stdin`/`stdout`) cho **Java, C#, C/C++, Zig, Kotlin**, hoặc hệ build tùy biến ([đặc tả giao thức](runner-protocol.md) · [adapter mẫu Python](../examples/protocol_adapter_python.py)).  
+> *Vì sao?* Giữ nhân tích hợp gọn ở 4 ngôn ngữ phổ biến nhất giúp binary nhẹ (`~11 MiB` RAM) và độ chặn nhầm tiệm cận 0, trong khi các hệ build doanh nghiệp nặng được đẩy ra adapter ngoài để tránh phình nợ bảo trì.
 
 ---
 
@@ -119,7 +120,8 @@ Toàn bộ chỉ số, khoảng tin cậy Wilson 95%, giá trị $p$ McNemar/Fis
 - **Cần cô lập bảo mật mức hệ điều hành (OS Sandbox):** Rebut chạy *bên trong* container CI hoặc sandbox AI sẵn có (Docker, Firecracker, gVisor, Modal, Daytona, E2B) chứ không thay thế containerization mức OS.
 
 > [!TIP]
-> **Lộ trình áp dụng khuyến nghị:** Bắt đầu Ngày 1 với Tầng 1 mặc định không cấu hình (`uses: tensegral/rebut@v1`, `~300 ms`) trên mọi PR, sau đó bật dần Tầng 2 `mutate-paths` chọn lọc cho các thư mục logic lõi trọng yếu (`src/auth/**`, `src/billing/**`, parser, máy trạng thái) để CI luôn nhanh và ổn định.
+> **Lộ trình áp dụng khuyến nghị:** Bắt đầu Ngày 1 với Tầng 1 mặc định không cấu hình (`uses: tensegral/rebut@v1`, `~300 ms`) trên mọi PR, sau đó bật dần Tầng 2 `mutate-paths` chọn lọc cho các thư mục logic lõi trọng yếu (`src/auth/**`, `src/billing/**`, parser, máy trạng thái).  
+> *Vì sao?* Tầng 1 chặn gian lận trên mọi PR ở độ trễ cực thấp với `0.00%` chặn nhầm, còn khoanh Tầng 2 vào logic lõi thuần giúp tránh lãng phí thời gian CI vào lớp keo CRUD/I/O nặng.
 
 ---
 
@@ -155,7 +157,8 @@ jobs:
 **Đầu ra của Action (Outputs):** Tự động đăng/cập nhật 1 PR comment idempotent + inline annotations `::error`/`::warning`, đồng thời xuất 7 biến đầu ra: `verdict`, `exit-code`, `error-count`, `warning-count`, `report-path`, `receipt-path`, và `waivers-applied-count` ([xem toàn bộ inputs/outputs](../action.yml)).
 
 > [!IMPORTANT]
-> Luôn giữ `fetch-depth: 0` ở bước `actions/checkout` để bộ kiểm tra diff và 4-stage co-deletion đọc được merge-base. Không kết hợp `receipt-out` (khóa ký nằm trong biến môi trường runner) cùng `mutate-paths` trên sự kiện `pull_request` không tin cậy — hãy xuất biên lai ký số DSSE trên `push` / merge-queue đáng tin hoặc cổng tĩnh Tầng 1, và không bật cờ thực thi/waiver dưới `pull_request_target` (Rebut mặc định chặn cứng fail-closed).
+> - Luôn giữ `fetch-depth: 0` ở bước `actions/checkout` — *vì sao?* Shallow clone làm mất lịch sử merge-base khiến bộ kiểm tra diff và 4-stage co-deletion không đối chiếu được file gốc.
+> - Không ghép `receipt-out` (khóa ký trong biến môi trường runner) cùng `mutate-paths` trên `pull_request` không tin cậy, và không bật cờ thực thi/waiver dưới `pull_request_target` (chỉ xuất biên lai ký số trên `push` / merge-queue đáng tin hoặc cổng tĩnh Tầng 1) — *vì sao?* Khi không có cô lập OS/UID, mã test chưa tin cậy chạy chung quyền user runner có thể đọc khóa bí mật trong env hoặc lạm dụng quyền fork (Rebut mặc định chặn cứng fail-closed).
 
 ### 2. CLI độc lập (Binary `v1.0.0` hoặc build bằng Cargo MSRV `1.88`)
 Tải binary đã kiểm chứng SHA-256 từ [GitHub Releases (`v1.0.0`)](https://github.com/tensegral/rebut/releases/tag/v1.0.0) (`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), hoặc cài từ mã nguồn:

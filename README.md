@@ -58,7 +58,8 @@ An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in 
 | **`rebut verify-receipt`** | Offline cryptographic & policy verifier for Ed25519 DSSE (`in-toto` v1) receipts, including Always-On offline waiver validation, `--forbid-waivers`, `--expect-verdict`, `--expect-commit`, `--require-mutation`, and `--require-strict`. | **`10.2 ms`** (`p50`) |
 
 > [!NOTE]
-> **Language Scope:** Native embedded Tree-sitter AST & temp-dir mutation runners for **Python, TypeScript, JavaScript, Rust, and Go** — plus **Open JSON Runner Protocol v1** (`stdin`/`stdout` adapter) for **Java, C#, C/C++, Zig, Kotlin**, or custom build systems ([spec](docs/runner-protocol.md) · [Python reference adapter](examples/protocol_adapter_python.py)).
+> **Language Scope:** Native embedded Tree-sitter AST & temp-dir mutation runners for **Python, TypeScript, JavaScript, Rust, and Go** — plus **Open JSON Runner Protocol v1** (`stdin`/`stdout` adapter) for **Java, C#, C/C++, Zig, Kotlin**, or custom build systems ([spec](docs/runner-protocol.md) · [Python reference adapter](examples/protocol_adapter_python.py)).  
+> *Why?* Keeping the embedded core focused on Core-4 keeps the binary lean (`~11 MiB` RAM) and near-zero FP, while delegating heavy enterprise build systems to external adapters avoids maintenance bloat.
 
 ---
 
@@ -119,7 +120,8 @@ Every metric, Wilson 95% CI, exact McNemar/Fisher $p$-value, and PASS/FAIL gate 
 - **OS-level container isolation:** Rebut runs *inside* your existing CI container or AI sandbox (Docker, Firecracker, gVisor, Modal, Daytona, E2B) rather than replacing OS sandboxing.
 
 > [!TIP]
-> **Recommended Rollout:** Start Day-1 with zero-config Layer-1 (`uses: tensegral/rebut@v1`, `~300 ms`) across every PR, then enable Layer-2 `mutate-paths` selectively on high-risk pure-logic folders (`src/auth/**`, `src/billing/**`, parsers, state machines) for fast, flake-free mutation checks.
+> **Recommended Rollout:** Start Day-1 with zero-config Layer-1 (`uses: tensegral/rebut@v1`, `~300 ms`) across every PR, then enable Layer-2 `mutate-paths` selectively on high-risk pure-logic folders (`src/auth/**`, `src/billing/**`, parsers, state machines).  
+> *Why?* Layer-1 blocks test tampering on every PR at `0.00%` clean-PR FPR with negligible latency, while scoping Layer-2 to pure core logic prevents wasting CI minutes on slow I/O-heavy CRUD glue.
 
 ---
 
@@ -155,7 +157,8 @@ jobs:
 **Action Outputs:** Posts one idempotent PR comment + inline `::error`/`::warning` annotations and exposes `verdict`, `exit-code`, `error-count`, `warning-count`, `report-path`, `receipt-path`, and `waivers-applied-count` ([all inputs/outputs](action.yml)).
 
 > [!IMPORTANT]
-> Always keep `fetch-depth: 0` on `actions/checkout` so diff & 4-stage co-deletion can inspect the merge-base. Never combine `receipt-out` (signing key in runner env) with `mutate-paths` on untrusted `pull_request` runs — emit signed DSSE receipts on trusted `push` / merge-queue runs or static Layer-1 gates, and never enable execution or waiver inputs under `pull_request_target` (Rebut fails closed).
+> - Keep `fetch-depth: 0` on `actions/checkout` — *why?* Shallow clones hide the merge-base needed for accurate diff and 4-stage co-deletion analysis.
+> - Never combine `receipt-out` (signing key in runner env) with `mutate-paths` on untrusted `pull_request` runs, and never enable execution or waiver inputs under `pull_request_target` (emit signed receipts on trusted `push` / merge-queue or static Layer-1 gates) — *why?* Without OS/UID isolation, untrusted PR test code runs under the same runner UID and could read env secrets or abuse fork privileges (Rebut fails closed by default).
 
 ### 2. Standalone CLI (`v1.0.0` Binary or Cargo MSRV `1.88`)
 Download a SHA-256 verified binary from [GitHub Releases (`v1.0.0`)](https://github.com/tensegral/rebut/releases/tag/v1.0.0) (`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), or install from source:
