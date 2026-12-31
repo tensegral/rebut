@@ -2,7 +2,7 @@
 
 <img src="assets/rebut-banner.svg" alt="Rebut by Tensegral — Phản biện bộ test do AI viết trước khi production làm điều đó." width="100%" />
 
-[English](../README.md) | **Tiếng Việt**
+[English](../README.md) | **Tiếng Việt** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
 
 <br />
 

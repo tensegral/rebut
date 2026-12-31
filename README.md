@@ -2,7 +2,7 @@
 
 <img src="docs/assets/rebut-banner.svg" alt="Rebut by Tensegral — Rebut AI-written tests before production does." width="100%" />
 
-**English** | [Tiếng Việt](docs/README.vi.md)
+**English** | [Tiếng Việt](docs/README.vi.md) | [简体中文](docs/README.zh-CN.md) | [日本語](docs/README.ja.md) | [한국어](docs/README.ko.md)
 
 <br />
 
