@@ -138,8 +138,14 @@ Add `.github/workflows/rebut-gate.yml` (or run `rebut init --ci --hooks none`):
 name: Rebut PR Gate
 on:
   pull_request:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
   push:
     branches: [ main, master ]
+
+concurrency:
+  group: rebut-pr-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -151,12 +157,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
           fetch-depth: 0
       - uses: tensegral/rebut@v1
-        # Optional Layer-2 mutation on critical paths + external Maker-Checker waiver:
+        # Optional Layer-2 mutation on critical paths + Automated Review Maker-Checker Waivers:
         # with:
         #   mutate-paths: "src/auth/**,src/billing/**"
-        #   waiver-file: "${{ runner.temp }}/waiver.json"
+        #   auto-waive-from-reviews: "true"   # accepts /rebut-waive inside APPROVED reviews (OWNER default, or waiver-approvers)
+        #   waiver-approvers: "alice,bob"
 ```
 
 **Action Outputs:** Posts one idempotent PR comment + inline `::error`/`::warning` annotations and exposes `verdict`, `exit-code`, `error-count`, `warning-count`, `report-path`, `receipt-path`, and `waivers-applied-count` ([all inputs/outputs](action.yml)).
@@ -196,6 +204,6 @@ Wire lifecycle hooks via `rebut init --hooks all --external-state` and MCP via `
 ## Security Posture & Documentation
 
 - **Fail-Closed Defaults:** Untrusted repo `rebut.toml` execution knobs (`[runners.custom]`, `[runners.protocol.*]`, `sandbox = false`) are ignored unless `--trust-repo-config` is explicitly set, and **never** trusted if `rebut.toml` or any adapter script changed in the PR diff. `action.yml` fails closed on privileged triggers (`pull_request_target`, `workflow_run`, `issue_comment`) whenever execution or waiver flags are supplied. Waivers are never auto-loaded, require `approver != pr_author`, and are blocked for all coding-agent roles.
-- **Full Docs:** [Quick Start](docs/quickstart.md) · [CLI Reference](docs/cli-reference.md) · [Open JSON Runner Protocol v1](docs/runner-protocol.md) · [4-Pillar Benchmark Report](docs/BENCHMARKS.md) · [Changelog](docs/CHANGELOG.md)
+- **Full Docs:** [Quick Start](docs/quickstart.md) · [5-Min RLVR Starter (Harbor / Modal / Daytona)](examples/rlvr_starter/README.md) · [CLI Reference](docs/cli-reference.md) · [Open JSON Runner Protocol v1](docs/runner-protocol.md) · [4-Pillar Benchmark Report](docs/BENCHMARKS.md) · [Changelog](docs/CHANGELOG.md)
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Maintained by [Tensegral](https://github.com/tensegral).

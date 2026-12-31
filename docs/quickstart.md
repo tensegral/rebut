@@ -8,14 +8,20 @@ Choose the adoption tier that fits your workflow:
 ---
 
 ## Option A: GitHub Action (Recommended for Teams)
-Add `.github/workflows/rebut-gate.yml` (or scaffold it via `rebut init --ci --hooks none`, which also writes default `rebut.toml` and `.rebut/.gitignore`):
+Add `.github/workflows/rebut-gate.yml` (or scaffold the baseline workflow via `rebut init --ci --hooks none`, which also writes default `rebut.toml` and `.rebut/.gitignore`; `pull_request_review` + `auto-waive-from-reviews` below is an opt-in governance upgrade):
 ```yaml
 name: Rebut PR Gate
 
 on:
   pull_request:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
   push:
     branches: [ main, master ]
+
+concurrency:
+  group: rebut-pr-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -27,21 +33,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
           fetch-depth: 0
       - uses: tensegral/rebut@v1
-        # Optional Layer-2 AST mutation testing on critical paths:
+        # Optional Layer-2 AST mutation testing & Automated Maker-Checker Review Waivers:
         # with:
         #   mutate-paths: "src/auth/**,src/billing/**"
         #   max-targets: "10"
         #   max-mutants: "8"
         #   strict: "false"
-        #   waiver-file: "${{ runner.temp }}/waiver.json" # optional external CI Maker–Checker waiver artifact (auto-populates pr-author on pull_request)
+        #   auto-waive-from-reviews: "true"   # opt-in: accepts /rebut-waive inside APPROVED reviews on exact PR head SHA
+        #   waiver-approvers: "alice,bob"     # optional allowlist (default: repo OWNER only; never trusts read-only org MEMBERs)
 ```
 Downloads the prebuilt binary (SHA-256 verified against release `SHA256SUMS.txt`) and runs Layer-1 AST anti-tamper, 4-stage co-deletion, runner-config tamper detection, and diff-scoped `CodeGuard` checks with `0` runtime dependencies. Add `mutate-paths: "src/auth/**"` for opt-in Layer-2 Pure-Core AST mutation testing *(requires your project's test runner in the job)*.
 
-`action.yml` fails closed (`exit 2`) if `mutate-paths`, `trust-repo-config`, `waiver-file`, or `pr-author` is configured under privileged triggers (`pull_request_target`, `workflow_run`, `issue_comment`), OR if `receipt-out` and `mutate-paths` are combined on untrusted PR runs.
+`action.yml` fails closed (`exit 2`) if `mutate-paths`, `trust-repo-config`, `waiver-file`, `pr-author`, `auto-waive-from-reviews`, or `waiver-approvers` is configured under privileged triggers (`pull_request_target`, `workflow_run`, `issue_comment`), OR if `receipt-out` and `mutate-paths` are combined on untrusted PR runs.
 
-> **Supplying Maker–Checker Waivers in CI:** Because PRs can never modify repo-internal waiver files (`WAIVER_FILE_MODIFIED_IN_PR`), supply `waiver-file` either as (a) an **external CI artifact outside the repo** (e.g. `${{ runner.temp }}/waiver.json` generated from a distinct reviewer approval step) or (b) a **pre-merged repo waiver file** already committed unmodified on `base`.
+> **Automated GitHub Maker–Checker Waivers (`auto-waive-from-reviews: "true"`):** When enabled, a distinct authorized reviewer (**repo `OWNER` by default**, or an explicit login listed in `waiver-approvers` — never read-only org `MEMBER`s or `triage` collaborators) can **Approve** the PR on the exact current commit and paste `/rebut-waive <RULE> path=<PATH> reason="<>=12 chars>"` in their review body (Rebut's PR comment prints a ready-to-copy collapsible hint strictly for waivable errors). The Action synthesizes an external `$RUNNER_TEMP/rebut-auto-waivers.json` inside an isolated `GH_TOKEN` step and validates it fail-closed via `rebut pr-gate --waiver-file` (unwaivable security/sabotage rules remain permanently blocked; revoking/dismissing the review or pushing a new commit automatically invalidates the waiver). Alternatively, supply a pre-generated external `waiver-file` artifact or unmodified merge-base waiver file.
 
 > **Signed Ed25519 DSSE Receipts in CI:** Emit signed receipts (`receipt-out: "rebut-receipt.dsse.json"` with `env: REBUT_SIGNING_KEY: ${{ secrets.REBUT_SIGNING_KEY }}`) on trusted **`push` / `merge_group`** workflows (or Layer-1 static-only gates with no PR test execution) — never alongside `mutate-paths` on untrusted `pull_request` runs.
 
@@ -103,8 +111,9 @@ rebut verify-receipt /tmp/receipt.dsse.json \
 
 ### Step 3: Certify an RLVR Environment (`rebut audit-rlvr`)
 ```bash
-rebut audit-rlvr --path . --test tests/test_task.py --target-file src/task.py --gold-patch gold.diff --format harbor --out reward.json
+rebut audit-rlvr --path . --test tests/test_task.py --target-file src/task.py --gold-patch /verifier/gold.diff --format harbor --out reward.json
 ```
+For drop-in **Harbor** (`Dockerfile` + `verifier/test.sh`), **Modal** (`modal>=1.0`), and **Daytona** (`daytona>=0.20`) templates — plus a 10-second zero-cloud-key smoke test — see [`examples/rlvr_starter/`](../examples/rlvr_starter/README.md).
 
 ### Step 4: Optional Repo Setup (`rebut init`) & Non-Core-4 Languages
 ```bash

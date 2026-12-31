@@ -43,3 +43,9 @@ jobs:
 
       - name: Run Integration Test Suite
         run: cargo test --locked -- --nocapture
+
+      - name: Run GitHub Action Auto-Waiver Tests
+        run: python -m unittest -v tests/action_auto_waiver_test.py
+
+      - name: Run RLVR 5-Minute Starter Smoke Test
+        run: python examples/rlvr_starter/smoke_test.py

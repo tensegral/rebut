@@ -2,6 +2,12 @@
 
 on:
   pull_request:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+concurrency:
+  group: rebut-pr-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -14,6 +20,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
           fetch-depth: 0
 
       - name: Run Rebut PR Gate
