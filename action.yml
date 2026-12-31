@@ -3,11 +3,14 @@
 #    `auto-waive-from-reviews`, or `waiver-approvers` under privileged triggers
 #    (`pull_request_target`, `workflow_run`, `issue_comment`) — this action fails closed (exit 2)
 #    to prevent fork RCE / secret exfiltration / waiver abuse. Always use `pull_request`
-#    (and optionally `pull_request_review` with `refs/pull/<N>/head` checkout + `concurrency`).
-# 2. NEVER combine `receipt-out` (signing key in runner env) with `mutate-paths` on untrusted
-#    `pull_request` / `pull_request_review` runs — without OS/UID container isolation, untrusted
-#    test code executes as the same runner UID and could read ancestor process env. Emit signed
-#    receipts on trusted `push` / merge-queue runs (or Layer-1 static PR gates with no test execution).
+#    (and optionally `pull_request_review: types: [submitted, dismissed]` with
+#    `refs/pull/<N>/head` checkout + `concurrency` + `if: review.state != 'commented'`).
+# 2. NEVER combine `receipt-out` (or ambient `REBUT_SIGNING_KEY` in runner env) with
+#    `mutate-paths` on untrusted `pull_request` / `pull_request_review` runs — without OS/UID
+#    container isolation, untrusted test code executes as the same runner UID and could read
+#    ancestor process env. Emit signed receipts on trusted `push` / `merge_group` runs (or
+#    Layer-1 static PR gates with no PR test execution). For untrusted fork PRs with Layer-2
+#    `mutate-paths`, run `comment: "false"` with minimal permissions (`contents: read`).
 
 name: "Rebut Gate"
 description: "Rebut AI-written tests before production does."
@@ -18,11 +21,11 @@ branding:
 
 inputs:
   base:
-    description: "Base git ref or commit SHA to diff against (auto-detected for pull_request, pull_request_review, and push when omitted)."
+    description: "Base git ref or commit SHA to diff against (auto-detected for pull_request, pull_request_review, merge_group, and push when omitted)."
     required: false
     default: ""
   head:
-    description: "Head git ref or commit SHA to evaluate (defaults to PR head SHA or GITHUB_SHA / HEAD)."
+    description: "Head git ref or commit SHA to evaluate (defaults to PR/merge_group head SHA or GITHUB_SHA / HEAD)."
     required: false
     default: ""
   path:
@@ -70,11 +73,11 @@ inputs:
     required: false
     default: ""
   auto-waive-from-reviews:
-    description: "Opt-in ('true' or 'false', default 'false'): synthesize external Maker-Checker waivers from APPROVED GitHub PR Reviews on exact PR head SHA containing explicit `/rebut-waive` directives, and append copy-paste waiver hints for waivable errors."
+    description: "Opt-in ('true' or 'false', default 'false'): synthesize external Maker-Checker waivers from fresh, unedited APPROVED GitHub PR Reviews on exact PR head SHA containing explicit `/rebut-waive` directives, and append copy-paste hints for waivable errors (requires Python 3.9+ on the runner)."
     required: false
     default: "false"
   waiver-approvers:
-    description: "Optional comma-separated GitHub logins authorized to issue `/rebut-waive` approvals when `auto-waive-from-reviews` is 'true'. When omitted, ONLY `OWNER` reviews are accepted; when set, ONLY listed logins are accepted."
+    description: "Comma-separated GitHub logins authorized to issue `/rebut-waive` approvals when `auto-waive-from-reviews` is 'true'. Required for Organization repositories (GitHub never assigns author_association=OWNER on org repos); on personal repos defaults to OWNER only."
     required: false
     default: ""
   receipt-out:
@@ -98,7 +101,7 @@ inputs:
     required: false
     default: ""
   github-token:
-    description: "GitHub token used to upsert PR comments and (when `auto-waive-from-reviews` is 'true') read PR metadata/reviews via GitHub API (never passed to the `gate` step or to tensegral/rebut binary downloads)."
+    description: "GitHub token used to upsert PR comments and (when `auto-waive-from-reviews` is 'true') read PR reviews via GitHub GraphQL (never passed to the `gate` step or to tensegral/rebut binary downloads)."
     required: false
     default: ${{ github.token }}
 
@@ -141,6 +144,9 @@ runs:
         INPUT_MAX_TARGETS: ${{ inputs.max-targets }}
         INPUT_MAX_MUTANTS: ${{ inputs.max-mutants }}
         INPUT_BUDGET_SECS: ${{ inputs.mutation-budget-secs }}
+        INPUT_REQUIRE_TESTS: ${{ inputs.require-tests }}
+        INPUT_HUNK_ONLY: ${{ inputs.hunk-only }}
+        INPUT_STRICT: ${{ inputs.strict }}
         INPUT_TRUST_REPO_CONFIG: ${{ inputs.trust-repo-config }}
         INPUT_WAIVER_FILE: ${{ inputs.waiver-file }}
         INPUT_PR_AUTHOR: ${{ inputs.pr-author }}
@@ -148,12 +154,28 @@ runs:
         INPUT_WAIVER_APPROVERS: ${{ inputs.waiver-approvers }}
         INPUT_RECEIPT_OUT: ${{ inputs.receipt-out }}
         INPUT_SIGNING_KEY_ENV: ${{ inputs.signing-key-env }}
+        INPUT_COMMENT: ${{ inputs.comment }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
       run: |
         set -euo pipefail
 
+        parse_bool_strict() {
+          local name="$1"
+          local raw="$2"
+          local norm
+          norm="$(printf '%s' "$raw" | tr '[:upper:]' '[:lower:]' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          case "$norm" in
+            true|1|yes) printf 'true' ;;
+            false|0|no) printf 'false' ;;
+            *)
+              echo "::error::Invalid boolean action input '${name}' (expected 'true' or 'false'; fail-closed)." >&2
+              exit 2
+              ;;
+          esac
+        }
+
         EVENT_NORM="$(printf '%s' "$EVENT_NAME" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
         MUTATE_TRIM="$(printf '%s' "$INPUT_MUTATE_PATHS" | tr -d '[:space:]')"
-        TRUST_NORM="$(printf '%s' "$INPUT_TRUST_REPO_CONFIG" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
         ENV_TRUST_NORM="$(printf '%s' "${REBUT_TRUST_REPO_CONFIG:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
         RECEIPT_OUT_TRIM="$(printf '%s' "$INPUT_RECEIPT_OUT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
         WAIVER_FILE_TRIM="$(printf '%s' "$INPUT_WAIVER_FILE" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
@@ -163,23 +185,29 @@ runs:
 
         for num_in in "$INPUT_MAX_TARGETS" "$INPUT_MAX_MUTANTS" "$INPUT_BUDGET_SECS"; do
           if [[ "$num_in" == *$'\n'* ]] || [[ "$num_in" == *$'\r'* ]] || ! [[ "$num_in" =~ ^[0-9]+$ ]]; then
-            echo "::error::Invalid numeric action input: ${num_in}"
+            echo "::error::Invalid numeric action input (must be non-negative integer without newlines)."
             exit 2
           fi
         done
 
-        for raw_in in "$INPUT_BASE" "$INPUT_HEAD" "$INPUT_PATH" "$INPUT_MUTATE_PATHS" "$INPUT_WAIVER_FILE" "$INPUT_PR_AUTHOR" "$INPUT_AUTO_WAIVE" "$INPUT_WAIVER_APPROVERS" "$INPUT_RECEIPT_OUT"; do
+        for raw_in in "$INPUT_BASE" "$INPUT_HEAD" "$INPUT_PATH" "$INPUT_MUTATE_PATHS" "$INPUT_WAIVER_FILE" "$INPUT_PR_AUTHOR" "$INPUT_AUTO_WAIVE" "$INPUT_WAIVER_APPROVERS" "$INPUT_RECEIPT_OUT" "$INPUT_SIGNING_KEY_ENV" "$INPUT_REQUIRE_TESTS" "$INPUT_HUNK_ONLY" "$INPUT_STRICT" "$INPUT_TRUST_REPO_CONFIG" "$INPUT_COMMENT" "$INPUT_ANNOTATIONS"; do
           if [[ "$raw_in" == *$'\n'* ]] || [[ "$raw_in" == *$'\r'* ]]; then
             echo "::error::Action input contains forbidden newline characters."
             exit 2
           fi
         done
 
-        # Strict boolean validation on `auto-waive-from-reviews` (no silent typo coercion).
+        # Strict boolean validation on `auto-waive-from-reviews` and all boolean flags (no silent typo coercion).
         if [ "$AUTO_WAIVE_NORM" != "true" ] && [ "$AUTO_WAIVE_NORM" != "false" ]; then
-          echo "::error::Invalid auto-waive-from-reviews input '${INPUT_AUTO_WAIVE}': expected 'true' or 'false' (fail-closed)."
+          echo "::error::Invalid auto-waive-from-reviews input (expected 'true' or 'false'; fail-closed)."
           exit 2
         fi
+        REQ_TESTS_BOOL="$(parse_bool_strict "require-tests" "$INPUT_REQUIRE_TESTS")"
+        HUNK_ONLY_BOOL="$(parse_bool_strict "hunk-only" "$INPUT_HUNK_ONLY")"
+        STRICT_BOOL="$(parse_bool_strict "strict" "$INPUT_STRICT")"
+        TRUST_BOOL="$(parse_bool_strict "trust-repo-config" "$INPUT_TRUST_REPO_CONFIG")"
+        COMMENT_BOOL="$(parse_bool_strict "comment" "$INPUT_COMMENT")"
+        ANN_BOOL="$(parse_bool_strict "annotations" "$INPUT_ANNOTATIONS")"
 
         # Fail closed on non-empty whitespace-only waiver-file, pr-author, or waiver-approvers.
         if [ -n "$INPUT_WAIVER_FILE" ] && [ -z "$WAIVER_FILE_TRIM" ]; then
@@ -208,7 +236,7 @@ runs:
             u="$(printf '%s' "$raw_u" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
             u="${u#@}"
             if [ -z "$u" ] || [[ "$u" == *--* ]] || ! [[ "$u" =~ ^[A-Za-z0-9]([A-Za-z0-9-]{0,37}[A-Za-z0-9])?$ ]]; then
-              echo "::error::Invalid GitHub login '${raw_u}' in waiver-approvers (fail-closed)."
+              echo "::error::Invalid GitHub login in waiver-approvers (fail-closed)."
               exit 2
             fi
             NORM_LIST+=("$(printf '%s' "$u" | tr '[:upper:]' '[:lower:]')")
@@ -227,7 +255,7 @@ runs:
             || [ -n "$PR_AUTHOR_TRIM" ] \
             || [ "$AUTO_WAIVE_NORM" != "false" ] \
             || [ -n "$APPROVERS_TRIM" ] \
-            || [ "$TRUST_NORM" = "true" ] || [ "$TRUST_NORM" = "1" ] || [ "$TRUST_NORM" = "yes" ] \
+            || [ "$TRUST_BOOL" = "true" ] \
             || [ "$ENV_TRUST_NORM" = "true" ] || [ "$ENV_TRUST_NORM" = "1" ] || [ "$ENV_TRUST_NORM" = "yes" ]; then
             echo "::error::REBUT SECURITY BLOCK: Refusing Layer-2 mutation, trusted repo config, or waivers under privileged trigger '${EVENT_NORM}' (fork RCE / secret exfiltration / waiver abuse risk). Switch trigger to pull_request / pull_request_review or clear execution and waiver inputs."
             exit 2
@@ -253,17 +281,20 @@ runs:
           IS_PR_EVENT=1
         fi
 
-        # Fail-closed same-UID signing-key isolation defense.
-        if [ -n "$RECEIPT_OUT_TRIM" ] && [ -n "$MUTATE_TRIM" ] && [ "$IS_PR_EVENT" -eq 1 ]; then
-          echo "::error::REBUT SECURITY BLOCK: Refusing to combine 'receipt-out' with 'mutate-paths' on untrusted '${EVENT_NORM}' runs (same-UID runner env exposure & empty fork secrets). Run signed Layer-2 receipts on trusted 'push' / 'merge_group' workflows or inside an isolated container."
+        if ! [[ "$INPUT_SIGNING_KEY_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+          echo "::error::Invalid signing-key-env variable name (must be valid shell identifier)."
           exit 2
         fi
 
-        if [ -n "$RECEIPT_OUT_TRIM" ]; then
-          if [[ "$INPUT_SIGNING_KEY_ENV" == *$'\n'* ]] || [[ "$INPUT_SIGNING_KEY_ENV" == *$'\r'* ]] || ! [[ "$INPUT_SIGNING_KEY_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
-            echo "::error::Invalid signing-key-env variable name: ${INPUT_SIGNING_KEY_ENV}"
-            exit 2
-          fi
+        # Fail-closed same-UID signing-key isolation defense (blocks BOTH explicit receipt-out
+        # AND ambient signing-key env vars when Layer-2 `mutate-paths` executes untrusted PR tests).
+        AMBIENT_KEY_SET=0
+        if [ -n "${!INPUT_SIGNING_KEY_ENV:-}" ]; then
+          AMBIENT_KEY_SET=1
+        fi
+        if [ -n "$MUTATE_TRIM" ] && [ "$IS_PR_EVENT" -eq 1 ] && { [ -n "$RECEIPT_OUT_TRIM" ] || [ "$AMBIENT_KEY_SET" -eq 1 ]; }; then
+          echo "::error::REBUT SECURITY BLOCK: Refusing to combine signing keys ('receipt-out' or ambient ${INPUT_SIGNING_KEY_ENV}) with 'mutate-paths' on untrusted '${EVENT_NORM}' runs (same-UID runner env exposure). Run signed Layer-2 receipts on trusted 'push' / 'merge_group' workflows or inside an isolated container."
+          exit 2
         fi
 
         # Probe real Python 3.9+ executable (bypasses Windows Store python3.exe stub returning 9009).
@@ -277,18 +308,28 @@ runs:
         done
 
         RUN_AUTO_WAIVER="false"
-        if [ "$AUTO_WAIVE_NORM" = "true" ] && { [ "$EVENT_NORM" = "pull_request" ] || [ "$EVENT_NORM" = "pull_request_review" ]; } && [ -n "$PR_NUMBER" ]; then
-          if [ -z "$PYTHON_BIN" ]; then
-            echo "::error::auto-waive-from-reviews requires Python 3.9+ on the runner (neither python3 nor python >= 3.9 found; fail-closed)."
-            exit 2
+        if [ "$AUTO_WAIVE_NORM" = "true" ]; then
+          if { [ "$EVENT_NORM" = "pull_request" ] || [ "$EVENT_NORM" = "pull_request_review" ]; } && [ -n "$PR_NUMBER" ]; then
+            if [ -z "$PYTHON_BIN" ]; then
+              echo "::error::auto-waive-from-reviews requires Python 3.9+ on the runner (neither python3 nor python >= 3.9 found; fail-closed)."
+              exit 2
+            fi
+            RUN_AUTO_WAIVER="true"
+          elif [ "$EVENT_NORM" = "pull_request_review_comment" ]; then
+            echo "::warning::Rebut: auto-waive-from-reviews is ignored on pull_request_review_comment (only pull_request and pull_request_review are supported)."
           fi
-          RUN_AUTO_WAIVER="true"
         fi
 
         echo "auto-waive=${AUTO_WAIVE_NORM}" >> "$GITHUB_OUTPUT"
         echo "run-auto-waiver=${RUN_AUTO_WAIVER}" >> "$GITHUB_OUTPUT"
         echo "waiver-approvers-norm=${APPROVERS_NORM}" >> "$GITHUB_OUTPUT"
         echo "python-bin=${PYTHON_BIN}" >> "$GITHUB_OUTPUT"
+        echo "require-tests=${REQ_TESTS_BOOL}" >> "$GITHUB_OUTPUT"
+        echo "hunk-only=${HUNK_ONLY_BOOL}" >> "$GITHUB_OUTPUT"
+        echo "strict=${STRICT_BOOL}" >> "$GITHUB_OUTPUT"
+        echo "trust-repo-config=${TRUST_BOOL}" >> "$GITHUB_OUTPUT"
+        echo "comment-enabled=${COMMENT_BOOL}" >> "$GITHUB_OUTPUT"
+        echo "annotations-enabled=${ANN_BOOL}" >> "$GITHUB_OUTPUT"
 
     - name: Download and verify Rebut binary (SHA256 fail-closed)
       id: download
@@ -316,7 +357,7 @@ runs:
         fi
         VERSION="${VERSION#v}"
         if [ -z "$VERSION" ] || [[ "$VERSION" == *$'\n'* ]] || [[ "$VERSION" == *$'\r'* ]] || ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-          echo "::error::Invalid or missing Rebut semver version: ${VERSION}"
+          echo "::error::Invalid or missing Rebut semver version."
           exit 2
         fi
 
@@ -327,7 +368,7 @@ runs:
           Linux*)
             case "$UNAME_M" in
               x86_64|amd64)
-                if [ -f /etc/alpine-release ] || (command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl); then
+                if [ -f /etc/alpine-release ] || (command -v ldd >/dev/null 2>&1 && (ldd --version 2>&1 || true) | grep -qi musl); then
                   ASSET="rebut-linux-x86_64-musl"
                 else
                   ASSET="rebut-linux-x86_64"
@@ -361,7 +402,7 @@ runs:
         BASE_URL="https://github.com/tensegral/rebut/releases/download/v${VERSION}"
 
         # IMPORTANT: Do NOT pass customer GITHUB_TOKEN to tensegral/rebut public release downloads.
-        curl -fsSL --retry 3 --retry-delay 2 -o "$SUMS_PATH" "${BASE_URL}/SHA256SUMS.txt"
+        curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 -o "$SUMS_PATH" "${BASE_URL}/SHA256SUMS.txt"
         EXPECTED_SHA="$(awk -v asset="$ASSET" '
           {
             sub(/\r$/, "")
@@ -380,7 +421,7 @@ runs:
           exit 2
         fi
 
-        curl -fsSL --retry 3 --retry-delay 2 -o "$BIN_PATH" "${BASE_URL}/${ASSET}"
+        curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 --retry 3 --retry-delay 2 -o "$BIN_PATH" "${BASE_URL}/${ASSET}"
 
         if command -v sha256sum >/dev/null 2>&1; then
           ACTUAL_SHA="$(cd "$DEST_DIR" && sha256sum "$ASSET" | awk '{h=tolower($1); sub(/^\\/, "", h); print h}')"
@@ -409,6 +450,7 @@ runs:
         PYTHON_BIN: ${{ steps.validate.outputs.python-bin }}
         GH_TOKEN: ${{ inputs.github-token }}
         GH_API_URL: ${{ github.api_url }}
+        GH_GRAPHQL_URL: ${{ github.graphql_url }}
         GH_REPO: ${{ github.repository }}
         PR_NUMBER: ${{ github.event.pull_request.number }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -416,9 +458,10 @@ runs:
         WAIVER_APPROVERS: ${{ steps.validate.outputs.waiver-approvers-norm }}
         OUT_WAIVER_FILE: ${{ runner.temp }}/rebut-auto-waivers.json
         OUT_ERROR_MD: ${{ runner.temp }}/rebut-auto-waiver-error.md
+        OUT_NOTICES_MD: ${{ runner.temp }}/rebut-auto-waiver-notices.md
       run: |
         set -euo pipefail
-        rm -f "$OUT_WAIVER_FILE" "$OUT_ERROR_MD"
+        rm -f "$OUT_WAIVER_FILE" "$OUT_ERROR_MD" "$OUT_NOTICES_MD"
         AW_RC=0
         "$PYTHON_BIN" "${ACTION_PATH}/.github/scripts/auto_waiver.py" || AW_RC=$?
         if [ "$AW_RC" -ne 0 ]; then
@@ -426,6 +469,9 @@ runs:
             cat "$OUT_ERROR_MD" >> "$GITHUB_STEP_SUMMARY"
           fi
           exit 2
+        fi
+        if [ -f "$OUT_NOTICES_MD" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat "$OUT_NOTICES_MD" >> "$GITHUB_STEP_SUMMARY"
         fi
         if [ -f "$OUT_WAIVER_FILE" ]; then
           echo "waiver-file=${OUT_WAIVER_FILE}" >> "$GITHUB_OUTPUT"
@@ -441,8 +487,13 @@ runs:
         ACTION_PATH: ${{ github.action_path }}
         REBUT_BIN: ${{ steps.download.outputs.bin-path }}
         PYTHON_BIN: ${{ steps.validate.outputs.python-bin }}
-        AUTO_WAIVE_ENABLED: ${{ steps.validate.outputs.auto-waive }}
+        RUN_AUTO_WAIVER: ${{ steps.validate.outputs.run-auto-waiver }}
         AUTO_WAIVER_FILE: ${{ steps.auto_waiver.outputs.waiver-file }}
+        REQ_TESTS_BOOL: ${{ steps.validate.outputs.require-tests }}
+        HUNK_ONLY_BOOL: ${{ steps.validate.outputs.hunk-only }}
+        STRICT_BOOL: ${{ steps.validate.outputs.strict }}
+        TRUST_BOOL: ${{ steps.validate.outputs.trust-repo-config }}
+        ANN_BOOL: ${{ steps.validate.outputs.annotations-enabled }}
         RUNNER_TEMP_DIR: ${{ runner.temp }}
         INPUT_BASE: ${{ inputs.base }}
         INPUT_HEAD: ${{ inputs.head }}
@@ -451,36 +502,35 @@ runs:
         INPUT_MAX_TARGETS: ${{ inputs.max-targets }}
         INPUT_MAX_MUTANTS: ${{ inputs.max-mutants }}
         INPUT_BUDGET_SECS: ${{ inputs.mutation-budget-secs }}
-        INPUT_REQUIRE_TESTS: ${{ inputs.require-tests }}
-        INPUT_HUNK_ONLY: ${{ inputs.hunk-only }}
-        INPUT_STRICT: ${{ inputs.strict }}
-        INPUT_TRUST_REPO_CONFIG: ${{ inputs.trust-repo-config }}
         INPUT_WAIVER_FILE: ${{ inputs.waiver-file }}
         INPUT_PR_AUTHOR: ${{ inputs.pr-author }}
         INPUT_RECEIPT_OUT: ${{ inputs.receipt-out }}
         INPUT_SIGNING_KEY_ENV: ${{ inputs.signing-key-env }}
-        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
         EVENT_NAME: ${{ github.event_name }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+        MERGE_GROUP_BASE_SHA: ${{ github.event.merge_group.base_sha }}
+        MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
         PUSH_BEFORE_SHA: ${{ github.event.before }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         CURRENT_SHA: ${{ github.sha }}
       run: |
         set -euo pipefail
 
+        # Defense-in-depth: strip ambient workflow-level GitHub tokens before running Rebut/tests.
+        unset GH_TOKEN GITHUB_TOKEN || true
+
         EVENT_NORM="$(printf '%s' "$EVENT_NAME" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
         MUTATE_TRIM="$(printf '%s' "$INPUT_MUTATE_PATHS" | tr -d '[:space:]')"
-        TRUST_NORM="$(printf '%s' "$INPUT_TRUST_REPO_CONFIG" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-        STRICT_NORM="$(printf '%s' "$INPUT_STRICT" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-        HUNK_ONLY_NORM="$(printf '%s' "$INPUT_HUNK_ONLY" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-        REQ_TESTS_NORM="$(printf '%s' "$INPUT_REQUIRE_TESTS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
-        ANN_NORM="$(printf '%s' "$INPUT_ANNOTATIONS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
         RECEIPT_OUT_TRIM="$(printf '%s' "$INPUT_RECEIPT_OUT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
         WAIVER_FILE_TRIM="$(printf '%s' "$INPUT_WAIVER_FILE" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
         AUTO_WAIVER_TRIM="$(printf '%s' "$AUTO_WAIVER_FILE" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
         PR_AUTHOR_TRIM="$(printf '%s' "$INPUT_PR_AUTHOR" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+        if [ -z "$RECEIPT_OUT_TRIM" ]; then
+          unset "${INPUT_SIGNING_KEY_ENV}" || true
+        fi
 
         if [ "$EVENT_NORM" = "pull_request_target" ] || [ "$EVENT_NORM" = "workflow_run" ] || [ "$EVENT_NORM" = "issue_comment" ]; then
           unset REBUT_TRUST_REPO_CONFIG || true
@@ -517,6 +567,8 @@ runs:
         if [ -z "$BASE_REF" ]; then
           if [ "$IS_PR_EVENT" -eq 1 ] || [ "$EVENT_NORM" = "pull_request_target" ]; then
             BASE_REF="$PR_BASE_SHA"
+          elif [ "$EVENT_NORM" = "merge_group" ] && [ -n "$MERGE_GROUP_BASE_SHA" ]; then
+            BASE_REF="$MERGE_GROUP_BASE_SHA"
           elif [ "$EVENT_NORM" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
             BASE_REF="$PUSH_BEFORE_SHA"
           elif [ -n "$DEFAULT_BRANCH" ]; then
@@ -529,6 +581,8 @@ runs:
         if [ -z "$HEAD_REF" ]; then
           if [ "$IS_PR_EVENT" -eq 1 ] || [ "$EVENT_NORM" = "pull_request_target" ]; then
             HEAD_REF="${PR_HEAD_SHA:-HEAD}"
+          elif [ "$EVENT_NORM" = "merge_group" ] && [ -n "$MERGE_GROUP_HEAD_SHA" ]; then
+            HEAD_REF="$MERGE_GROUP_HEAD_SHA"
           elif [ -n "$CURRENT_SHA" ]; then
             HEAD_REF="$CURRENT_SHA"
           else
@@ -545,14 +599,19 @@ runs:
         done
 
         # Fail-closed checkout verification on PR events (prevents `pull_request_review` silently
-        # auditing `main` or shallow checkouts missing merge-base / fork head commits).
-        if [ "$EVENT_NORM" = "pull_request" ] || [ "$EVENT_NORM" = "pull_request_review" ]; then
+        # auditing `main`, shallow clones missing merge-base, or fast-forward drift on moving refs).
+        if [ "$IS_PR_EVENT" -eq 1 ]; then
           SAFE_GIT=(git -C "$PATH_TRIM" -c core.fsmonitor=false -c core.sshCommand=false)
-          if ! "${SAFE_GIT[@]}" cat-file -e "${HEAD_REF}^{commit}" 2>/dev/null \
-            || ! "${SAFE_GIT[@]}" cat-file -e "${BASE_REF}^{commit}" 2>/dev/null \
-            || ! "${SAFE_GIT[@]}" merge-base "$BASE_REF" "$HEAD_REF" >/dev/null 2>&1 \
-            || ! "${SAFE_GIT[@]}" merge-base --is-ancestor "$HEAD_REF" HEAD 2>/dev/null; then
-            echo "::error::REBUT CHECKOUT ERROR: Working tree or git history does not contain PR commit '${HEAD_REF}' on top of '${BASE_REF}' (on pull_request_review, actions/checkout defaults to the default branch). Configure actions/checkout@v4 with ref pointing to refs/pull/<PR_NUMBER>/head and fetch-depth: 0 (see docs/quickstart.md)."
+          RESOLVED_HEAD="$("${SAFE_GIT[@]}" rev-parse --verify "${HEAD_REF}^{commit}" 2>/dev/null || true)"
+          RESOLVED_BASE="$("${SAFE_GIT[@]}" rev-parse --verify "${BASE_REF}^{commit}" 2>/dev/null || true)"
+          CUR_HEAD="$("${SAFE_GIT[@]}" rev-parse --verify HEAD 2>/dev/null || true)"
+          CUR_P2="$("${SAFE_GIT[@]}" rev-parse --verify HEAD^2 2>/dev/null || true)"
+          HEAD_MATCH=0
+          if [ -n "$RESOLVED_HEAD" ] && { [ "$CUR_HEAD" = "$RESOLVED_HEAD" ] || { [ "$EVENT_NORM" = "pull_request" ] && [ "$CUR_P2" = "$RESOLVED_HEAD" ]; }; }; then
+            HEAD_MATCH=1
+          fi
+          if [ -z "$RESOLVED_HEAD" ] || [ -z "$RESOLVED_BASE" ] || [ "$HEAD_MATCH" -ne 1 ] || ! "${SAFE_GIT[@]}" merge-base "$RESOLVED_BASE" "$RESOLVED_HEAD" >/dev/null 2>&1; then
+            echo "::error::REBUT CHECKOUT ERROR: Working tree HEAD (${CUR_HEAD:-unknown}) does not match PR commit '${HEAD_REF}' on top of '${BASE_REF}' (on pull_request_review, actions/checkout defaults to the default branch). Configure actions/checkout@v4 with ref pointing to refs/pull/<PR_NUMBER>/head and fetch-depth: 0 (see docs/quickstart.md)."
             exit 2
           fi
         fi
@@ -577,19 +636,19 @@ runs:
         if [ -n "$MUTATE_TRIM" ]; then
           ARGS+=("--mutate-paths=${INPUT_MUTATE_PATHS}")
         fi
-        if [ "$REQ_TESTS_NORM" = "true" ] || [ "$REQ_TESTS_NORM" = "1" ] || [ "$REQ_TESTS_NORM" = "yes" ]; then
+        if [ "$REQ_TESTS_BOOL" = "true" ]; then
           ARGS+=(--require-tests)
         fi
-        if [ "$HUNK_ONLY_NORM" = "true" ] || [ "$HUNK_ONLY_NORM" = "1" ] || [ "$HUNK_ONLY_NORM" = "yes" ]; then
+        if [ "$HUNK_ONLY_BOOL" = "true" ]; then
           ARGS+=(--hunk-only)
         fi
-        if [ "$STRICT_NORM" = "true" ] || [ "$STRICT_NORM" = "1" ] || [ "$STRICT_NORM" = "yes" ]; then
+        if [ "$STRICT_BOOL" = "true" ]; then
           ARGS+=(--strict)
         fi
-        if [ "$TRUST_NORM" = "true" ] || [ "$TRUST_NORM" = "1" ] || [ "$TRUST_NORM" = "yes" ]; then
+        if [ "$TRUST_BOOL" = "true" ]; then
           ARGS+=(--trust-repo-config)
         fi
-        if [ "$ANN_NORM" = "true" ] || [ "$ANN_NORM" = "1" ] || [ "$ANN_NORM" = "yes" ]; then
+        if [ "$ANN_BOOL" = "true" ]; then
           ARGS+=(--github-annotations)
         fi
         if [ -n "$WAIVER_FILE_TRIM" ]; then
@@ -605,9 +664,9 @@ runs:
         GATE_RC=0
         "$REBUT_BIN" "${ARGS[@]}" || GATE_RC=$?
 
-        # Enrich Markdown with collapsible copy-paste `/rebut-waive` hints BEFORE Job Summary
-        # so both fork PR Job Summaries and PR comments show identical guidance.
-        if [ "$AUTO_WAIVE_ENABLED" = "true" ] && [ -n "$PYTHON_BIN" ] && [ -f "$REPORT_MD" ] && [ -f "$REPORT_JSON" ]; then
+        # Enrich Markdown with collapsible copy-paste `/rebut-waive` hints ONLY on active PR
+        # auto-waiver runs (never on `push` Job Summaries!) BEFORE writing GITHUB_STEP_SUMMARY.
+        if [ "$RUN_AUTO_WAIVER" = "true" ] && [ -n "$PYTHON_BIN" ] && [ -f "$REPORT_MD" ] && [ -f "$REPORT_JSON" ]; then
           if "$PYTHON_BIN" "${ACTION_PATH}/.github/scripts/render_pr_comment.py" \
             --report-md "$REPORT_MD" \
             --report-json "$REPORT_JSON" \
@@ -662,7 +721,7 @@ runs:
         fi
 
     - name: Upsert idempotent PR comment
-      if: (inputs.comment == 'true' || inputs.comment == 'TRUE' || inputs.comment == '1' || inputs.comment == 'yes') && (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && github.event.pull_request.number != ''
+      if: steps.validate.outputs.comment-enabled == 'true' && (github.event_name == 'pull_request' || github.event_name == 'pull_request_review') && github.event.pull_request.number != ''
       shell: bash
       env:
         PYTHON_BIN: ${{ steps.validate.outputs.python-bin }}
@@ -677,16 +736,20 @@ runs:
         if [ ! -f "$REPORT_MD" ] || [ -z "$GH_TOKEN" ]; then
           exit 0
         fi
+        if [[ "$GH_TOKEN" == *'"'* ]] || [[ "$GH_TOKEN" == *$'\n'* ]] || [[ "$GH_TOKEN" == *$'\r'* ]]; then
+          echo "::notice::Rebut PR Gate: invalid characters in github-token; skipping PR comment."
+          exit 0
+        fi
 
         MARKER="<!-- rebut-pr-gate -->"
         RESP_FILE="${RUNNER_TEMP_DIR}/rebut-comments-list.json"
         EXISTING_ID=""
 
-        # Paginate up to 5 pages (500 comments) and match ONLY bot-owned comments so an untrusted
-        # fork PR author cannot spoof `<!-- rebut-pr-gate -->` to hijack or DoS the PR gate comment.
+        # Paginate up to 5 pages (500 comments); prefer matching `github-actions[bot]` before
+        # generic Bot comments so another bot quoting the marker cannot cause duplicate POSTs.
         for PAGE in 1 2 3 4 5; do
           COMMENTS_URL="${GH_API_URL}/repos/${GH_REPO}/issues/${PR_NUMBER}/comments?per_page=100&page=${PAGE}"
-          LIST_CODE="$(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN}" | curl -sS -K - -o "$RESP_FILE" -w '%{http_code}' \
+          LIST_CODE="$(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN}" | curl -sS --connect-timeout 15 --max-time 30 -K - -o "$RESP_FILE" -w '%{http_code}' \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \
             "$COMMENTS_URL" || true)"
@@ -704,13 +767,15 @@ runs:
           PAGE_COUNT="0"
           if command -v jq >/dev/null 2>&1; then
             PAGE_COUNT="$(jq 'length' "$RESP_FILE" 2>/dev/null | tr -d '\r' || echo 0)"
-            EXISTING_ID="$(jq -r --arg m "$MARKER" '[.[] | select(((.user.type // "") == "Bot") and ((.body // "") | contains($m)))][0].id // empty' "$RESP_FILE" 2>/dev/null | tr -d '\r' || true)"
+            EXISTING_ID="$(jq -r --arg m "$MARKER" '([.[] | select(((.user.login // "") == "github-actions[bot]") and ((.body // "") | contains($m)))][0].id // [.[] | select(((.user.type // "") == "Bot") and ((.body // "") | contains($m)))][0].id) // empty' "$RESP_FILE" 2>/dev/null | tr -d '\r' || true)"
           elif [ -n "$PYTHON_BIN" ]; then
-            COMMENT_LINE="$("$PYTHON_BIN" -c 'import json,sys; arr=json.load(open(sys.argv[1],encoding="utf-8")); m=sys.argv[2]; hits=[str(c.get("id","")) for c in arr if (c.get("user") or {}).get("type")=="Bot" and m in (c.get("body") or "")]; print(len(arr), hits[0] if hits else "")' "$RESP_FILE" "$MARKER" 2>/dev/null | tr -d '\r' || true)"
+            COMMENT_LINE="$("$PYTHON_BIN" -c 'import json,sys; arr=json.load(open(sys.argv[1],encoding="utf-8")); m=sys.argv[2]; gha=[str(c.get("id","")) for c in arr if (c.get("user") or {}).get("login")=="github-actions[bot]" and m in (c.get("body") or "")]; bots=[str(c.get("id","")) for c in arr if (c.get("user") or {}).get("type")=="Bot" and m in (c.get("body") or "")]; print(len(arr), (gha[0] if gha else (bots[0] if bots else "")))' "$RESP_FILE" "$MARKER" 2>/dev/null | tr -d '\r' || true)"
             if [ -n "$COMMENT_LINE" ]; then
               read -r PAGE_COUNT EXISTING_ID <<< "$COMMENT_LINE"
             fi
           fi
+          [[ "$PAGE_COUNT" =~ ^[0-9]+$ ]] || PAGE_COUNT="0"
+          [[ "$EXISTING_ID" =~ ^[0-9]+$ ]] || EXISTING_ID=""
 
           if [ -n "$EXISTING_ID" ] || [ "$PAGE_COUNT" -lt 100 ]; then
             break
@@ -735,7 +800,7 @@ runs:
           METHOD="POST"
         fi
 
-        POST_CODE="$(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN}" | curl -sS -K - -o /dev/null -w '%{http_code}' \
+        POST_CODE="$(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN}" | curl -sS --connect-timeout 15 --max-time 30 -K - -o /dev/null -w '%{http_code}' \
           -X "$METHOD" \
           -H "Accept: application/vnd.github+json" \
           -H "X-GitHub-Api-Version: 2022-11-28" \
@@ -748,7 +813,7 @@ runs:
         if [ "$METHOD" = "PATCH" ] && [ "$POST_CODE" = "403" ]; then
           METHOD="POST"
           POST_URL="${GH_API_URL}/repos/${GH_REPO}/issues/${PR_NUMBER}/comments"
-          POST_CODE="$(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN}" | curl -sS -K - -o /dev/null -w '%{http_code}' \
+          POST_CODE="$(printf 'header = "Authorization: Bearer %s"\n' "${GH_TOKEN}" | curl -sS --connect-timeout 15 --max-time 30 -K - -o /dev/null -w '%{http_code}' \
             -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "X-GitHub-Api-Version: 2022-11-28" \

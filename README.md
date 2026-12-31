@@ -133,13 +133,13 @@ Programmatically verified into **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** on `
 ## Quick Start
 
 ### 1. GitHub Action (PR Gate — `< 10 s`, zero runtime deps)
-Add `.github/workflows/rebut-gate.yml` (or run `rebut init --ci --hooks none`):
+Add `.github/workflows/rebut-gate.yml` *(or run `rebut init --ci --hooks none` to scaffold the baseline `pull_request`/`push` workflow; `pull_request_review` + `auto-waive-from-reviews` below is an opt-in governance upgrade)*:
 ```yaml
 name: Rebut PR Gate
 on:
   pull_request:
   pull_request_review:
-    types: [submitted, edited, dismissed]
+    types: [submitted, dismissed]
   push:
     branches: [ main, master ]
 
@@ -153,6 +153,7 @@ permissions:
 
 jobs:
   rebut-gate:
+    if: github.event_name != 'pull_request_review' || (github.event.pull_request.state == 'open' && github.event.review.state != 'commented')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -163,8 +164,8 @@ jobs:
         # Optional Layer-2 mutation on critical paths + Automated Review Maker-Checker Waivers:
         # with:
         #   mutate-paths: "src/auth/**,src/billing/**"
-        #   auto-waive-from-reviews: "true"   # accepts /rebut-waive inside APPROVED reviews (OWNER default, or waiver-approvers)
-        #   waiver-approvers: "alice,bob"
+        #   auto-waive-from-reviews: "true"   # accepts /rebut-waive inside fresh, unedited APPROVED reviews
+        #   waiver-approvers: "alice,bob"     # required for Organization repos (personal repos default to OWNER)
 ```
 
 **Action Outputs:** Posts one idempotent PR comment + inline `::error`/`::warning` annotations and exposes `verdict`, `exit-code`, `error-count`, `warning-count`, `report-path`, `receipt-path`, and `waivers-applied-count` ([all inputs/outputs](action.yml)).
@@ -174,7 +175,7 @@ jobs:
 > - Never combine `receipt-out` (signing key in runner env) with `mutate-paths` on untrusted `pull_request` runs, and never enable execution or waiver inputs under `pull_request_target` (emit signed receipts on trusted `push` / merge-queue or static Layer-1 gates), because without OS/UID isolation untrusted test code shares the runner UID and could read env secrets or abuse fork privileges (Rebut fails closed by default).
 
 ### 2. Standalone CLI (`v1.0.1` Binary or Cargo MSRV `1.88`)
-Download a SHA-256 verified binary from [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) (`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), or install from source:
+Download a SHA-256 verified binary from [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) (`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), or install from source:
 ```bash
 cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
 

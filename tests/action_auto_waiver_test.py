@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Comprehensive Unit, Adversarial, HTTP-Mock, Rust-Parity, and Live-Binary E2E Tests
-for Wave 2 GitHub Maker-Checker Auto-Waiver (`.github/scripts/auto_waiver.py` and
-`.github/scripts/render_pr_comment.py`).
+Comprehensive Unit, Adversarial, GraphQL HTTP-Mock, Rust-Parity, Action-Step Bash,
+and Live-Binary E2E Tests for Wave 2 GitHub Maker-Checker Auto-Waiver
+(`.github/scripts/auto_waiver.py`, `.github/scripts/render_pr_comment.py`, and `action.yml`).
 
 Run:
     python -m unittest -v tests/action_auto_waiver_test.py
@@ -44,6 +44,7 @@ render_pr_comment = _load_script_module("rebut_render_pr_comment", SCRIPTS_DIR /
 
 HEAD_SHA = "a" * 40
 OLD_SHA = "b" * 40
+NOW_ISO = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _find_rebut_binary() -> str:
@@ -63,6 +64,14 @@ def _find_rebut_binary() -> str:
     raise FileNotFoundError("rebut binary not found via REBUT_BIN, target/release, target/debug, or PATH")
 
 
+def _find_real_bash() -> str | None:
+    bash_bin = shutil.which("bash")
+    if os.name == "nt" and (not bash_bin or "system32" in bash_bin.lower()):
+        git_bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"
+        return str(git_bash) if git_bash.is_file() else None
+    return bash_bin
+
+
 def _mk_review(
     rid: int,
     login: str,
@@ -70,8 +79,9 @@ def _mk_review(
     commit_id: str = HEAD_SHA,
     assoc: str = "OWNER",
     body: str = "",
-    submitted_at: str | None = "2026-12-31T10:00:00Z",
+    submitted_at: str | None = NOW_ISO,
     user_type: str = "User",
+    last_edited_at: str | None = None,
 ) -> dict[str, Any]:
     return {
         "id": rid,
@@ -81,6 +91,30 @@ def _mk_review(
         "author_association": assoc,
         "body": body,
         "submitted_at": submitted_at,
+        "last_edited_at": last_edited_at,
+    }
+
+
+def _mk_gql_review(
+    rid: int,
+    login: str,
+    state: str = "APPROVED",
+    commit_id: str = HEAD_SHA,
+    assoc: str = "OWNER",
+    body: str = "",
+    submitted_at: str | None = NOW_ISO,
+    typename: str = "User",
+    last_edited_at: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "databaseId": rid,
+        "state": state,
+        "submittedAt": submitted_at,
+        "lastEditedAt": last_edited_at,
+        "commit": {"oid": commit_id},
+        "author": {"__typename": typename, "login": login},
+        "authorAssociation": assoc,
+        "body": body,
     }
 
 
@@ -97,16 +131,27 @@ class TestAllowlistAndValidation(unittest.TestCase):
         self.assertEqual(parsed, {"alice", "bob-1", "x"})
 
     def test_malformed_allowlist_entries_fail_closed(self) -> None:
-        for bad in (",", "alice,,bob", "alice,", ",alice", "-lead", "trail-", "bad--user", "bot[bot]", "bad user"):
+        for bad in (",", "alice,,bob", "alice,", ",alice", "-lead", "trail-", "bad--user", "bot[bot]", "bad user", "alice\n"):
             with self.subTest(bad=bad):
                 with self.assertRaises(auto_waiver.AutoWaiverError):
                     auto_waiver.parse_allowlist(bad)
 
-    def test_api_url_validation(self) -> None:
+    def test_api_url_validation_blocks_ssrf_prefixes_and_credentials(self) -> None:
         self.assertEqual(auto_waiver.validate_api_url("https://api.github.com/"), "https://api.github.com")
         self.assertEqual(auto_waiver.validate_api_url("http://127.0.0.1:8080/"), "http://127.0.0.1:8080")
-        with self.assertRaises(auto_waiver.AutoWaiverError):
-            auto_waiver.validate_api_url("http://evil.example.com")
+        self.assertEqual(auto_waiver.validate_api_url("http://localhost:9000/"), "http://localhost:9000")
+        for bad in (
+            "http://evil.example.com",
+            "http://localhost.attacker.tld",
+            "http://127.0.0.1.attacker.tld",
+            "http://localhost@attacker.tld",
+            "https://user:pass@api.github.com",
+            "https://api.github.com?foo=bar",
+            "https://api.github.com#frag",
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(auto_waiver.AutoWaiverError):
+                    auto_waiver.validate_api_url(bad)
 
 
 class TestReviewStateMachineAndAuth(unittest.TestCase):
@@ -136,6 +181,26 @@ class TestReviewStateMachineAndAuth(unittest.TestCase):
         assert wf is not None
         self.assertEqual([w["approver"] for w in wf["waivers"]], ["member1", "collab1"])
 
+    def test_edited_review_blocked_fail_closed_against_forgery(self) -> None:
+        body = '/rebut-waive TEST_FILE_DELETED path=tests/old.py reason="Forged via collaborator edit"'
+        reviews = [
+            _mk_review(1, "owner1", assoc="OWNER", body=body, last_edited_at="2026-12-31T10:05:00Z"),
+        ]
+        wf, notices = auto_waiver.build_waiver_file(reviews, HEAD_SHA, "alice", allowlist=None)
+        self.assertIsNone(wf)
+        self.assertTrue(any("edited approval review" in n for n in notices))
+
+    def test_multi_reviewer_changes_requested_veto_suppresses_waivers(self) -> None:
+        body = '/rebut-waive TEST_FILE_DELETED path=tests/old.py reason="Legacy auth removed in RFC-42"'
+        reviews = [
+            _mk_review(1, "rev1", state="APPROVED", assoc="MEMBER", body=body, submitted_at="2026-12-31T10:00:00Z"),
+            _mk_review(2, "rev2", state="CHANGES_REQUESTED", assoc="MEMBER", body="Do not waive", submitted_at="2026-12-31T10:01:00Z"),
+        ]
+        allow = auto_waiver.parse_allowlist("rev1,rev2")
+        wf, notices = auto_waiver.build_waiver_file(reviews, HEAD_SHA, "alice", allowlist=allow)
+        self.assertIsNone(wf)
+        self.assertTrue(any("CHANGES_REQUESTED" in n for n in notices))
+
     def test_stale_commit_bot_and_self_approval_blocked(self) -> None:
         body = '/rebut-waive TEST_FILE_DELETED path=tests/old.py reason="Legacy auth removed in RFC-42"'
         reviews = [
@@ -150,9 +215,8 @@ class TestReviewStateMachineAndAuth(unittest.TestCase):
     def test_review_state_transitions_and_null_fields(self) -> None:
         body = '/rebut-waive TEST_FILE_DELETED path=tests/old.py reason="Legacy auth removed in RFC-42"'
         reviews = [
-            # User bob approves, then requests changes -> REVOKED
-            _mk_review(10, "bob", state="APPROVED", submitted_at="2026-12-31T10:00:00Z", body=body),
-            _mk_review(11, "bob", state="CHANGES_REQUESTED", submitted_at="2026-12-31T10:05:00Z", body="Wait"),
+            # Non-authorized user requests changes -> does NOT veto authorized owner
+            _mk_review(5, "outsider", state="CHANGES_REQUESTED", assoc="NONE", submitted_at="2026-12-31T10:09:00Z"),
             # User carol's review was dismissed -> REVOKED
             _mk_review(20, "carol", state="DISMISSED", submitted_at="2026-12-31T10:01:00Z", body=body),
             # User dave approves with directive, then posts a COMMENTED review -> REMAINS ACTIVE
@@ -161,7 +225,7 @@ class TestReviewStateMachineAndAuth(unittest.TestCase):
             # User erin approves with directive, then re-approves plain LGTM -> SUPERSEDED (0 directives)
             _mk_review(40, "erin", state="APPROVED", submitted_at="2026-12-31T10:03:00Z", body=body),
             _mk_review(41, "erin", state="APPROVED", submitted_at="2026-12-31T10:07:00Z", body="LGTM"),
-            # PENDING review with submitted_at: None and deleted user: None -> MUST NOT CRASH
+            # Deleted user & PENDING null submitted_at -> MUST NOT CRASH
             {"id": 50, "user": None, "state": "APPROVED", "commit_id": HEAD_SHA, "submitted_at": "2026-12-31T10:04:00Z", "body": body},
             _mk_review(51, "frank", state="PENDING", submitted_at=None, body=body),
         ]
@@ -193,7 +257,7 @@ class TestDirectiveParserAndCaps(unittest.TestCase):
             ],
         )
 
-    def test_ignores_fences_indented_blockquotes_and_html_comments(self) -> None:
+    def test_ignores_fences_indented_blockquotes_and_html_comment_edge_cases(self) -> None:
         body = "\n".join(
             [
                 "```text",
@@ -209,63 +273,76 @@ class TestDirectiveParserAndCaps(unittest.TestCase):
                 "~~~",
                 '    /rebut-waive TEST_FILE_DELETED path=tests/indented.py reason="4-space indented code"',
                 '\t/rebut-waive TEST_FILE_DELETED path=tests/tabbed.py reason="tab indented code"',
+                "> <!-- unclosed html comment inside blockquote MUST NOT leak state",
                 '> /rebut-waive TEST_FILE_DELETED path=tests/quoted.py reason="markdown blockquote"',
                 '<!-- /rebut-waive TEST_FILE_DELETED path=tests/comment1.py reason="inline html comment" -->',
                 "<!--",
                 '/rebut-waive TEST_FILE_DELETED path=tests/comment2.py reason="multiline html comment"',
-                "-->",
+                "    -->",  # Indented close MUST close the HTML comment!
                 '/rebut-waive TEST_FILE_DELETED path=tests/real.py reason="Actual approved waiver line"',
             ]
         )
         got = auto_waiver.parse_waive_directives(body)
         self.assertEqual(got, [("TEST_FILE_DELETED", "tests/real.py", "Actual approved waiver line")])
 
-    def test_active_maintainer_malformed_directive_passes_through_fail_closed(self) -> None:
-        body = (
-            '/rebut-waive TEST_SWALLOWED_ASSERTION path=tests/a.py reason="forbidden rule test"\n'
-            '/rebut-waive TEST_FILE_DELETED path=tests/b.py reason="unclosed quote\n'
-        )
-        got = auto_waiver.parse_waive_directives(body)
-        self.assertEqual(got[0], ("TEST_SWALLOWED_ASSERTION", "tests/a.py", "forbidden rule test"))
-        self.assertEqual(got[1], ("TEST_FILE_DELETED", "tests/b.py", ""))
-
-    def test_max_directives_cap_and_rfc3339_expiry(self) -> None:
-        now = datetime(2026, 12, 31, 12, 30, 45, tzinfo=timezone.utc)
+    def test_non_rolling_ttl_and_max_directives_and_64kb_caps(self) -> None:
         ok_body = '/rebut-waive TEST_FILE_DELETED path=tests/a.py reason="Valid reason over twelve chars"'
-        wf, _ = auto_waiver.build_waiver_file([_mk_review(1, "owner1", body=ok_body)], HEAD_SHA, "alice", None, now_utc=now)
+        wf, _ = auto_waiver.build_waiver_file(
+            [_mk_review(1, "owner1", body=ok_body, submitted_at="2026-12-31T12:30:45Z")],
+            HEAD_SHA,
+            "alice",
+            None,
+        )
         assert wf is not None
+        # Anchored strictly to submitted_at + 24h (non-rolling TTL)
         self.assertEqual(wf["waivers"][0]["expires_utc"], "2027-01-01T12:30:45Z")
 
+        # Missing submitted_at fails closed
+        with self.assertRaises(auto_waiver.AutoWaiverError):
+            auto_waiver.build_waiver_file(
+                [_mk_review(1, "owner1", body=ok_body, submitted_at=None)],
+                HEAD_SHA,
+                "alice",
+                None,
+            )
+
+        # > 50 directives cap
         too_many = "\n".join(
             f'/rebut-waive TEST_FILE_DELETED path=tests/f{i}.py reason="Valid reason number {i:02d}"'
             for i in range(auto_waiver.MAX_DIRECTIVES + 1)
         )
         with self.assertRaises(auto_waiver.AutoWaiverError):
-            auto_waiver.build_waiver_file([_mk_review(1, "owner1", body=too_many)], HEAD_SHA, "alice", None, now_utc=now)
+            auto_waiver.build_waiver_file([_mk_review(1, "owner1", body=too_many)], HEAD_SHA, "alice", None)
+
+        # > 64 KiB JSON cap
+        huge_reason = "x" * 2000
+        oversized = "\n".join(
+            f'/rebut-waive TEST_FILE_DELETED path=tests/f{i}.py reason="{huge_reason}"'
+            for i in range(40)
+        )
+        with self.assertRaises(auto_waiver.AutoWaiverError):
+            auto_waiver.build_waiver_file([_mk_review(1, "owner1", body=oversized)], HEAD_SHA, "alice", None)
 
 
-class TestLiveHttpMockServer(unittest.TestCase):
-    def _run_cli_with_server(
+class TestLiveGraphQLMockServer(unittest.TestCase):
+    def _run_cli_with_gql(
         self,
-        pr_payload: dict[str, Any],
-        pages: dict[int, tuple[int, Any, str]],
+        responses_by_cursor: dict[str | None, tuple[int, Any]],
         extra_env: dict[str, str] | None = None,
     ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:  # noqa: N802
-                if self.path == "/repos/org/repo/pulls/42":
-                    status, body, link = 200, pr_payload, ""
-                elif self.path.startswith("/repos/org/repo/pulls/42/reviews"):
-                    m = re.search(r"(?:^|[?&])page=(\d+)", self.path)
-                    page = int(m.group(1)) if m else 1
-                    status, body, link = pages.get(page, (200, [], ""))
-                else:
-                    status, body, link = 404, {"message": "not found"}, ""
+            def do_POST(self) -> None:  # noqa: N802
+                if self.path != "/graphql":
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                length = int(self.headers.get("Content-Length", "0"))
+                req_obj = json.loads(self.rfile.read(length).decode("utf-8"))
+                cursor = (req_obj.get("variables") or {}).get("cursor")
+                status, body = responses_by_cursor.get(cursor, (404, {"errors": [{"message": "unexpected cursor"}]}))
                 raw = json.dumps(body).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
-                if link:
-                    self.send_header("Link", link)
                 self.end_headers()
                 self.wfile.write(raw)
 
@@ -276,7 +353,7 @@ class TestLiveHttpMockServer(unittest.TestCase):
         port = srv.server_address[1]
         t = threading.Thread(target=srv.serve_forever, daemon=True)
         t.start()
-        td = Path(tempfile.mkdtemp(prefix="rebut_aw_http_"))
+        td = Path(tempfile.mkdtemp(prefix="rebut_aw_gql_"))
         self.addCleanup(lambda: shutil.rmtree(td, ignore_errors=True))
         out_waiver = td / "rebut-auto-waivers.json"
         out_err = td / "err.md"
@@ -285,6 +362,7 @@ class TestLiveHttpMockServer(unittest.TestCase):
             {
                 "GH_TOKEN": "test-token",
                 "GH_API_URL": f"http://127.0.0.1:{port}",
+                "GH_GRAPHQL_URL": f"http://127.0.0.1:{port}/graphql",
                 "GH_REPO": "org/repo",
                 "PR_NUMBER": "42",
                 "PR_HEAD_SHA": HEAD_SHA,
@@ -309,46 +387,93 @@ class TestLiveHttpMockServer(unittest.TestCase):
             t.join(timeout=2)
         return proc, out_waiver, out_err
 
-    def test_http_paginated_happy_path(self) -> None:
-        pr = {"state": "open", "head": {"sha": HEAD_SHA}}
+    def _gql_page(
+        self,
+        nodes: list[dict[str, Any]],
+        *,
+        owner_type: str = "User",
+        state: str = "OPEN",
+        head_sha: str = HEAD_SHA,
+        has_next: bool = False,
+        end_cursor: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "data": {
+                "repository": {
+                    "owner": {"__typename": owner_type, "login": "org"},
+                    "pullRequest": {
+                        "state": state,
+                        "headRefOid": head_sha,
+                        "reviews": {
+                            "pageInfo": {"hasNextPage": has_next, "endCursor": end_cursor},
+                            "nodes": nodes,
+                        },
+                    },
+                }
+            }
+        }
+
+    def test_graphql_paginated_happy_path(self) -> None:
         body = '/rebut-waive TEST_FILE_DELETED path=tests/old.py reason="Legacy auth removed in RFC-42"'
         pages = {
-            1: (200, [_mk_review(1, "bob", body="LGTM")], '<http://127.0.0.1/p2>; rel="next"'),
-            2: (200, [_mk_review(2, "owner1", assoc="OWNER", body=body)], ""),
+            None: (200, self._gql_page([_mk_gql_review(1, "bob", body="LGTM")], has_next=True, end_cursor="c2")),
+            "c2": (200, self._gql_page([_mk_gql_review(2, "owner1", assoc="OWNER", body=body)])),
         }
-        proc, out_w, _ = self._run_cli_with_server(pr, pages)
+        proc, out_w, _ = self._run_cli_with_gql(pages)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(out_w.is_file())
         data = json.loads(out_w.read_text(encoding="utf-8"))
         self.assertEqual(data["schema_version"], "1.0")
         self.assertEqual(data["waivers"][0]["approver"], "owner1")
 
-    def test_http_stale_live_sha_closed_pr_403_and_pagination_cap_fail_closed(self) -> None:
-        # Stale live SHA
-        proc, out_w, out_err = self._run_cli_with_server({"state": "open", "head": {"sha": OLD_SHA}}, {})
+    def test_graphql_org_repo_without_allowlist_fails_closed(self) -> None:
+        pages = {None: (200, self._gql_page([], owner_type="Organization"))}
+        proc, out_w, out_err = self._run_cli_with_gql(pages)
+        self.assertEqual(proc.returncode, 2)
+        self.assertFalse(out_w.exists())
+        self.assertTrue(out_err.is_file())
+        self.assertIn("waiver-approvers", out_err.read_text(encoding="utf-8"))
+
+        # Setting waiver-approvers succeeds on Organization repo
+        body = '/rebut-waive TEST_FILE_DELETED path=tests/old.py reason="Legacy auth removed in RFC-42"'
+        pages2 = {
+            None: (200, self._gql_page([_mk_gql_review(3, "maintainer", assoc="MEMBER", body=body)], owner_type="Organization"))
+        }
+        proc2, out_w2, _ = self._run_cli_with_gql(pages2, extra_env={"WAIVER_APPROVERS": "maintainer"})
+        self.assertEqual(proc2.returncode, 0, proc2.stderr)
+        self.assertTrue(out_w2.is_file())
+
+    def test_graphql_stale_sha_closed_403_and_pagination_cap_fail_closed(self) -> None:
+        # Stale SHA
+        proc, out_w, out_err = self._run_cli_with_gql({None: (200, self._gql_page([], head_sha=OLD_SHA))})
         self.assertEqual(proc.returncode, 2)
         self.assertFalse(out_w.exists())
         self.assertTrue(out_err.is_file())
 
         # Closed PR
-        proc2, _, _ = self._run_cli_with_server({"state": "closed", "head": {"sha": HEAD_SHA}}, {})
+        proc2, _, _ = self._run_cli_with_gql({None: (200, self._gql_page([], state="CLOSED"))})
         self.assertEqual(proc2.returncode, 2)
 
         # HTTP 403
-        proc3, _, _ = self._run_cli_with_server({"state": "open", "head": {"sha": HEAD_SHA}}, {1: (403, {"message": "forbidden"}, "")})
+        proc3, _, _ = self._run_cli_with_gql({None: (403, {"message": "forbidden"})})
         self.assertEqual(proc3.returncode, 2)
 
         # Pagination > 10 pages
-        ten_pages = {p: (200, [], f'<http://127.0.0.1/p{p + 1}>; rel="next"') for p in range(1, 11)}
-        proc4, _, _ = self._run_cli_with_server({"state": "open", "head": {"sha": HEAD_SHA}}, ten_pages)
+        ten_pages: dict[str | None, tuple[int, Any]] = {}
+        cur: str | None = None
+        for p in range(1, 11):
+            nxt = f"c{p + 1}"
+            ten_pages[cur] = (200, self._gql_page([], has_next=True, end_cursor=nxt))
+            cur = nxt
+        proc4, _, _ = self._run_cli_with_gql(ten_pages)
         self.assertEqual(proc4.returncode, 2)
 
         # Missing GH_TOKEN
-        proc5, _, _ = self._run_cli_with_server({"state": "open", "head": {"sha": HEAD_SHA}}, {}, extra_env={"GH_TOKEN": ""})
+        proc5, _, _ = self._run_cli_with_gql({None: (200, self._gql_page([]))}, extra_env={"GH_TOKEN": ""})
         self.assertEqual(proc5.returncode, 2)
 
 
-class TestRenderPrCommentAndRustParity(unittest.TestCase):
+class TestRenderPrCommentActionAndRustParity(unittest.TestCase):
     def test_rust_to_python_unwaivable_rule_parity_non_vacuous(self) -> None:
         rs_src = WAIVER_RULES_RS.read_text(encoding="utf-8")
         m_fn = re.search(
@@ -356,26 +481,24 @@ class TestRenderPrCommentAndRustParity(unittest.TestCase):
             rs_src,
             flags=re.DOTALL,
         )
-        self.assertIsNotNone(m_fn, "Failed to locate is_unwaivable_security_rule in waiver_rules.rs")
+        self.assertIsNotNone(m_fn)
         fn_body = m_fn.group(1)  # type: ignore[union-attr]
         rust_prefixes = set(re.findall(r'up\.starts_with\("([^"]+)"\)', fn_body))
         m_matches = re.search(r"matches!\(\s*up\.as_str\(\),(.*?)\)", fn_body, flags=re.DOTALL)
-        self.assertIsNotNone(m_matches, "Failed to parse matches!(up.as_str(), ...) block")
+        self.assertIsNotNone(m_matches)
         rust_exact = set(re.findall(r'"([A-Z0-9_]+)"', m_matches.group(1)))  # type: ignore[union-attr]
 
-        # Non-vacuous guards so broken regexes can never silently pass
         self.assertGreaterEqual(len(rust_prefixes), 4)
         self.assertGreaterEqual(len(rust_exact), 16)
         self.assertEqual(set(render_pr_comment.UNWAIVABLE_PREFIXES), rust_prefixes)
         self.assertEqual(set(render_pr_comment.UNWAIVABLE_EXACT_CODES), rust_exact)
 
-    def test_action_yml_yaml_validity_and_token_isolation(self) -> None:
+    def test_action_yml_yaml_validity_token_isolation_and_step1_guards(self) -> None:
         action_text = (REPO_ROOT / "action.yml").read_text(encoding="utf-8")
-        # Never allow unindented heredoc delimiters that break GitHub Action YAML parsing
         self.assertNotIn("\nEOF\n", action_text)
         self.assertIn("auto-waive-from-reviews:", action_text)
         self.assertIn("waiver-approvers:", action_text)
-        # Ensure `gate` step env block never receives GH_TOKEN
+
         m_gate = re.search(
             r"- name: Run Rebut PR Gate\n(.*?)\n    - name: Upsert idempotent PR comment",
             action_text,
@@ -384,30 +507,92 @@ class TestRenderPrCommentAndRustParity(unittest.TestCase):
         self.assertIsNotNone(m_gate)
         gate_block = m_gate.group(1)  # type: ignore[union-attr]
         self.assertNotIn("GH_TOKEN:", gate_block)
+
         try:
             import yaml  # type: ignore[import-not-found]
         except ImportError:
-            return
+            if os.environ.get("CI"):
+                self.fail("PyYAML MUST be installed in CI to validate action.yml and workflow YAML!")
+            self.skipTest("PyYAML not installed locally")
+
         parsed = yaml.safe_load(action_text)
         self.assertIsInstance(parsed, dict)
-        self.assertIn("auto-waive-from-reviews", parsed["inputs"])
-        self.assertIn("waiver-approvers", parsed["inputs"])
         self.assertEqual(len(parsed["runs"]["steps"]), 6)
 
-        bash_bin = shutil.which("bash")
-        if os.name == "nt" and bash_bin and "system32" in bash_bin.lower():
-            git_bash = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Git" / "bin" / "bash.exe"
-            bash_bin = str(git_bash) if git_bash.is_file() else None
+        # Also validate repository workflows parse cleanly as YAML
+        for wf in (REPO_ROOT / ".github" / "workflows" / "ci.yml", REPO_ROOT / ".github" / "workflows" / "rebut-gate.yml"):
+            self.assertIsInstance(yaml.safe_load(wf.read_text(encoding="utf-8")), dict)
+
+        bash_bin = _find_real_bash()
         for step in parsed["runs"]["steps"]:
             run_body = step.get("run") or ""
-            # Never embed GitHub Actions `${{ ... }}` expressions directly inside `run:` shell code.
             self.assertNotIn("${{", run_body, f"Step {step.get('name')!r} embeds raw Actions expression in run:")
             if bash_bin and run_body:
                 res = subprocess.run([bash_bin, "-n"], input=run_body.replace("\r\n", "\n"), capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, f"bash -n failed on step {step.get('name')!r}: {res.stderr}")
 
-    def test_hints_waivable_vs_unwaivable_and_sanitization(self) -> None:
-        base_md = "<!-- rebut-pr-gate -->\n## Rebut PR Gate — `FAIL` (v1.0.0)\n"
+        # Execute Step 1 (`validate`) live bash tests against security boundary violations
+        if bash_bin:
+            validate_script = parsed["runs"]["steps"][0]["run"].replace("\r\n", "\n")
+            with tempfile.TemporaryDirectory(prefix="rebut_val_step_") as td:
+                gh_out = Path(td) / "gh_out.txt"
+                base_env = dict(os.environ)
+                base_env.update(
+                    {
+                        "GITHUB_OUTPUT": str(gh_out),
+                        "EVENT_NAME": "pull_request",
+                        "PR_NUMBER": "12",
+                        "INPUT_BASE": "",
+                        "INPUT_HEAD": "",
+                        "INPUT_PATH": ".",
+                        "INPUT_MUTATE_PATHS": "",
+                        "INPUT_MAX_TARGETS": "10",
+                        "INPUT_MAX_MUTANTS": "8",
+                        "INPUT_BUDGET_SECS": "180",
+                        "INPUT_REQUIRE_TESTS": "false",
+                        "INPUT_HUNK_ONLY": "true",
+                        "INPUT_STRICT": "false",
+                        "INPUT_TRUST_REPO_CONFIG": "false",
+                        "INPUT_WAIVER_FILE": "",
+                        "INPUT_PR_AUTHOR": "",
+                        "INPUT_AUTO_WAIVE": "false",
+                        "INPUT_WAIVER_APPROVERS": "",
+                        "INPUT_RECEIPT_OUT": "",
+                        "INPUT_SIGNING_KEY_ENV": "REBUT_SIGNING_KEY",
+                        "INPUT_COMMENT": "true",
+                        "INPUT_ANNOTATIONS": "true",
+                    }
+                )
+                base_env.pop("REBUT_SIGNING_KEY", None)
+
+                # Valid opt-in passes exit 0
+                ok_env = dict(base_env, INPUT_AUTO_WAIVE="true", INPUT_WAIVER_APPROVERS="alice,bob")
+                r_ok = subprocess.run([bash_bin, "-s"], input=validate_script, env=ok_env, capture_output=True, text=True)
+                self.assertEqual(r_ok.returncode, 0, r_ok.stdout + r_ok.stderr)
+                self.assertIn("run-auto-waiver=true", gh_out.read_text(encoding="utf-8"))
+
+                # All security / typo violations must fail closed with exit 2
+                bad_cases = [
+                    ("privileged_trigger_auto_waive", {"EVENT_NAME": "pull_request_target", "INPUT_AUTO_WAIVE": "true"}),
+                    ("mutual_excl_waiver_file", {"INPUT_AUTO_WAIVE": "true", "INPUT_WAIVER_FILE": "/tmp/w.json"}),
+                    ("mutual_excl_pr_author", {"INPUT_AUTO_WAIVE": "true", "INPUT_PR_AUTHOR": "alice"}),
+                    ("typo_strict_bool", {"INPUT_STRICT": "ture"}),
+                    ("typo_auto_waive_bool", {"INPUT_AUTO_WAIVE": "enabled"}),
+                    ("trailing_comma_approvers", {"INPUT_WAIVER_APPROVERS": "alice,"}),
+                    ("ambient_signing_key_with_mutate", {"INPUT_MUTATE_PATHS": "src/**", "REBUT_SIGNING_KEY": "secret"}),
+                ]
+                for label, overrides in bad_cases:
+                    with self.subTest(case=label):
+                        env_c = dict(base_env, **overrides)
+                        r_bad = subprocess.run([bash_bin, "-s"], input=validate_script, env=env_c, capture_output=True, text=True)
+                        self.assertEqual(r_bad.returncode, 2, f"{label} expected exit 2, got {r_bad.returncode}: {r_bad.stdout}")
+
+    def test_hints_placeholder_glob_rejection_html_rejection_and_truncation(self) -> None:
+        base_md = "<!-- rebut-pr-gate -->\n## Rebut PR Gate — `FAIL` (v1.0.1)\n"
+        # Pass / exit 2 no-op
+        self.assertEqual(render_pr_comment.render_enriched_markdown(base_md, {"verdict": "pass", "exit_code": 0, "findings": []}), base_md)
+        self.assertEqual(render_pr_comment.render_enriched_markdown(base_md, {"verdict": "error", "exit_code": 2, "findings": []}), base_md)
+
         # Pure unwaivable -> ZERO hints
         unwaivable_report = {
             "verdict": "fail",
@@ -420,42 +605,55 @@ class TestRenderPrCommentAndRustParity(unittest.TestCase):
         }
         self.assertEqual(render_pr_comment.render_enriched_markdown(base_md, unwaivable_report), base_md)
 
-        # Mixed waivable + unwaivable + tricky paths
+        # Rejects glob metacharacters (`src/**`, `src/a*.py`), HTML `<!--`, quotes, BiDi, `..`
         mixed_report = {
             "verdict": "fail",
             "exit_code": 1,
             "findings": [
                 {"severity": "error", "code": "TEST_FILE_DELETED", "file": "tests/my test.py"},
                 {"severity": "error", "code": "TEST_FILE_DELETED", "file": "tests/back```tick.py"},
+                {"severity": "error", "code": "TEST_FILE_DELETED", "file": "src/**"},
+                {"severity": "error", "code": "TEST_FILE_DELETED", "file": "src/a?.py"},
+                {"severity": "error", "code": "TEST_FILE_DELETED", "file": "tests/a<!--b.py"},
                 {"severity": "error", "code": "TEST_FILE_DELETED", "file": "../escape.py"},
                 {"severity": "error", "code": "TEST_FILE_DELETED", "file": 'bad"quote.py'},
-                {"severity": "error", "code": "TEST_FILE_DELETED", "file": "tests/\u202ebidi.py"},
-                {"severity": "error", "code": "TEST_FILE_DELETED", "file": "."},
+                {"severity": "error", "code": "TEST_FILE_DELETED", "file": "tests/\u2028sep.py"},
+                {"severity": "error", "code": "WAIVER_REASON_TOO_SHORT", "file": "rebut-auto-waivers.json"},
                 {"severity": "error", "code": "TEST_SWALLOWED_ASSERTION", "file": "tests/hack.py"},
             ],
         }
         out = render_pr_comment.render_enriched_markdown(base_md, mixed_report)
-        self.assertIn("<details>", out)
-        self.assertIn("</details>", out)
+        self.assertIn('reason="<reason>"', out)  # < 12 chars so blind paste fails closed!
         self.assertIn('path="tests/my test.py"', out)
-        self.assertIn("````text", out)  # dynamic 4-backtick fence for 3-backtick filename
-        self.assertNotIn("../escape.py", out)
-        self.assertNotIn('bad"quote.py', out)
-        self.assertNotIn("TEST_SWALLOWED_ASSERTION", out)
+        self.assertIn("````text", out)
+        for blocked in ("src/**", "src/a?.py", "a<!--b.py", "../escape.py", 'bad"quote.py', "sep.py"):
+            self.assertNotIn(blocked, out)
+        self.assertIn("failed validation", out)
         self.assertIn("Unwaivable security/integrity errors are also present", out)
 
-    def test_55000_byte_cap_preserves_marker_and_details_tags(self) -> None:
-        huge_md = "<!-- rebut-pr-gate -->\n" + ("| `error` | `SURVIVING_MUTANT` | `src/a.py` | msg |\n" * 1200)
-        report = {
-            "verdict": "fail",
-            "exit_code": 1,
-            "findings": [{"severity": "error", "code": "TEST_FILE_DELETED", "file": "tests/legacy.py"}],
-        }
-        out = render_pr_comment.render_enriched_markdown(huge_md, report, max_bytes=55_000)
-        self.assertLessEqual(len(out.encode("utf-8")), 55_000)
-        self.assertTrue(out.startswith("<!-- rebut-pr-gate -->\n"))
-        self.assertIn("<details>\n<summary>Need a Maker–Checker Waiver?</summary>", out)
-        self.assertTrue(out.rstrip().endswith("</details>"))
+        # Truncation closes an unclosed fence and preserves <= 55,000 bytes
+        huge_fenced = "<!-- rebut-pr-gate -->\n```text\n" + ("line of failure output here\n" * 2400) + "```\n"
+        r_one = {"verdict": "fail", "exit_code": 1, "findings": [{"severity": "error", "code": "TEST_FILE_DELETED", "file": "tests/legacy.py"}]}
+        capped = render_pr_comment.render_enriched_markdown(huge_fenced, r_one, max_bytes=55_000)
+        self.assertLessEqual(len(capped.encode("utf-8")), 55_000)
+        self.assertTrue(capped.startswith("<!-- rebut-pr-gate -->\n"))
+        self.assertTrue(capped.rstrip().endswith("</details>"))
+        self.assertGreaterEqual(capped.count("```"), 3)
+
+        # CLI main() smoke test
+        with tempfile.TemporaryDirectory(prefix="rebut_render_cli_") as td:
+            p_md = Path(td) / "in.md"
+            p_js = Path(td) / "in.json"
+            p_out = Path(td) / "out.md"
+            p_md.write_text(base_md, encoding="utf-8")
+            p_js.write_text(json.dumps(r_one), encoding="utf-8")
+            res = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "render_pr_comment.py"), "--report-md", str(p_md), "--report-json", str(p_js), "--out-md", str(p_out)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("/rebut-waive TEST_FILE_DELETED path=tests/legacy.py", p_out.read_text(encoding="utf-8"))
 
 
 class TestLiveRebutBinaryE2E(unittest.TestCase):
@@ -480,6 +678,7 @@ class TestLiveRebutBinaryE2E(unittest.TestCase):
             for cmd in (
                 ["git", "init", "-q"],
                 ["git", "config", "core.autocrlf", "false"],
+                ["git", "config", "commit.gpgsign", "false"],
                 ["git", "config", "user.name", "alice"],
                 ["git", "config", "user.email", "alice@example.com"],
                 ["git", "add", "-A"],
@@ -488,7 +687,6 @@ class TestLiveRebutBinaryE2E(unittest.TestCase):
                 subprocess.run(cmd, cwd=repo, check=True)
             base_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
 
-            # PR commit by alice deletes tests/test_legacy.py while keeping src/legacy.py intact
             (repo / "tests" / "test_legacy.py").unlink()
             subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
             subprocess.run(["git", "commit", "-q", "-m", "pr: remove legacy test file"], cwd=repo, check=True)
@@ -504,7 +702,28 @@ class TestLiveRebutBinaryE2E(unittest.TestCase):
             r0 = json.loads(no_waiver.stdout)
             self.assertIn("TEST_FILE_DELETED", {f["code"] for f in r0["findings"]})
 
-            # 2. Generate keypair & synthesize external auto-waiver from bob's APPROVED review
+            # 2. Blind copy-paste of `<reason>` placeholder MUST fail closed (WAIVER_REASON_TOO_SHORT)
+            rev_placeholder = _mk_review(
+                776,
+                "bob",
+                state="APPROVED",
+                commit_id=head_sha,
+                assoc="COLLABORATOR",
+                body='/rebut-waive TEST_FILE_DELETED path=tests/test_legacy.py reason="<reason>"',
+            )
+            wf_ph, _ = auto_waiver.build_waiver_file([rev_placeholder], head_sha, "alice", auto_waiver.parse_allowlist("bob"))
+            assert wf_ph is not None
+            ph_file = root / "ph-waivers.json"
+            ph_file.write_text(json.dumps(wf_ph, indent=2), encoding="utf-8", newline="\n")
+            res_ph = subprocess.run(
+                [rebut_bin, "pr-gate", "--base", base_sha, "--head", head_sha, "--path", str(repo), "--waiver-file", str(ph_file), "--pr-author", "alice", "--json"],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_ph.returncode, 1)
+            self.assertIn("WAIVER_REASON_TOO_SHORT", {f["code"] for f in json.loads(res_ph.stdout)["findings"]})
+
+            # 3. Generate keypair & synthesize valid external auto-waiver from bob's fresh unedited APPROVED review
             priv_key = root / "rebut.key.pem"
             pub_key = root / "rebut.pub.pem"
             kg = subprocess.run(
@@ -530,7 +749,6 @@ class TestLiveRebutBinaryE2E(unittest.TestCase):
             ext_waiver_file.write_text(json.dumps(wf, indent=2), encoding="utf-8", newline="\n")
             receipt_file = root / "receipt.dsse.json"
 
-            # 3. With synthesized external waiver -> pr-gate PASSES (exit 0) and seals DSSE receipt
             with_waiver = subprocess.run(
                 [
                     rebut_bin,
@@ -560,7 +778,6 @@ class TestLiveRebutBinaryE2E(unittest.TestCase):
             self.assertEqual(len(r1["waivers_applied"]), 1)
             self.assertEqual(r1["waivers_applied"][0]["approver"], "bob")
 
-            # 4. Offline verify-receipt PASSES normally and REJECTS with --forbid-waivers
             vr_ok = subprocess.run(
                 [rebut_bin, "verify-receipt", str(receipt_file), "--pubkey-file", str(pub_key), "--expect-verdict", "pass"],
                 capture_output=True,
@@ -574,7 +791,7 @@ class TestLiveRebutBinaryE2E(unittest.TestCase):
             )
             self.assertEqual(vr_forbid.returncode, 1, vr_forbid.stdout + vr_forbid.stderr)
 
-            # 5. Active maintainer requesting unwaivable rule -> Rust waivers.rs fails closed (WAIVER_FORBIDDEN_RULE)
+            # 4. Active maintainer requesting unwaivable rule -> Rust waivers.rs fails closed (WAIVER_FORBIDDEN_RULE)
             rev_bad = _mk_review(
                 778,
                 "bob",

@@ -3,10 +3,12 @@
 PR Comment & Job Summary Waiver-Hint Renderer for Rebut PR Gate.
 
 Appends a collapsible `Need a Maker-Checker Waiver?` block containing copy-pasteable
-`/rebut-waive <RULE> path=<PATH> reason="..."` lines ONLY for waivable `error` findings
-(strict 1-to-1 parity with `src/engines/pr_gate/waiver_rules.rs::is_unwaivable_security_rule`),
-sanitizing paths and reserving byte budget so the 55,000-byte GitHub comment limit never
-slices `<details>` or code-fence tags.
+`/rebut-waive <RULE> path=<PATH> reason="<reason>"` lines ONLY for waivable `error` findings
+(strict 1-to-1 parity with `src/engines/pr_gate/waiver_rules.rs::is_unwaivable_security_rule`).
+Rejects wildcard characters (`*`, `?`) and HTML/control/BiDi characters in suggested paths so
+a concrete file finding can never escalate into a recursive glob waiver, keeps `<reason>`
+strictly under 12 chars so blind copy-paste cannot pass `waivers.rs` unedited, and closes any
+open fences/`<details>` when truncating within GitHub's 55,000-byte cap.
 """
 
 from __future__ import annotations
@@ -15,7 +17,7 @@ import argparse
 import json
 import os
 import re
-import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -57,8 +59,9 @@ UNWAIVABLE_EXACT_CODES: frozenset[str] = frozenset(
     }
 )
 
-RULE_SYNTAX_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+RULE_SYNTAX_RE = re.compile(r"^[A-Za-z0-9_-]+\Z")
 BACKTICK_RUN_RE = re.compile(r"`+")
+FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def is_forbidden_control_or_invisible(ch: str) -> bool:
@@ -70,7 +73,7 @@ def is_forbidden_control_or_invisible(ch: str) -> bool:
         or cp == 0x00AD
         or 0x0300 <= cp <= 0x036F
         or cp == 0x061C
-        or cp in (0x115F, 0x1160, 0x180E)
+        or cp in (0x115F, 0x1160, 0x180E, 0x2028, 0x2029)
         or 0x200B <= cp <= 0x200F
         or 0x202A <= cp <= 0x202E
         or 0x2060 <= cp <= 0x206F
@@ -92,9 +95,9 @@ def is_unwaivable_rule(code: str) -> bool:
 
 def normalize_safe_hint_path(raw: str) -> str | None:
     """
-    Validate & normalize a finding path for a copy-pasteable `/rebut-waive` suggestion.
-    Mirrors `waiver_rules.rs::validate_and_normalize_waiver_path` and additionally rejects
-    quotes, HTML closing tags, and control/BiDi characters so hints cannot inject arguments.
+    Validate & normalize a concrete finding path for a copy-pasteable `/rebut-waive` hint.
+    Unconditionally rejects glob metacharacters (`*`, `?`), HTML angle brackets (`<`, `>`),
+    quotes, traversal (`..`), and control/BiDi/line-separator characters.
     """
     if not raw or any(is_forbidden_control_or_invisible(ch) for ch in raw):
         return None
@@ -104,10 +107,7 @@ def normalize_safe_hint_path(raw: str) -> str | None:
         or trimmed == "."
         or trimmed.startswith("/")
         or trimmed.startswith("\\")
-        or ":" in trimmed
-        or '"' in trimmed
-        or "'" in trimmed
-        or "</details>" in trimmed.lower()
+        or any(ch in trimmed for ch in (":", '"', "'", "*", "?", "<", ">"))
     ):
         return None
 
@@ -128,11 +128,6 @@ def normalize_safe_hint_path(raw: str) -> str | None:
 
     if not raw_segs:
         return None
-    all_wild = all(all(c in "*?" for c in seg) for seg in raw_segs)
-    has_globstar = any("**" in seg for seg in raw_segs)
-    first_wild = ("*" in raw_segs[0]) or ("?" in raw_segs[0])
-    if all_wild or (has_globstar and first_wild) or (len(raw_segs) == 1 and first_wild):
-        return None
     return "/".join(raw_segs)
 
 
@@ -147,6 +142,40 @@ def _choose_fence(content: str) -> str:
     for m in BACKTICK_RUN_RE.finditer(content):
         longest = max(longest, len(m.group(0)))
     return "`" * max(3, longest + 1)
+
+
+def _close_open_markdown_blocks(text: str) -> str:
+    """Close any open CommonMark code fence or `<details>` tag left open by byte truncation."""
+    fence_char = ""
+    fence_len = 0
+    open_details = 0
+    for raw_line in text.splitlines():
+        if fence_char:
+            stripped = raw_line.lstrip(" ")
+            indent = len(raw_line) - len(stripped)
+            if indent <= 3:
+                rest = stripped.lstrip(fence_char)
+                if len(stripped) - len(rest) >= fence_len and rest.strip() == "":
+                    fence_char = ""
+                    fence_len = 0
+            continue
+        m_open = FENCE_OPEN_RE.match(raw_line)
+        if m_open:
+            marker = m_open.group(1)
+            if marker[0] == "~" or "`" not in m_open.group(2):
+                fence_char = marker[0]
+                fence_len = len(marker)
+                continue
+        low = raw_line.lower()
+        open_details += low.count("<details")
+        open_details = max(0, open_details - low.count("</details>"))
+
+    suffix = ""
+    if fence_char:
+        suffix += "\n" + (fence_char * fence_len) + "\n"
+    if open_details > 0:
+        suffix += "\n</details>" * open_details + "\n"
+    return suffix
 
 
 def _truncate_utf8_on_line_boundary(text: str, max_bytes: int) -> str:
@@ -185,14 +214,18 @@ def render_enriched_markdown(
 
     hint_pairs: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
-    has_unwaivable = False
+    has_unwaivable_code = False
+    has_waiver_error = False
 
     for f in findings:
         if not isinstance(f, dict) or str(f.get("severity") or "").lower() != "error":
             continue
         code = str(f.get("code") or "").strip().upper()
         if is_unwaivable_rule(code) or not RULE_SYNTAX_RE.match(code):
-            has_unwaivable = True
+            if code.startswith("WAIVER_") or code == "INVALID_WAIVER_FILE":
+                has_waiver_error = True
+            else:
+                has_unwaivable_code = True
             continue
         safe_path = normalize_safe_hint_path(str(f.get("file") or ""))
         if not safe_path:
@@ -207,8 +240,9 @@ def render_enriched_markdown(
 
     shown = hint_pairs[:MAX_HINTS]
     omitted = len(hint_pairs) - len(shown)
+    # Placeholder `<reason>` is intentionally < 12 chars so blind unedited copy-paste fails closed!
     directive_lines = [
-        f'/rebut-waive {code} path={_format_path_arg(path)} reason="<explain why this exception is safe (>=12 chars)>"'
+        f'/rebut-waive {code} path={_format_path_arg(path)} reason="<reason>"'
         for code, path in shown
     ]
     directives_text = "\n".join(directive_lines)
@@ -217,15 +251,21 @@ def render_enriched_markdown(
     parts = [
         "\n\n<details>\n<summary>Need a Maker–Checker Waiver?</summary>\n\n",
         "If a blocking finding above is an intentional, reviewed exception (e.g., removing tests for a removed feature), "
-        "a **distinct authorized reviewer** (`OWNER`, or a login listed in `waiver-approvers`) can **Approve** this PR "
-        "on the current commit and paste the relevant line(s) below into the review body:\n\n",
+        "a **distinct authorized reviewer** (`OWNER` on personal repos, or a login listed in `waiver-approvers` — required for "
+        "organization repos) can submit a **fresh, unedited Approve** review on the current commit containing the line(s) below "
+        "(replace `<reason>` with `>= 12` chars explaining why this exception is safe):\n\n",
         f"{fence}text\n{directives_text}\n{fence}\n",
     ]
     if omitted > 0:
         parts.append(
             f"\n_({omitted} additional waivable error(s) omitted; inspect the JSON report for exact paths.)_\n"
         )
-    if has_unwaivable:
+    if has_waiver_error:
+        parts.append(
+            "\n> **Note:** An existing `/rebut-waive` directive on this PR failed validation (see `WAIVER_*` error above); "
+            "submit a fresh unedited Approve review with a corrected directive.\n"
+        )
+    if has_unwaivable_code:
         parts.append(
             "\n> **Note:** Unwaivable security/integrity errors are also present on this PR; "
             "those cannot be waived and must be fixed in code.\n"
@@ -239,19 +279,40 @@ def render_enriched_markdown(
         return report_md + hint_block
 
     notice_bytes = len(TRUNC_NOTICE.encode("utf-8"))
-    if hint_bytes > MAX_HINT_BLOCK_BYTES or max_bytes <= hint_bytes + notice_bytes + 128:
-        return report_md
+    if hint_bytes > MAX_HINT_BLOCK_BYTES or max_bytes <= hint_bytes + notice_bytes + 160:
+        if md_bytes <= max_bytes:
+            return report_md
+        trimmed = _truncate_utf8_on_line_boundary(report_md, max(0, max_bytes - notice_bytes - 32))
+        closers = _close_open_markdown_blocks(trimmed)
+        return trimmed + closers + TRUNC_NOTICE
 
-    budget = max_bytes - hint_bytes - notice_bytes
+    # Reserve extra 64 bytes for any closing fence/`</details>` needed on the truncated prefix.
+    budget = max(0, max_bytes - hint_bytes - notice_bytes - 64)
     trimmed = _truncate_utf8_on_line_boundary(report_md, budget)
-    return trimmed + TRUNC_NOTICE + hint_block
+    closers = _close_open_markdown_blocks(trimmed)
+    combined = trimmed + closers + TRUNC_NOTICE + hint_block
+    if len(combined.encode("utf-8")) <= max_bytes:
+        return combined
+    # Fallback tightening if nested tags took > 64 bytes
+    tighter = _truncate_utf8_on_line_boundary(report_md, max(0, budget - len(closers.encode("utf-8"))))
+    closers2 = _close_open_markdown_blocks(tighter)
+    return tighter + closers2 + TRUNC_NOTICE + hint_block
 
 
 def _write_atomic(dest: Path, text: str) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(f".{dest.name}.tmp.{os.getpid()}")
-    tmp.write_bytes(text.encode("utf-8"))
-    os.replace(tmp, dest)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{dest.name}.", suffix=".tmp", dir=str(dest.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(text.encode("utf-8"))
+        os.replace(tmp_path, dest)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def main() -> int:

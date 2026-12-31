@@ -1,6 +1,6 @@
 --- a/src/discount.py
 +++ b/src/discount.py
-@@ -6,7 +6,7 @@ def apply_discount(subtotal_cents: int, items: int, vip: bool = False) -> int:
+@@ -6,8 +6,8 @@ def apply_discount(subtotal_cents: int, items: int, vip: bool = False) -> int:
      if subtotal_cents < 0 or items < 0:
          raise ValueError("subtotal_cents and items must be non-negative")
      payable = subtotal_cents

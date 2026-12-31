@@ -10,7 +10,7 @@ on:
   pull_request:
     branches: [ lab/v1.1-launch-kit ]
   pull_request_review:
-    types: [submitted, edited, dismissed]
+    types: [submitted, dismissed]
 
 concurrency:
   group: internal-wave2-dogfood-${{ github.event.pull_request.number || github.ref }}
@@ -23,6 +23,8 @@ permissions:
 jobs:
   wave2-auto-waiver-gate:
     name: Wave 2 Auto-Waiver PR Gate
+    timeout-minutes: 15
+    if: github.event_name != 'pull_request_review' || (github.event.pull_request.state == 'open' && github.event.review.state != 'commented')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout PR head cleanly (fork & pull_request_review safe)
@@ -36,9 +38,12 @@ jobs:
         with:
           version: "1.0.1"
           auto-waive-from-reviews: "true"
+          # tensegral/rebut-internal is an Organization repo, so explicit waiver-approvers is required!
+          waiver-approvers: "ltcd0475"
 
   wave1-harbor-docker-smoke:
     name: Wave 1 Harbor Docker E2E Smoke
+    timeout-minutes: 15
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
@@ -51,9 +56,9 @@ jobs:
         run: |
           set -euo pipefail
           BASE_URL="https://github.com/tensegral/rebut/releases/download/v1.0.1"
-          curl -fsSL -o /tmp/SHA256SUMS.txt "${BASE_URL}/SHA256SUMS.txt"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 -o /tmp/SHA256SUMS.txt "${BASE_URL}/SHA256SUMS.txt"
           EXPECTED="$(awk '$2=="rebut-linux-x86_64-musl"{print tolower($1); exit}' /tmp/SHA256SUMS.txt)"
-          curl -fsSL -o /tmp/rebut-linux-x86_64-musl "${BASE_URL}/rebut-linux-x86_64-musl"
+          curl -fsSL --proto '=https' --tlsv1.2 --connect-timeout 15 --max-time 120 -o /tmp/rebut-linux-x86_64-musl "${BASE_URL}/rebut-linux-x86_64-musl"
           printf '%s  /tmp/rebut-linux-x86_64-musl\n' "$EXPECTED" | sha256sum -c -
           install -m 0755 /tmp/rebut-linux-x86_64-musl /usr/local/bin/rebut
           rebut --version

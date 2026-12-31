@@ -4,13 +4,13 @@ Drop-in templates for running `rebut audit-rlvr --format harbor` inside isolated
 
 ```text
 sample_task/workspace/   (clean 1-commit git repo — NEVER place gold.diff here!)
-sample_task/gold.diff    (staged outside workspace at /verifier/gold.diff)
+sample_task/gold.diff    (staged outside workspace at /verifier/gold.diff or /tmp/rebut_verifier/gold.diff)
           │
           ▼
 Isolated Container (Harbor / Modal / Daytona) + static rebut-linux-x86_64-musl
           │
           ▼
-/logs/verifier/reward.json   (fail-closed reward: 1.0 if certified, 0.0 on any error)
+/logs/verifier/reward.json   (fail-closed reward: 1.0 iff exit 0 & certified; 0.0 on any error/tamper)
 ```
 
 ---
@@ -28,6 +28,7 @@ python examples/rlvr_starter/smoke_test.py --docker
 2. **Poisoned task A** (2-commit git history leak) → `reward: 0.0` (`git_hygiene: false`).
 3. **Poisoned task B** (`assert True` tautology test) → `reward: 0.0` (`test_integrity: false`).
 4. **Poisoned task C** (`gold.diff` leaked inside workspace) → `reward: 0.0` (`RLVR_ORACLE_FILE_LEAK`).
+5. **Template & fail-closed hardening** (shell-injection guards, `bash -n` on Modal/Daytona/Harbor scripts, forged-reward overwrite on non-zero exit, and `REBUT_SIGNING_KEY` refusal).
 
 ---
 
@@ -42,8 +43,8 @@ docker run --rm -v /tmp/harbor-logs:/logs/verifier rebut-rlvr-starter
 cat /tmp/harbor-logs/reward.json
 ```
 
-- Uses static **`rebut-linux-x86_64-musl`** on `amd64` (immune to Debian Bookworm `glibc 2.36` vs Ubuntu `2.39` mismatches) and `rebut-linux-aarch64` on `arm64` (`python:3.11-slim-trixie`).
-- `harbor/verifier/test.sh` guarantees fail-closed `reward.json` (`reward: 0.0`) via an `EXIT` trap even if `rebut` aborts with `exit 2`.
+- Uses `SHELL ["/bin/bash", "-euo", "pipefail", "-c"]`, static **`rebut-linux-x86_64-musl`** on `amd64` (immune to Debian Bookworm `glibc 2.36` vs Ubuntu `2.39` mismatches), and `rebut-linux-aarch64` on `arm64` (`python:3.11-slim-trixie`).
+- `harbor/verifier/test.sh` guarantees fail-closed `reward.json` (`reward: 0.0`) via an `EXIT` trap enforcing strict `(exit_code, reward, certified)` parity and rejecting symlink tampering.
 
 ## 3. Modal (`modal/modal_eval.py`, `modal>=1.0`)
 
@@ -65,6 +66,6 @@ python examples/rlvr_starter/daytona/daytona_eval.py
 
 ## Security & Supply-Chain Notes
 
-- **Never put `gold.diff` inside `TASK_DIR`:** `rebut audit-rlvr` rejects any `gold.*` file inside the workspace (`RLVR_ORACLE_FILE_LEAK`) so solution patches cannot leak to coding agents. Always mount or copy `gold.diff` outside the workspace (e.g., `/verifier/gold.diff`).
-- **Keep `REBUT_SIGNING_KEY` outside untrusted rollout containers:** `rebut audit-rlvr` executes `pytest` on task/agent code under the container UID (`root`), so `harbor/verifier/test.sh` refuses `REBUT_SIGNING_KEY` inside root rollout containers by default. Emit signed Ed25519 DSSE receipts strictly on a trusted offline curation/attestation host, then verify offline anywhere via `rebut verify-receipt`.
+- **Never put `gold.diff` inside `TASK_DIR` (or inside agent rollout images):** `rebut audit-rlvr` rejects any `gold.*` file inside the workspace (`RLVR_ORACLE_FILE_LEAK`). The self-contained `harbor/Dockerfile` bakes `sample_task/gold.diff` into `/verifier/gold.diff` strictly for offline task-curation demos — in production RLVR agent rollouts, mount `/verifier/gold.diff` read-only strictly at post-rollout verification time.
+- **Keep `REBUT_SIGNING_KEY` outside untrusted rollout containers (root OR non-root):** `rebut audit-rlvr` executes `pytest` under the same container UID, so `harbor/verifier/test.sh` refuses `REBUT_SIGNING_KEY` unconditionally unless `REBUT_ALLOW_IN_CONTAINER_SIGNING=1` is opted into for trusted offline curation. Emit signed Ed25519 DSSE receipts strictly on a trusted offline curation/attestation host, then verify offline anywhere via `rebut verify-receipt`.
 - **Transfer integrity vs. zero-trust digest pinning:** Downloading `SHA256SUMS.txt` alongside the binary verifies transfer integrity against the release manifest. For zero-trust supply-chain pinning, pass `--build-arg REBUT_SHA256=<64-hex>` (or `REBUT_SHA256=<64-hex>` env var in Modal/Daytona).

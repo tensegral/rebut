@@ -20,6 +20,8 @@ fn is_forbidden_control_or_invisible(ch: char) -> bool {
         || (0x2060..=0x206F).contains(&cp)
         || cp == 0x2800
         || cp == 0x3164
+        || cp == 0x2028
+        || cp == 0x2029
         || (0xFE00..=0xFE0F).contains(&cp)
         || cp == 0xFEFF
         || cp == 0xFFA0
@@ -130,11 +132,11 @@ pub(crate) fn validate_and_normalize_waiver_path(raw: &str) -> Result<String, St
     if raw_segs.is_empty() {
         return Err(format!("Waiver path `{}` resolves to repository root (blanket waiver blocked).", trimmed));
     }
+    let first_has_wild = raw_segs[0].contains('*') || raw_segs[0].contains('?');
     let all_wildcard_segs = raw_segs
         .iter()
-        .all(|s| !s.is_empty() && s.bytes().all(|b| b == b'*' || b == b'?'));
+        .all(|s| !s.is_empty() && (s.bytes().all(|b| b == b'*' || b == b'?') || (first_has_wild && (s.contains('*') || s.contains('?')))));
     let has_globstar = raw_segs.iter().any(|s| s.contains("**"));
-    let first_has_wild = raw_segs[0].contains('*') || raw_segs[0].contains('?');
     if all_wildcard_segs
         || (has_globstar && first_has_wild)
         || (raw_segs.len() == 1 && first_has_wild)
