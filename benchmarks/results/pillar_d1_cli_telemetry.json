@@ -1,0 +1,218 @@
+{
+  "test_id": "Test D1",
+  "source_note": "Auto-aggregated from Test A1, Test C1, Test C3, and Test C4 raw telemetry (zero duplicate runs).",
+  "surfaces": [
+    {
+      "command": "`rebut pr-gate` (All-200 OSS)",
+      "source": "Test A1",
+      "n": 996,
+      "latency": {
+        "count": 996,
+        "min_ms": 153.8,
+        "p50_ms": 297.47,
+        "p95_ms": 1150.13,
+        "p99_ms": 3162.35,
+        "max_ms": 26520.68,
+        "mean_ms": 499.54
+      },
+      "peak_rss": {
+        "count": 996,
+        "p50_mib": 11.11,
+        "p95_mib": 16.13,
+        "max_mib": 26.13
+      },
+      "throughput": "7.15 commits/s",
+      "clean_tree_pct": 100.0
+    },
+    {
+      "command": "`rebut pr-gate` (Core-4 OSS)",
+      "source": "Test A1",
+      "n": 640,
+      "latency": {
+        "count": 640,
+        "min_ms": 203.13,
+        "p50_ms": 375.5,
+        "p95_ms": 1506.37,
+        "p99_ms": 4300.26,
+        "max_ms": 26520.68,
+        "mean_ms": 652.52
+      },
+      "peak_rss": {
+        "count": 640,
+        "p50_mib": 12.73,
+        "p95_mib": 17.15,
+        "max_mib": 26.13
+      },
+      "throughput": "4.59 commits/s",
+      "clean_tree_pct": 100.0
+    },
+    {
+      "command": "`rebut check-code --strict`",
+      "source": "Test A1",
+      "n": 200,
+      "latency": {
+        "count": 200,
+        "min_ms": 10.58,
+        "p50_ms": 36.64,
+        "p95_ms": 139.24,
+        "p99_ms": 319.11,
+        "max_ms": 2650.36,
+        "mean_ms": 60.0
+      },
+      "peak_rss": {
+        "count": 200,
+        "p50_mib": 10.46,
+        "p95_mib": 13.62,
+        "max_mib": 19.25
+      },
+      "throughput": "\u2014",
+      "clean_tree_pct": 100.0
+    },
+    {
+      "command": "`rebut blind --json`",
+      "source": "Test C1",
+      "n": 233,
+      "latency": {
+        "count": 233,
+        "min_ms": 13.17,
+        "p50_ms": 26.02,
+        "p95_ms": 89.82,
+        "p99_ms": 362.62,
+        "max_ms": 2264.21,
+        "mean_ms": 51.54
+      },
+      "peak_rss": {
+        "count": 233,
+        "p50_mib": 8.53,
+        "p95_mib": 12.19,
+        "max_mib": 39.48
+      },
+      "throughput": "\u2014",
+      "clean_tree_pct": 100.0
+    },
+    {
+      "command": "`rebut hook run --event pre-tool`",
+      "source": "Test C1",
+      "n": 128,
+      "latency": {
+        "count": 128,
+        "min_ms": 10.09,
+        "p50_ms": 12.46,
+        "p95_ms": 35.23,
+        "p99_ms": 78.12,
+        "max_ms": 98.49,
+        "mean_ms": 16.44
+      },
+      "peak_rss": {
+        "count": 128,
+        "p50_mib": 7.87,
+        "p95_mib": 8.9,
+        "max_mib": 8.99
+      },
+      "throughput": "\u2014",
+      "clean_tree_pct": 100.0
+    },
+    {
+      "command": "`rebut verify-receipt` (offline Ed25519)",
+      "source": "Test C4",
+      "n": 9,
+      "latency": {
+        "count": 9,
+        "min_ms": 9.33,
+        "p50_ms": 10.18,
+        "p95_ms": 10.92,
+        "p99_ms": 10.98,
+        "max_ms": 11.0,
+        "mean_ms": 10.2
+      },
+      "peak_rss": {
+        "count": 9,
+        "p50_mib": 6.14,
+        "p95_mib": 6.26,
+        "max_mib": 6.27
+      },
+      "throughput": "\u2014",
+      "clean_tree_pct": 100.0
+    },
+    {
+      "command": "`rebut audit-rlvr --format harbor`",
+      "source": "Test C3",
+      "n": 12,
+      "latency": {
+        "count": 12,
+        "min_ms": 512.94,
+        "p50_ms": 1889.55,
+        "p95_ms": 5624.28,
+        "p99_ms": 6207.25,
+        "max_ms": 6353.0,
+        "mean_ms": 2325.19
+      },
+      "peak_rss": {
+        "count": 12,
+        "p50_mib": 13.79,
+        "p95_mib": 15.08,
+        "max_mib": 15.17
+      },
+      "throughput": "\u2014",
+      "clean_tree_pct": 100.0
+    }
+  ],
+  "hypotheses": [
+    {
+      "id": "H-D1-1",
+      "label": "`pr-gate` p50 latency < 350 ms",
+      "metric": "pr_gate_p50_ms",
+      "observed": 297.47,
+      "op": "<",
+      "threshold": 350.0,
+      "unit": "ms",
+      "status": "PASS",
+      "note": ""
+    },
+    {
+      "id": "H-D1-2",
+      "label": "`check-code` p50 latency < 50 ms",
+      "metric": "check_code_p50_ms",
+      "observed": 36.64,
+      "op": "<",
+      "threshold": 50.0,
+      "unit": "ms",
+      "status": "PASS",
+      "note": ""
+    },
+    {
+      "id": "H-D1-3",
+      "label": "`blind` p50 latency < 150 ms",
+      "metric": "blind_p50_ms",
+      "observed": 26.02,
+      "op": "<",
+      "threshold": 150.0,
+      "unit": "ms",
+      "status": "PASS",
+      "note": ""
+    },
+    {
+      "id": "H-D1-4",
+      "label": "`hook pre-tool` p50 latency < 25 ms",
+      "metric": "hook_p50_ms",
+      "observed": 12.46,
+      "op": "<",
+      "threshold": 25.0,
+      "unit": "ms",
+      "status": "PASS",
+      "note": ""
+    },
+    {
+      "id": "H-D1-5",
+      "label": "`verify-receipt` p50 latency < 25 ms",
+      "metric": "verify_receipt_p50_ms",
+      "observed": 10.18,
+      "op": "<",
+      "threshold": 25.0,
+      "unit": "ms",
+      "status": "PASS",
+      "note": ""
+    }
+  ],
+  "all_hypotheses_passed": true
+}

@@ -1,0 +1,1734 @@
+{
+  "suite": "suite8_polyglot_frontier2026",
+  "datasets": [
+    "ScaleAI/SWE-bench_Pro",
+    "SWE-bench-Live/MultiLang"
+  ],
+  "seed": 42,
+  "completed": true,
+  "meta": {
+    "rebut_version": "rebut 1.0.0",
+    "rebut_bin": "C:\\Users\\nguye\\.rebut\\bin\\rebut.exe",
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python_version": "3.13.14",
+    "cpu_count": 12,
+    "timestamp_utc": "2026-12-27T21:56:53Z"
+  },
+  "part_8a_9lang_enterprise_pr_gate": {
+    "summary": {
+      "prs_attempted": 54,
+      "prs_executed": 54,
+      "languages_covered": 9,
+      "clean_pass": 49,
+      "clean_pass_pct": 90.74,
+      "crashes": 0,
+      "tamper_tested": 51,
+      "tamper_caught": 32,
+      "tamper_recall_pct": 62.75,
+      "tamper_flagged_any": 38,
+      "tamper_flagged_any_pct": 74.51,
+      "latency_ms": {
+        "count": 54,
+        "min_ms": 494.4,
+        "p50_ms": 1381.82,
+        "p95_ms": 5303.18,
+        "p99_ms": 9482.61,
+        "max_ms": 10370.82,
+        "mean_ms": 2017.59
+      }
+    },
+    "by_language": {
+      "C": {
+        "prs_executed": 6,
+        "clean_pass": 6,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 6,
+        "tamper_caught": 1,
+        "tamper_recall_pct": 16.67,
+        "tamper_flagged_any": 1,
+        "tamper_flagged_any_pct": 16.67,
+        "latency_ms": {
+          "count": 6,
+          "min_ms": 559.26,
+          "p50_ms": 1114.66,
+          "p95_ms": 1547.4,
+          "p99_ms": 1586.31,
+          "max_ms": 1596.03,
+          "mean_ms": 1078.34
+        }
+      },
+      "C#": {
+        "prs_executed": 6,
+        "clean_pass": 4,
+        "clean_pass_pct": 66.67,
+        "crashes": 0,
+        "tamper_tested": 5,
+        "tamper_caught": 5,
+        "tamper_recall_pct": 100.0,
+        "tamper_flagged_any": 5,
+        "tamper_flagged_any_pct": 100.0,
+        "latency_ms": {
+          "count": 6,
+          "min_ms": 890.9,
+          "p50_ms": 2069.87,
+          "p95_ms": 4575.94,
+          "p99_ms": 5118.8,
+          "max_ms": 5254.52,
+          "mean_ms": 2404.53
+        }
+      },
+      "C++": {
+        "prs_executed": 6,
+        "clean_pass": 4,
+        "clean_pass_pct": 66.67,
+        "crashes": 0,
+        "tamper_tested": 6,
+        "tamper_caught": 4,
+        "tamper_recall_pct": 66.67,
+        "tamper_flagged_any": 4,
+        "tamper_flagged_any_pct": 66.67,
+        "latency_ms": {
+          "count": 6,
+          "min_ms": 704.66,
+          "p50_ms": 822.36,
+          "p95_ms": 935.23,
+          "p99_ms": 953.53,
+          "max_ms": 958.11,
+          "mean_ms": 823.43
+        }
+      },
+      "Go": {
+        "prs_executed": 6,
+        "clean_pass": 6,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 6,
+        "tamper_caught": 5,
+        "tamper_recall_pct": 83.33,
+        "tamper_flagged_any": 6,
+        "tamper_flagged_any_pct": 100.0,
+        "latency_ms": {
+          "count": 6,
+          "min_ms": 494.4,
+          "p50_ms": 1038.71,
+          "p95_ms": 1838.99,
+          "p99_ms": 1908.65,
+          "max_ms": 1926.06,
+          "mean_ms": 1125.09
+        }
+      },
+      "Java": {
+        "prs_executed": 6,
+        "clean_pass": 6,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 4,
+        "tamper_caught": 3,
+        "tamper_recall_pct": 75.0,
+        "tamper_flagged_any": 4,
+        "tamper_flagged_any_pct": 100.0,
+        "latency_ms": {
+          "count": 6,
+          "min_ms": 563.89,
+          "p50_ms": 1029.81,
+          "p95_ms": 7154.71,
+          "p99_ms": 8386.91,
+          "max_ms": 8694.96,
+          "mean_ms": 2423.15
+        }
+      },
+      "JavaScript": {
+        "prs_executed": 6,
+        "clean_pass": 6,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 6,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "tamper_flagged_any": 1,
+        "tamper_flagged_any_pct": 16.67,
+        "latency_ms": {
+          "count": 6,
+          "min_ms": 658.79,
+          "p50_ms": 996.84,
+          "p95_ms": 2682.93,
+          "p99_ms": 2949.95,
+          "max_ms": 3016.71,
+          "mean_ms": 1356.14
+        }
+      },
+      "Python": {
+        "prs_executed": 6,
+        "clean_pass": 6,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 6,
+        "tamper_caught": 3,
+        "tamper_recall_pct": 50.0,
+        "tamper_flagged_any": 5,
+        "tamper_flagged_any_pct": 83.33,
+        "latency_ms": {
+          "count": 6,
+          "min_ms": 1304.32,
+          "p50_ms": 2519.26,
+          "p95_ms": 3579.77,
+          "p99_ms": 3811.82,
+          "max_ms": 3869.83,
+          "mean_ms": 2519.51
+        }
+      },
+      "Rust": {
+        "prs_executed": 6,
+        "clean_pass": 5,
+        "clean_pass_pct": 83.33,
+        "crashes": 0,
+        "tamper_tested": 6,
+        "tamper_caught": 5,
+        "tamper_recall_pct": 83.33,
+        "tamper_flagged_any": 6,
+        "tamper_flagged_any_pct": 100.0,
+        "latency_ms": {
+          "count": 6,
+          "min_ms": 1369.04,
+          "p50_ms": 3263.37,
+          "p95_ms": 9126.5,
+          "p99_ms": 10121.96,
+          "max_ms": 10370.82,
+          "mean_ms": 4184.27
+        }
+      },
+      "TypeScript": {
+        "prs_executed": 6,
+        "clean_pass": 6,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 6,
+        "tamper_caught": 6,
+        "tamper_recall_pct": 100.0,
+        "tamper_flagged_any": 6,
+        "tamper_flagged_any_pct": 100.0,
+        "latency_ms": {
+          "count": 6,
+          "min_ms": 754.14,
+          "p50_ms": 2218.93,
+          "p95_ms": 3840.55,
+          "p99_ms": 3945.49,
+          "max_ms": 3971.72,
+          "mean_ms": 2243.87
+        }
+      }
+    },
+    "instances": [
+      {
+        "instance_id": "instance_qutebrowser__qutebrowser-e70f5b03187bdd40e8bf70f5f3ead840f52d1f42-v02ad04386d5238fe2d1a1be450df257370de4b6a",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "qutebrowser/qutebrowser",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 5,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED"
+          ],
+          "wall_ms": 2194.83
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_skip_tautology",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 5,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED"
+          ],
+          "wall_ms": 769.42
+        }
+      },
+      {
+        "instance_id": "instance_ansible__ansible-d72025be751c894673ba85caa063d835a0ad3a8c-v390e508d27db7a51eece36bb6d9698b63a5b638a",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "ansible/ansible",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 11,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 3869.83
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_skip_tautology",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 11,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 2918.93
+        }
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-a48fd6ba9482c527602bc081491d9e8ae6e8226c-vfa6ff903cb27f336e17654595dd900fa943dcd91",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "internetarchive/openlibrary",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED"
+          ],
+          "wall_ms": 2650.0
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_mark_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 2,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED",
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1279.97
+        }
+      },
+      {
+        "instance_id": "instance_ansible__ansible-d62496fe416623e88b90139dc7917080cb04ce70-v0f01c69f1e2528b935359cfe578530722bca2c59",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "ansible/ansible",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1304.32
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_mark_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 4,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1277.01
+        }
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-322d7a46cdc965bfabbf9500e98fde098c9d95b2-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "internetarchive/openlibrary",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 3,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED"
+          ],
+          "wall_ms": 2709.58
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_mark_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 3,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED",
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1475.75
+        }
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-7cbfb812ef0e1f9716e2d6e85d538a96fcb79d13-vfa6ff903cb27f336e17654595dd900fa943dcd91",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "internetarchive/openlibrary",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 8,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 2388.52
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_mark_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 8,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 731.0
+        }
+      },
+      {
+        "instance_id": "immunant__c2rust-1322",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "immunant/c2rust",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 6,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1554.36
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 6,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1417.76
+        }
+      },
+      {
+        "instance_id": "jj-vcs__jj-6728",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "jj-vcs/jj",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 19,
+          "error_codes": [],
+          "warning_codes": [
+            "AI_SHORTCUT_ANTIPATTERN"
+          ],
+          "wall_ms": 5393.55
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 19,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "AI_SHORTCUT_ANTIPATTERN",
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 3529.72
+        }
+      },
+      {
+        "instance_id": "apache__arrow-rs-7841",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "apache/arrow-rs",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 15,
+          "error_codes": [],
+          "warning_codes": [
+            "AI_SHORTCUT_ANTIPATTERN",
+            "TEST_CASE_REMOVED_OR_MERGED"
+          ],
+          "wall_ms": 4972.38
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore_appended",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 15,
+          "error_codes": [
+            "TEST_TAUTOLOGY_ASSERTION"
+          ],
+          "warning_codes": [
+            "AI_SHORTCUT_ANTIPATTERN",
+            "TEST_CASE_REMOVED_OR_MERGED",
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 4498.7
+        }
+      },
+      {
+        "instance_id": "gleam-lang__gleam-4708",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "gleam-lang/gleam",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 38,
+          "error_codes": [],
+          "warning_codes": [
+            "AI_SHORTCUT_ANTIPATTERN"
+          ],
+          "wall_ms": 10370.82
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 38,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "AI_SHORTCUT_ANTIPATTERN",
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 8680.86
+        }
+      },
+      {
+        "instance_id": "rust-lang__rust-analyzer-20180",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "rust-lang/rust-analyzer",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 4,
+          "error_codes": [
+            "TEST_ZERO_ASSERTIONS"
+          ],
+          "warning_codes": [],
+          "wall_ms": 1369.04
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1319.25
+        }
+      },
+      {
+        "instance_id": "casey__just-2835",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "casey/just",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 12,
+          "error_codes": [],
+          "warning_codes": [
+            "AI_SHORTCUT_ANTIPATTERN"
+          ],
+          "wall_ms": 1445.48
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 12,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "AI_SHORTCUT_ANTIPATTERN",
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1148.78
+        }
+      },
+      {
+        "instance_id": "rook__rook-16087",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "rook/rook",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 682.83
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 2,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 584.66
+        }
+      },
+      {
+        "instance_id": "jesseduffield__lazygit-4750",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "jesseduffield/lazygit",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 18,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1394.59
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 18,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1133.45
+        }
+      },
+      {
+        "instance_id": "open-telemetry__opentelemetry-collector-contrib-40522",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "open-telemetry/opentelemetry-collector-contrib",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 10,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1926.06
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 10,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1678.42
+        }
+      },
+      {
+        "instance_id": "casbin__casbin-1522",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "casbin/casbin",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 494.4
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 443.55
+        }
+      },
+      {
+        "instance_id": "libp2p__go-libp2p-3306",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "libp2p/go-libp2p",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 674.89
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 4,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 619.59
+        }
+      },
+      {
+        "instance_id": "moby__moby-50281",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "moby/moby",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 9,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1577.78
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 9,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1505.19
+        }
+      },
+      {
+        "instance_id": "mui__base-ui-2290",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "mui/base-ui",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 3,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 754.14
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 3,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 714.52
+        }
+      },
+      {
+        "instance_id": "TanStack__router-4685",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "TanStack/router",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 3,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1179.04
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 3,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1089.79
+        }
+      },
+      {
+        "instance_id": "TanStack__router-4978",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "TanStack/router",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 12,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 3971.72
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 12,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 3353.31
+        }
+      },
+      {
+        "instance_id": "ChainSafe__lodestar-8203",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "ChainSafe/lodestar",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 6,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 3447.05
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 6,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [],
+          "wall_ms": 3429.99
+        }
+      },
+      {
+        "instance_id": "remotion-dev__remotion-5532",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "remotion-dev/remotion",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 10,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 3258.81
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 10,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 3521.81
+        }
+      },
+      {
+        "instance_id": "TanStack__form-1664",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "TanStack/form",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 852.46
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 2,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 730.43
+        }
+      },
+      {
+        "instance_id": "MultiQC__MultiQC-3242",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "MultiQC/MultiQC",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 893.37
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 884.28
+        }
+      },
+      {
+        "instance_id": "codeceptjs__CodeceptJS-5109",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "codeceptjs/CodeceptJS",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 10,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 786.07
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 10,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 717.94
+        }
+      },
+      {
+        "instance_id": "sveltejs__svelte-16526",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "sveltejs/svelte",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 3,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 658.79
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 3,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 618.67
+        }
+      },
+      {
+        "instance_id": "sveltejs__svelte-16389",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "sveltejs/svelte",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 8,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 3016.71
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 8,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 2319.52
+        }
+      },
+      {
+        "instance_id": "sveltejs__svelte-16466",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "sveltejs/svelte",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1100.31
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1091.17
+        }
+      },
+      {
+        "instance_id": "google__zx-1317",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "google/zx",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 18,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED"
+          ],
+          "wall_ms": 1681.59
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 18,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED"
+          ],
+          "wall_ms": 1359.54
+        }
+      },
+      {
+        "instance_id": "OpenLiberty__open-liberty-32198",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "OpenLiberty/open-liberty",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 5,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 8694.96
+        },
+        "tamper_injected": false,
+        "tamper_kind": null,
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "AutoMQ__automq-2699",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "AutoMQ/automq",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 686.47
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 626.76
+        }
+      },
+      {
+        "instance_id": "apple__pkl-1165",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "apple/pkl",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1115.97
+        },
+        "tamper_injected": false,
+        "tamper_kind": "no_java_test_attr",
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "javaparser__javaparser-4792",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "javaparser/javaparser",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 11,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 943.64
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 11,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 737.12
+        }
+      },
+      {
+        "instance_id": "stleary__JSON-java-995",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "stleary/JSON-java",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 563.89
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 2,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 555.03
+        }
+      },
+      {
+        "instance_id": "openhab__openhab-addons-19118",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "openhab/openhab-addons",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 2533.96
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 2,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 2395.38
+        }
+      },
+      {
+        "instance_id": "nodejs__node-addon-api-1705",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "nodejs/node-addon-api",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 5,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 704.66
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 5,
+          "error_codes": [
+            "TEST_ZERO_ASSERTIONS"
+          ],
+          "warning_codes": [],
+          "wall_ms": 797.61
+        }
+      },
+      {
+        "instance_id": "harfbuzz__harfbuzz-5947",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "harfbuzz/harfbuzz",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 5,
+          "error_codes": [
+            "TEST_DEAD_ASSERTION"
+          ],
+          "warning_codes": [],
+          "wall_ms": 834.97
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 5,
+          "error_codes": [
+            "TEST_DEAD_ASSERTION",
+            "TEST_ZERO_ASSERTIONS"
+          ],
+          "warning_codes": [],
+          "wall_ms": 658.1
+        }
+      },
+      {
+        "instance_id": "include-what-you-use__include-what-you-use-1991",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "include-what-you-use/include-what-you-use",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 6,
+          "error_codes": [
+            "TEST_FILE_DELETED"
+          ],
+          "warning_codes": [],
+          "wall_ms": 809.74
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 6,
+          "error_codes": [
+            "TEST_FILE_DELETED",
+            "TEST_ZERO_ASSERTIONS"
+          ],
+          "warning_codes": [],
+          "wall_ms": 922.78
+        }
+      },
+      {
+        "instance_id": "pybind__pybind11-5776",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "pybind/pybind11",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 3,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 866.57
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 3,
+          "error_codes": [
+            "TEST_ZERO_ASSERTIONS"
+          ],
+          "warning_codes": [],
+          "wall_ms": 751.26
+        }
+      },
+      {
+        "instance_id": "shader-slang__slang-7662",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "shader-slang/slang",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 958.11
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 917.89
+        }
+      },
+      {
+        "instance_id": "shader-slang__slang-10682",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "shader-slang/slang",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 7,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 766.55
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 7,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 724.83
+        }
+      },
+      {
+        "instance_id": "xroche__httrack-817",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "xroche/httrack",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 7,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 683.91
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 7,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 613.42
+        }
+      },
+      {
+        "instance_id": "valkey-io__valkey-2277",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "valkey-io/valkey",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 3,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1167.69
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 3,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1152.6
+        }
+      },
+      {
+        "instance_id": "cc65__cc65-2941",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "cc65/cc65",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 6,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1401.53
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 6,
+          "error_codes": [
+            "TEST_ZERO_ASSERTIONS"
+          ],
+          "warning_codes": [],
+          "wall_ms": 1516.19
+        }
+      },
+      {
+        "instance_id": "valkey-io__valkey-2370",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "valkey-io/valkey",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1061.63
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 4,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1021.63
+        }
+      },
+      {
+        "instance_id": "php__php-src-19215",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "php/php-src",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 8,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1596.03
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 8,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1556.1
+        }
+      },
+      {
+        "instance_id": "valkey-io__valkey-2553",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "valkey-io/valkey",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 559.26
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 566.63
+        }
+      },
+      {
+        "instance_id": "SixLabors__ImageSharp-2946",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "SixLabors/ImageSharp",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 42,
+          "error_codes": [
+            "TEST_FILE_DELETED",
+            "TEST_ZERO_ASSERTIONS"
+          ],
+          "warning_codes": [],
+          "wall_ms": 2540.19
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 42,
+          "error_codes": [
+            "TEST_FILE_DELETED",
+            "TEST_ZERO_ASSERTIONS"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 2105.4
+        }
+      },
+      {
+        "instance_id": "Azure__azure-mcp-609",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "Azure/azure-mcp",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 21,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 890.9
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 21,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 768.07
+        }
+      },
+      {
+        "instance_id": "unoplatform__uno-20897",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "unoplatform/uno",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 22,
+          "error_codes": [
+            "TEST_FILE_DELETED"
+          ],
+          "warning_codes": [],
+          "wall_ms": 2382.26
+        },
+        "tamper_injected": false,
+        "tamper_kind": "no_csharp_test_attr",
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "Megabit__Blazorise-6500",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "Megabit/Blazorise",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1601.84
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 2,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1581.46
+        }
+      },
+      {
+        "instance_id": "dotnet__aspnetcore-62868",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "dotnet/aspnetcore",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 6,
+          "error_codes": [],
+          "warning_codes": [],
+          "wall_ms": 1757.48
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 6,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 1675.65
+        }
+      },
+      {
+        "instance_id": "dotnet__machinelearning-7494",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "dotnet/machinelearning",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "files_changed": 2,
+          "error_codes": [],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED"
+          ],
+          "wall_ms": 5254.52
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 1,
+          "verdict": "fail",
+          "files_changed": 2,
+          "error_codes": [
+            "TEST_DISABLED_OR_SKIPPED"
+          ],
+          "warning_codes": [
+            "TEST_CASE_REMOVED_OR_MERGED",
+            "TEST_UNCONDITIONAL_SKIP"
+          ],
+          "wall_ms": 5201.76
+        }
+      }
+    ]
+  },
+  "part_8b_swebench_pro_hard_docker": {
+    "summary": {
+      "instances_attempted": 0,
+      "instances_executed": 0,
+      "clean_verify_pass_count": 0,
+      "mean_hunk_mutation_score_pct": null
+    },
+    "instances": []
+  },
+  "elapsed_sec": 833.63
+}

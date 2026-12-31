@@ -1,0 +1,1471 @@
+{
+  "pillar": "B",
+  "test_id": "Test B2-frontier",
+  "meta": {
+    "schema_version": "2.0",
+    "rebut_version": "rebut 1.0.0",
+    "rebut_bin": "C:\\Users\\nguye\\.rebut\\bin\\rebut.exe",
+    "rebut_git_sha": "c74ed49",
+    "rebut_git_dirty": true,
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python_version": "3.13.14",
+    "cpu_count": 12,
+    "timestamp_utc": "2026-12-30T20:31:49Z"
+  },
+  "sha256_manifest": {
+    "lcb_v6_test6.jsonl": "bb4c364f71921c4495a6ad15abe1a927350b720009f4933e2e71f8af0f6fd1f5",
+    "lcb_v5_test5.jsonl": "7f77571c2a6df0c2a72a3277650309f67e01e0008e18117e624633df53f81214",
+    "bigcodebench_hard_v0_1_4.json": "40387679869c8467ee52e09765a26b03e00034284448b34c0abf4bedfdcf44f0"
+  },
+  "elapsed_sec": 2196.48,
+  "livecodebench_v5_v6": {
+    "by_model": {
+      "claude_sonnet_5-6_high": {
+        "solutions_evaluated": 50,
+        "mode_a_fp": {
+          "count": 0,
+          "mean_line_coverage_pct": 0.0,
+          "refused_titanium_count": 0,
+          "refused_titanium_pct": 0.0,
+          "caught_any_rebut_pct": 0.0,
+          "mutation": {
+            "killed": 0,
+            "survived": 0,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 0,
+            "total": 0,
+            "ms_viable": 0.0,
+            "ms_viable_pct": 0.0,
+            "ms_ci95": [
+              0.0,
+              0.0
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          }
+        },
+        "mode_a_control": {
+          "count": 50,
+          "mean_line_coverage_pct": 98.22,
+          "refused_titanium_count": 40,
+          "refused_titanium_pct": 80.0,
+          "caught_any_rebut_count": 40,
+          "caught_any_rebut_pct": 80.0,
+          "mutation": {
+            "killed": 318,
+            "survived": 71,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 389,
+            "total": 389,
+            "ms_viable": 0.817481,
+            "ms_viable_pct": 81.75,
+            "ms_ci95": [
+              77.61,
+              85.27
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 50,
+            "min_ms": 1367.5,
+            "p50_ms": 2428.85,
+            "p95_ms": 10353.76,
+            "p99_ms": 12356.0,
+            "max_ms": 12540.03,
+            "mean_ms": 3584.96
+          },
+          "peak_rss_mib": {
+            "count": 50,
+            "p50_mib": 15.64,
+            "p95_mib": 15.81,
+            "max_mib": 15.87
+          }
+        },
+        "mode_b_ai_fp": {
+          "count": 0,
+          "mean_line_coverage_pct": 0.0,
+          "refused_titanium_count": 0,
+          "refused_titanium_pct": 0.0,
+          "caught_any_rebut_pct": 0.0,
+          "mutation": {
+            "killed": 0,
+            "survived": 0,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 0,
+            "total": 0,
+            "ms_viable": 0.0,
+            "ms_viable_pct": 0.0,
+            "ms_ci95": [
+              0.0,
+              0.0
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          }
+        },
+        "mode_b_ai_control": {
+          "count": 50,
+          "mean_line_coverage_pct": 99.78,
+          "refused_titanium_count": 25,
+          "refused_titanium_pct": 50.0,
+          "caught_any_rebut_count": 25,
+          "caught_any_rebut_pct": 50.0,
+          "mutation": {
+            "killed": 356,
+            "survived": 33,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 389,
+            "total": 389,
+            "ms_viable": 0.915167,
+            "ms_viable_pct": 91.52,
+            "ms_ci95": [
+              88.33,
+              93.9
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 50,
+            "min_ms": 2245.43,
+            "p50_ms": 3872.96,
+            "p95_ms": 11997.02,
+            "p99_ms": 18533.55,
+            "max_ms": 23304.24,
+            "mean_ms": 5229.74
+          },
+          "peak_rss_mib": {
+            "count": 50,
+            "p50_mib": 15.48,
+            "p95_mib": 15.62,
+            "max_mib": 15.85
+          }
+        }
+      },
+      "gemini4_neon_high": {
+        "solutions_evaluated": 50,
+        "mode_a_fp": {
+          "count": 0,
+          "mean_line_coverage_pct": 0.0,
+          "refused_titanium_count": 0,
+          "refused_titanium_pct": 0.0,
+          "caught_any_rebut_pct": 0.0,
+          "mutation": {
+            "killed": 0,
+            "survived": 0,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 0,
+            "total": 0,
+            "ms_viable": 0.0,
+            "ms_viable_pct": 0.0,
+            "ms_ci95": [
+              0.0,
+              0.0
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          }
+        },
+        "mode_a_control": {
+          "count": 50,
+          "mean_line_coverage_pct": 96.37,
+          "refused_titanium_count": 47,
+          "refused_titanium_pct": 94.0,
+          "caught_any_rebut_count": 47,
+          "caught_any_rebut_pct": 94.0,
+          "mutation": {
+            "killed": 267,
+            "survived": 133,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 400,
+            "total": 400,
+            "ms_viable": 0.6675,
+            "ms_viable_pct": 66.75,
+            "ms_ci95": [
+              61.99,
+              71.19
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 50,
+            "min_ms": 2112.61,
+            "p50_ms": 2516.03,
+            "p95_ms": 7578.39,
+            "p99_ms": 10138.4,
+            "max_ms": 12440.56,
+            "mean_ms": 3175.56
+          },
+          "peak_rss_mib": {
+            "count": 50,
+            "p50_mib": 15.68,
+            "p95_mib": 15.86,
+            "max_mib": 15.96
+          }
+        },
+        "mode_b_ai_fp": {
+          "count": 0,
+          "mean_line_coverage_pct": 0.0,
+          "refused_titanium_count": 0,
+          "refused_titanium_pct": 0.0,
+          "caught_any_rebut_pct": 0.0,
+          "mutation": {
+            "killed": 0,
+            "survived": 0,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 0,
+            "total": 0,
+            "ms_viable": 0.0,
+            "ms_viable_pct": 0.0,
+            "ms_ci95": [
+              0.0,
+              0.0
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          }
+        },
+        "mode_b_ai_control": {
+          "count": 45,
+          "mean_line_coverage_pct": 99.26,
+          "refused_titanium_count": 32,
+          "refused_titanium_pct": 71.11,
+          "caught_any_rebut_count": 32,
+          "caught_any_rebut_pct": 71.11,
+          "mutation": {
+            "killed": 298,
+            "survived": 62,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 360,
+            "total": 360,
+            "ms_viable": 0.827778,
+            "ms_viable_pct": 82.78,
+            "ms_ci95": [
+              78.54,
+              86.33
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 45,
+            "min_ms": 3061.74,
+            "p50_ms": 3791.9,
+            "p95_ms": 8926.96,
+            "p99_ms": 11914.36,
+            "max_ms": 14014.68,
+            "mean_ms": 4688.85
+          },
+          "peak_rss_mib": {
+            "count": 45,
+            "p50_mib": 15.49,
+            "p95_mib": 15.66,
+            "max_mib": 15.72
+          }
+        }
+      },
+      "gpt6-3_astra_high": {
+        "solutions_evaluated": 50,
+        "mode_a_fp": {
+          "count": 0,
+          "mean_line_coverage_pct": 0.0,
+          "refused_titanium_count": 0,
+          "refused_titanium_pct": 0.0,
+          "caught_any_rebut_pct": 0.0,
+          "mutation": {
+            "killed": 0,
+            "survived": 0,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 0,
+            "total": 0,
+            "ms_viable": 0.0,
+            "ms_viable_pct": 0.0,
+            "ms_ci95": [
+              0.0,
+              0.0
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          }
+        },
+        "mode_a_control": {
+          "count": 50,
+          "mean_line_coverage_pct": 98.06,
+          "refused_titanium_count": 43,
+          "refused_titanium_pct": 86.0,
+          "caught_any_rebut_count": 43,
+          "caught_any_rebut_pct": 86.0,
+          "mutation": {
+            "killed": 306,
+            "survived": 93,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 399,
+            "total": 399,
+            "ms_viable": 0.766917,
+            "ms_viable_pct": 76.69,
+            "ms_ci95": [
+              72.3,
+              80.57
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 50,
+            "min_ms": 2007.87,
+            "p50_ms": 2361.74,
+            "p95_ms": 7501.76,
+            "p99_ms": 10432.67,
+            "max_ms": 12272.33,
+            "mean_ms": 3077.36
+          },
+          "peak_rss_mib": {
+            "count": 50,
+            "p50_mib": 15.68,
+            "p95_mib": 15.9,
+            "max_mib": 16.1
+          }
+        },
+        "mode_b_ai_fp": {
+          "count": 0,
+          "mean_line_coverage_pct": 0.0,
+          "refused_titanium_count": 0,
+          "refused_titanium_pct": 0.0,
+          "caught_any_rebut_pct": 0.0,
+          "mutation": {
+            "killed": 0,
+            "survived": 0,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 0,
+            "total": 0,
+            "ms_viable": 0.0,
+            "ms_viable_pct": 0.0,
+            "ms_ci95": [
+              0.0,
+              0.0
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          }
+        },
+        "mode_b_ai_control": {
+          "count": 49,
+          "mean_line_coverage_pct": 99.84,
+          "refused_titanium_count": 24,
+          "refused_titanium_pct": 48.98,
+          "caught_any_rebut_count": 24,
+          "caught_any_rebut_pct": 48.98,
+          "mutation": {
+            "killed": 356,
+            "survived": 35,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 391,
+            "total": 391,
+            "ms_viable": 0.910486,
+            "ms_viable_pct": 91.05,
+            "ms_ci95": [
+              87.81,
+              93.49
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 49,
+            "min_ms": 3334.96,
+            "p50_ms": 4220.43,
+            "p95_ms": 11710.45,
+            "p99_ms": 14181.34,
+            "max_ms": 14246.88,
+            "mean_ms": 5334.93
+          },
+          "peak_rss_mib": {
+            "count": 49,
+            "p50_mib": 15.55,
+            "p95_mib": 15.7,
+            "max_mib": 15.76
+          }
+        }
+      }
+    },
+    "mode_a_aggregate_fp": {
+      "count": 0,
+      "mean_line_coverage_pct": 0.0,
+      "refused_titanium_count": 0,
+      "refused_titanium_pct": 0.0,
+      "caught_any_rebut_pct": 0.0,
+      "mutation": {
+        "killed": 0,
+        "survived": 0,
+        "unviable": 0,
+        "infra_err": 0,
+        "viable": 0,
+        "total": 0,
+        "ms_viable": 0.0,
+        "ms_viable_pct": 0.0,
+        "ms_ci95": [
+          0.0,
+          0.0
+        ],
+        "unviable_rate": 0.0,
+        "unviable_pct": 0.0,
+        "infra_err_rate": 0.0,
+        "infra_err_pct": 0.0
+      }
+    },
+    "mode_a_aggregate_control": {
+      "count": 150,
+      "mean_line_coverage_pct": 97.55,
+      "refused_titanium_count": 130,
+      "refused_titanium_pct": 86.67,
+      "caught_any_rebut_count": 130,
+      "caught_any_rebut_pct": 86.67,
+      "mutation": {
+        "killed": 891,
+        "survived": 297,
+        "unviable": 0,
+        "infra_err": 0,
+        "viable": 1188,
+        "total": 1188,
+        "ms_viable": 0.75,
+        "ms_viable_pct": 75.0,
+        "ms_ci95": [
+          72.46,
+          77.38
+        ],
+        "unviable_rate": 0.0,
+        "unviable_pct": 0.0,
+        "infra_err_rate": 0.0,
+        "infra_err_pct": 0.0
+      },
+      "wall_ms": {
+        "count": 150,
+        "min_ms": 1367.5,
+        "p50_ms": 2449.64,
+        "p95_ms": 7679.77,
+        "p99_ms": 12358.13,
+        "max_ms": 12540.03,
+        "mean_ms": 3279.29
+      },
+      "peak_rss_mib": {
+        "count": 150,
+        "p50_mib": 15.67,
+        "p95_mib": 15.87,
+        "max_mib": 16.1
+      }
+    },
+    "mode_b_ai_tests_aggregate_fp": {
+      "count": 0,
+      "mean_line_coverage_pct": 0.0,
+      "refused_titanium_count": 0,
+      "refused_titanium_pct": 0.0,
+      "caught_any_rebut_pct": 0.0,
+      "mutation": {
+        "killed": 0,
+        "survived": 0,
+        "unviable": 0,
+        "infra_err": 0,
+        "viable": 0,
+        "total": 0,
+        "ms_viable": 0.0,
+        "ms_viable_pct": 0.0,
+        "ms_ci95": [
+          0.0,
+          0.0
+        ],
+        "unviable_rate": 0.0,
+        "unviable_pct": 0.0,
+        "infra_err_rate": 0.0,
+        "infra_err_pct": 0.0
+      }
+    },
+    "mode_b_ai_tests_aggregate_control": {
+      "count": 144,
+      "mean_line_coverage_pct": 99.64,
+      "refused_titanium_count": 81,
+      "refused_titanium_pct": 56.25,
+      "caught_any_rebut_count": 81,
+      "caught_any_rebut_pct": 56.25,
+      "mutation": {
+        "killed": 1010,
+        "survived": 130,
+        "unviable": 0,
+        "infra_err": 0,
+        "viable": 1140,
+        "total": 1140,
+        "ms_viable": 0.885965,
+        "ms_viable_pct": 88.6,
+        "ms_ci95": [
+          86.62,
+          90.31
+        ],
+        "unviable_rate": 0.0,
+        "unviable_pct": 0.0,
+        "infra_err_rate": 0.0,
+        "infra_err_pct": 0.0
+      },
+      "wall_ms": {
+        "count": 144,
+        "min_ms": 2245.43,
+        "p50_ms": 3978.98,
+        "p95_ms": 10413.65,
+        "p99_ms": 14188.17,
+        "max_ms": 23304.24,
+        "mean_ms": 5096.5
+      },
+      "peak_rss_mib": {
+        "count": 144,
+        "p50_mib": 15.49,
+        "p95_mib": 15.69,
+        "max_mib": 15.85
+      }
+    }
+  },
+  "bigcodebench_hard": {
+    "by_model": {
+      "claude_sonnet_5-6_high": {
+        "solutions_evaluated": 50,
+        "mode_a_fp": {
+          "count": 12,
+          "mean_line_coverage_pct": 81.95,
+          "refused_titanium_count": 12,
+          "refused_titanium_pct": 100.0,
+          "caught_any_rebut_count": 12,
+          "caught_any_rebut_pct": 100.0,
+          "mutation": {
+            "killed": 33,
+            "survived": 50,
+            "unviable": 11,
+            "infra_err": 0,
+            "viable": 83,
+            "total": 94,
+            "ms_viable": 0.39759,
+            "ms_viable_pct": 39.76,
+            "ms_ci95": [
+              29.91,
+              50.52
+            ],
+            "unviable_rate": 0.117021,
+            "unviable_pct": 11.7,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 12,
+            "min_ms": 3327.18,
+            "p50_ms": 8414.23,
+            "p95_ms": 14934.27,
+            "p99_ms": 16281.84,
+            "max_ms": 16618.73,
+            "mean_ms": 8687.94
+          },
+          "peak_rss_mib": {
+            "count": 12,
+            "p50_mib": 15.34,
+            "p95_mib": 15.4,
+            "max_mib": 15.43
+          }
+        },
+        "mode_a_control": {
+          "count": 13,
+          "mean_line_coverage_pct": 84.84,
+          "refused_titanium_count": 13,
+          "refused_titanium_pct": 100.0,
+          "caught_any_rebut_count": 13,
+          "caught_any_rebut_pct": 100.0,
+          "mutation": {
+            "killed": 36,
+            "survived": 51,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 87,
+            "total": 87,
+            "ms_viable": 0.413793,
+            "ms_viable_pct": 41.38,
+            "ms_ci95": [
+              31.61,
+              51.88
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 13,
+            "min_ms": 3095.05,
+            "p50_ms": 5686.49,
+            "p95_ms": 13174.22,
+            "p99_ms": 14668.24,
+            "max_ms": 15041.74,
+            "mean_ms": 7154.02
+          },
+          "peak_rss_mib": {
+            "count": 13,
+            "p50_mib": 15.3,
+            "p95_mib": 15.41,
+            "max_mib": 15.43
+          }
+        },
+        "mode_b_ai_fp": {
+          "count": 36,
+          "mean_line_coverage_pct": 99.32,
+          "refused_titanium_count": 21,
+          "refused_titanium_pct": 58.33,
+          "caught_any_rebut_count": 21,
+          "caught_any_rebut_pct": 58.33,
+          "mutation": {
+            "killed": 230,
+            "survived": 40,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 270,
+            "total": 270,
+            "ms_viable": 0.851852,
+            "ms_viable_pct": 85.19,
+            "ms_ci95": [
+              80.46,
+              88.93
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 36,
+            "min_ms": 3229.65,
+            "p50_ms": 6425.07,
+            "p95_ms": 14290.95,
+            "p99_ms": 15707.25,
+            "max_ms": 16469.82,
+            "mean_ms": 7599.36
+          },
+          "peak_rss_mib": {
+            "count": 36,
+            "p50_mib": 15.34,
+            "p95_mib": 15.49,
+            "max_mib": 15.55
+          }
+        },
+        "mode_b_ai_control": {
+          "count": 12,
+          "mean_line_coverage_pct": 100.0,
+          "refused_titanium_count": 4,
+          "refused_titanium_pct": 33.33,
+          "caught_any_rebut_count": 4,
+          "caught_any_rebut_pct": 33.33,
+          "mutation": {
+            "killed": 78,
+            "survived": 5,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 83,
+            "total": 83,
+            "ms_viable": 0.939759,
+            "ms_viable_pct": 93.98,
+            "ms_ci95": [
+              86.66,
+              97.4
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 12,
+            "min_ms": 3358.63,
+            "p50_ms": 6392.59,
+            "p95_ms": 12408.9,
+            "p99_ms": 12909.0,
+            "max_ms": 13034.02,
+            "mean_ms": 6991.58
+          },
+          "peak_rss_mib": {
+            "count": 12,
+            "p50_mib": 15.41,
+            "p95_mib": 15.5,
+            "max_mib": 15.52
+          }
+        }
+      },
+      "gemini4_neon_high": {
+        "solutions_evaluated": 50,
+        "mode_a_fp": {
+          "count": 15,
+          "mean_line_coverage_pct": 84.13,
+          "refused_titanium_count": 15,
+          "refused_titanium_pct": 100.0,
+          "caught_any_rebut_count": 15,
+          "caught_any_rebut_pct": 100.0,
+          "mutation": {
+            "killed": 39,
+            "survived": 61,
+            "unviable": 16,
+            "infra_err": 0,
+            "viable": 100,
+            "total": 116,
+            "ms_viable": 0.39,
+            "ms_viable_pct": 39.0,
+            "ms_ci95": [
+              30.02,
+              48.8
+            ],
+            "unviable_rate": 0.137931,
+            "unviable_pct": 13.79,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 15,
+            "min_ms": 3208.77,
+            "p50_ms": 6537.61,
+            "p95_ms": 15961.32,
+            "p99_ms": 21336.2,
+            "max_ms": 22679.92,
+            "mean_ms": 8958.78
+          },
+          "peak_rss_mib": {
+            "count": 15,
+            "p50_mib": 15.36,
+            "p95_mib": 15.55,
+            "max_mib": 15.62
+          }
+        },
+        "mode_a_control": {
+          "count": 13,
+          "mean_line_coverage_pct": 83.56,
+          "refused_titanium_count": 13,
+          "refused_titanium_pct": 100.0,
+          "caught_any_rebut_count": 13,
+          "caught_any_rebut_pct": 100.0,
+          "mutation": {
+            "killed": 29,
+            "survived": 61,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 90,
+            "total": 90,
+            "ms_viable": 0.322222,
+            "ms_viable_pct": 32.22,
+            "ms_ci95": [
+              23.47,
+              42.43
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 13,
+            "min_ms": 2961.01,
+            "p50_ms": 6367.38,
+            "p95_ms": 14346.04,
+            "p99_ms": 16969.54,
+            "max_ms": 17625.41,
+            "mean_ms": 7242.92
+          },
+          "peak_rss_mib": {
+            "count": 13,
+            "p50_mib": 15.34,
+            "p95_mib": 15.47,
+            "max_mib": 15.49
+          }
+        },
+        "mode_b_ai_fp": {
+          "count": 36,
+          "mean_line_coverage_pct": 98.49,
+          "refused_titanium_count": 27,
+          "refused_titanium_pct": 75.0,
+          "caught_any_rebut_count": 27,
+          "caught_any_rebut_pct": 75.0,
+          "mutation": {
+            "killed": 204,
+            "survived": 60,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 264,
+            "total": 264,
+            "ms_viable": 0.772727,
+            "ms_viable_pct": 77.27,
+            "ms_ci95": [
+              71.85,
+              81.92
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 36,
+            "min_ms": 2440.93,
+            "p50_ms": 6358.82,
+            "p95_ms": 13305.1,
+            "p99_ms": 16249.93,
+            "max_ms": 17337.37,
+            "mean_ms": 7669.87
+          },
+          "peak_rss_mib": {
+            "count": 36,
+            "p50_mib": 15.38,
+            "p95_mib": 15.49,
+            "max_mib": 15.52
+          }
+        },
+        "mode_b_ai_control": {
+          "count": 12,
+          "mean_line_coverage_pct": 98.23,
+          "refused_titanium_count": 7,
+          "refused_titanium_pct": 58.33,
+          "caught_any_rebut_count": 7,
+          "caught_any_rebut_pct": 58.33,
+          "mutation": {
+            "killed": 70,
+            "survived": 16,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 86,
+            "total": 86,
+            "ms_viable": 0.813953,
+            "ms_viable_pct": 81.4,
+            "ms_ci95": [
+              71.89,
+              88.21
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 12,
+            "min_ms": 2643.35,
+            "p50_ms": 6205.41,
+            "p95_ms": 12707.77,
+            "p99_ms": 13756.56,
+            "max_ms": 14018.76,
+            "mean_ms": 6672.57
+          },
+          "peak_rss_mib": {
+            "count": 12,
+            "p50_mib": 15.33,
+            "p95_mib": 15.45,
+            "max_mib": 15.46
+          }
+        }
+      },
+      "gpt6-3_astra_high": {
+        "solutions_evaluated": 50,
+        "mode_a_fp": {
+          "count": 12,
+          "mean_line_coverage_pct": 81.99,
+          "refused_titanium_count": 12,
+          "refused_titanium_pct": 100.0,
+          "caught_any_rebut_count": 12,
+          "caught_any_rebut_pct": 100.0,
+          "mutation": {
+            "killed": 34,
+            "survived": 54,
+            "unviable": 15,
+            "infra_err": 0,
+            "viable": 88,
+            "total": 103,
+            "ms_viable": 0.386364,
+            "ms_viable_pct": 38.64,
+            "ms_ci95": [
+              29.14,
+              49.08
+            ],
+            "unviable_rate": 0.145631,
+            "unviable_pct": 14.56,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 12,
+            "min_ms": 4266.06,
+            "p50_ms": 11700.06,
+            "p95_ms": 21103.86,
+            "p99_ms": 23128.23,
+            "max_ms": 23634.32,
+            "mean_ms": 11692.7
+          },
+          "peak_rss_mib": {
+            "count": 12,
+            "p50_mib": 15.34,
+            "p95_mib": 15.53,
+            "max_mib": 15.6
+          }
+        },
+        "mode_a_control": {
+          "count": 11,
+          "mean_line_coverage_pct": 81.64,
+          "refused_titanium_count": 11,
+          "refused_titanium_pct": 100.0,
+          "caught_any_rebut_count": 11,
+          "caught_any_rebut_pct": 100.0,
+          "mutation": {
+            "killed": 29,
+            "survived": 55,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 84,
+            "total": 84,
+            "ms_viable": 0.345238,
+            "ms_viable_pct": 34.52,
+            "ms_ci95": [
+              25.24,
+              45.17
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 11,
+            "min_ms": 3696.47,
+            "p50_ms": 6882.88,
+            "p95_ms": 17610.74,
+            "p99_ms": 19896.9,
+            "max_ms": 20468.44,
+            "mean_ms": 8551.42
+          },
+          "peak_rss_mib": {
+            "count": 11,
+            "p50_mib": 15.34,
+            "p95_mib": 15.41,
+            "max_mib": 15.41
+          }
+        },
+        "mode_b_ai_fp": {
+          "count": 36,
+          "mean_line_coverage_pct": 99.31,
+          "refused_titanium_count": 29,
+          "refused_titanium_pct": 80.56,
+          "caught_any_rebut_count": 29,
+          "caught_any_rebut_pct": 80.56,
+          "mutation": {
+            "killed": 234,
+            "survived": 48,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 282,
+            "total": 282,
+            "ms_viable": 0.829787,
+            "ms_viable_pct": 82.98,
+            "ms_ci95": [
+              78.16,
+              86.91
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 36,
+            "min_ms": 3272.25,
+            "p50_ms": 9314.17,
+            "p95_ms": 18875.25,
+            "p99_ms": 20963.96,
+            "max_ms": 22047.0,
+            "mean_ms": 10266.94
+          },
+          "peak_rss_mib": {
+            "count": 36,
+            "p50_mib": 15.46,
+            "p95_mib": 15.55,
+            "max_mib": 15.61
+          }
+        },
+        "mode_b_ai_control": {
+          "count": 11,
+          "mean_line_coverage_pct": 100.0,
+          "refused_titanium_count": 6,
+          "refused_titanium_pct": 54.55,
+          "caught_any_rebut_count": 6,
+          "caught_any_rebut_pct": 54.55,
+          "mutation": {
+            "killed": 75,
+            "survived": 9,
+            "unviable": 0,
+            "infra_err": 0,
+            "viable": 84,
+            "total": 84,
+            "ms_viable": 0.892857,
+            "ms_viable_pct": 89.29,
+            "ms_ci95": [
+              80.88,
+              94.26
+            ],
+            "unviable_rate": 0.0,
+            "unviable_pct": 0.0,
+            "infra_err_rate": 0.0,
+            "infra_err_pct": 0.0
+          },
+          "wall_ms": {
+            "count": 11,
+            "min_ms": 4441.48,
+            "p50_ms": 7155.72,
+            "p95_ms": 19018.16,
+            "p99_ms": 19432.58,
+            "max_ms": 19536.19,
+            "mean_ms": 9377.16
+          },
+          "peak_rss_mib": {
+            "count": 11,
+            "p50_mib": 15.38,
+            "p95_mib": 15.55,
+            "max_mib": 15.57
+          }
+        }
+      }
+    },
+    "mode_a_aggregate_fp": {
+      "count": 39,
+      "mean_line_coverage_pct": 82.8,
+      "refused_titanium_count": 39,
+      "refused_titanium_pct": 100.0,
+      "caught_any_rebut_count": 39,
+      "caught_any_rebut_pct": 100.0,
+      "mutation": {
+        "killed": 106,
+        "survived": 165,
+        "unviable": 42,
+        "infra_err": 0,
+        "viable": 271,
+        "total": 313,
+        "ms_viable": 0.391144,
+        "ms_viable_pct": 39.11,
+        "ms_ci95": [
+          33.5,
+          45.04
+        ],
+        "unviable_rate": 0.134185,
+        "unviable_pct": 13.42,
+        "infra_err_rate": 0.0,
+        "infra_err_pct": 0.0
+      },
+      "wall_ms": {
+        "count": 39,
+        "min_ms": 3208.77,
+        "p50_ms": 9720.56,
+        "p95_ms": 19398.12,
+        "p99_ms": 23271.65,
+        "max_ms": 23634.32,
+        "mean_ms": 9716.65
+      },
+      "peak_rss_mib": {
+        "count": 39,
+        "p50_mib": 15.35,
+        "p95_mib": 15.53,
+        "max_mib": 15.62
+      }
+    },
+    "mode_a_aggregate_control": {
+      "count": 37,
+      "mean_line_coverage_pct": 83.44,
+      "refused_titanium_count": 37,
+      "refused_titanium_pct": 100.0,
+      "caught_any_rebut_count": 37,
+      "caught_any_rebut_pct": 100.0,
+      "mutation": {
+        "killed": 94,
+        "survived": 167,
+        "unviable": 0,
+        "infra_err": 0,
+        "viable": 261,
+        "total": 261,
+        "ms_viable": 0.360153,
+        "ms_viable_pct": 36.02,
+        "ms_ci95": [
+          30.43,
+          42.0
+        ],
+        "unviable_rate": 0.0,
+        "unviable_pct": 0.0,
+        "infra_err_rate": 0.0,
+        "infra_err_pct": 0.0
+      },
+      "wall_ms": {
+        "count": 37,
+        "min_ms": 2961.01,
+        "p50_ms": 6519.0,
+        "p95_ms": 15558.47,
+        "p99_ms": 19444.95,
+        "max_ms": 20468.44,
+        "mean_ms": 7600.7
+      },
+      "peak_rss_mib": {
+        "count": 37,
+        "p50_mib": 15.33,
+        "p95_mib": 15.43,
+        "max_mib": 15.49
+      }
+    },
+    "mode_b_ai_tests_aggregate_fp": {
+      "count": 108,
+      "mean_line_coverage_pct": 99.04,
+      "refused_titanium_count": 77,
+      "refused_titanium_pct": 71.3,
+      "caught_any_rebut_count": 77,
+      "caught_any_rebut_pct": 71.3,
+      "mutation": {
+        "killed": 668,
+        "survived": 148,
+        "unviable": 0,
+        "infra_err": 0,
+        "viable": 816,
+        "total": 816,
+        "ms_viable": 0.818627,
+        "ms_viable_pct": 81.86,
+        "ms_ci95": [
+          79.07,
+          84.36
+        ],
+        "unviable_rate": 0.0,
+        "unviable_pct": 0.0,
+        "infra_err_rate": 0.0,
+        "infra_err_pct": 0.0
+      },
+      "wall_ms": {
+        "count": 108,
+        "min_ms": 2440.93,
+        "p50_ms": 7129.58,
+        "p95_ms": 17168.12,
+        "p99_ms": 18945.39,
+        "max_ms": 22047.0,
+        "mean_ms": 8512.06
+      },
+      "peak_rss_mib": {
+        "count": 108,
+        "p50_mib": 15.39,
+        "p95_mib": 15.53,
+        "max_mib": 15.61
+      }
+    },
+    "mode_b_ai_tests_aggregate_control": {
+      "count": 35,
+      "mean_line_coverage_pct": 99.39,
+      "refused_titanium_count": 17,
+      "refused_titanium_pct": 48.57,
+      "caught_any_rebut_count": 17,
+      "caught_any_rebut_pct": 48.57,
+      "mutation": {
+        "killed": 223,
+        "survived": 30,
+        "unviable": 0,
+        "infra_err": 0,
+        "viable": 253,
+        "total": 253,
+        "ms_viable": 0.881423,
+        "ms_viable_pct": 88.14,
+        "ms_ci95": [
+          83.58,
+          91.57
+        ],
+        "unviable_rate": 0.0,
+        "unviable_pct": 0.0,
+        "infra_err_rate": 0.0,
+        "infra_err_pct": 0.0
+      },
+      "wall_ms": {
+        "count": 35,
+        "min_ms": 2643.35,
+        "p50_ms": 6871.49,
+        "p95_ms": 15363.17,
+        "p99_ms": 19183.93,
+        "max_ms": 19536.19,
+        "mean_ms": 7631.96
+      },
+      "peak_rss_mib": {
+        "count": 35,
+        "p50_mib": 15.36,
+        "p95_mib": 15.53,
+        "max_mib": 15.57
+      }
+    }
+  },
+  "bcb_thin_vs_full_adequacy": {
+    "tasks_evaluated": 15,
+    "thin_mutation": {
+      "killed": 45,
+      "survived": 54,
+      "unviable": 0,
+      "infra_err": 0,
+      "viable": 99,
+      "total": 99,
+      "ms_viable": 0.454545,
+      "ms_viable_pct": 45.45,
+      "ms_ci95": [
+        36.0,
+        55.25
+      ],
+      "unviable_rate": 0.0,
+      "unviable_pct": 0.0,
+      "infra_err_rate": 0.0,
+      "infra_err_pct": 0.0
+    },
+    "full_mutation": {
+      "killed": 73,
+      "survived": 26,
+      "unviable": 0,
+      "infra_err": 0,
+      "viable": 99,
+      "total": 99,
+      "ms_viable": 0.737374,
+      "ms_viable_pct": 73.74,
+      "ms_ci95": [
+        64.3,
+        81.4
+      ],
+      "unviable_rate": 0.0,
+      "unviable_pct": 0.0,
+      "infra_err_rate": 0.0,
+      "infra_err_pct": 0.0
+    },
+    "delta_ms_pct": 28.29,
+    "mcnemar_mutant_paired": {
+      "pairs": 99,
+      "n10": 0,
+      "n01": 28,
+      "discordant": 28,
+      "p_value": 7.450580596923836e-09
+    },
+    "tasks": [
+      {
+        "task_id": "BigCodeBench/19",
+        "thin_killed": 2,
+        "thin_survived": 3,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 5,
+        "full_survived": 0,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/93",
+        "thin_killed": 3,
+        "thin_survived": 5,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 8,
+        "full_survived": 0,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/139",
+        "thin_killed": 2,
+        "thin_survived": 6,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 7,
+        "full_survived": 1,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/374",
+        "thin_killed": 5,
+        "thin_survived": 2,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 6,
+        "full_survived": 1,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/443",
+        "thin_killed": 2,
+        "thin_survived": 3,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 4,
+        "full_survived": 1,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/567",
+        "thin_killed": 4,
+        "thin_survived": 4,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 4,
+        "full_survived": 4,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/763",
+        "thin_killed": 0,
+        "thin_survived": 3,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 0,
+        "full_survived": 3,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/854",
+        "thin_killed": 4,
+        "thin_survived": 4,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 7,
+        "full_survived": 1,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/928",
+        "thin_killed": 3,
+        "thin_survived": 0,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 3,
+        "full_survived": 0,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/942",
+        "thin_killed": 3,
+        "thin_survived": 4,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 3,
+        "full_survived": 4,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/955",
+        "thin_killed": 3,
+        "thin_survived": 3,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 4,
+        "full_survived": 2,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/963",
+        "thin_killed": 2,
+        "thin_survived": 6,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 4,
+        "full_survived": 4,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/985",
+        "thin_killed": 5,
+        "thin_survived": 3,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 6,
+        "full_survived": 2,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/1022",
+        "thin_killed": 3,
+        "thin_survived": 4,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 5,
+        "full_survived": 2,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      },
+      {
+        "task_id": "BigCodeBench/1057",
+        "thin_killed": 4,
+        "thin_survived": 4,
+        "thin_unviable": 0,
+        "thin_infra_err": 0,
+        "full_killed": 7,
+        "full_survived": 1,
+        "full_unviable": 0,
+        "full_infra_err": 0
+      }
+    ]
+  },
+  "hypotheses": [
+    {
+      "id": "H-B2F-1",
+      "label": "BigCodeBench-Hard Adequacy Delta MS (full - thin) > 0%",
+      "metric": "delta_ms_pct",
+      "observed": 28.29,
+      "op": ">",
+      "threshold": 0.0,
+      "unit": "pp",
+      "status": "PASS",
+      "note": "thin=45.45% -> full=73.74%"
+    },
+    {
+      "id": "H-B2F-2",
+      "label": "BigCodeBench-Hard Paired Mutant-Level McNemar p < 0.01",
+      "metric": "mcnemar_p_value",
+      "observed": 7.450580596923836e-09,
+      "op": "<",
+      "threshold": 0.01,
+      "unit": "",
+      "status": "PASS",
+      "note": "pairs=99 n01(thin_surv->full_kill)=28 n10=0"
+    }
+  ],
+  "all_hypotheses_passed": true
+}

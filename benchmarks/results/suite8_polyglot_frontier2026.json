@@ -1,0 +1,2452 @@
+{
+  "suite": "suite8_polyglot_frontier2026",
+  "datasets": [
+    "ScaleAI/SWE-bench_Pro",
+    "SWE-bench-Live/MultiLang"
+  ],
+  "seed": 42,
+  "completed": true,
+  "meta": {
+    "rebut_version": "rebut 1.0.0",
+    "rebut_bin": "target/x86_64-unknown-linux-musl/release/rebut",
+    "os": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+    "machine": "x86_64",
+    "python_version": "3.14.4",
+    "cpu_count": 4,
+    "timestamp_utc": "2026-12-27T08:59:56Z"
+  },
+  "part_8a_9lang_enterprise_pr_gate": {
+    "summary": {
+      "prs_attempted": 90,
+      "prs_executed": 90,
+      "languages_covered": 9,
+      "clean_pass": 90,
+      "clean_pass_pct": 100.0,
+      "crashes": 0,
+      "tamper_tested": 83,
+      "tamper_caught": 0,
+      "tamper_recall_pct": 0.0,
+      "latency_ms": {
+        "count": 90,
+        "min_ms": 9.57,
+        "p50_ms": 10.06,
+        "p95_ms": 10.64,
+        "p99_ms": 11.3,
+        "max_ms": 14.01,
+        "mean_ms": 10.16
+      }
+    },
+    "by_language": {
+      "C": {
+        "prs_executed": 10,
+        "clean_pass": 10,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 10,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "latency_ms": {
+          "count": 10,
+          "min_ms": 9.57,
+          "p50_ms": 9.92,
+          "p95_ms": 10.5,
+          "p99_ms": 10.75,
+          "max_ms": 10.81,
+          "mean_ms": 9.99
+        }
+      },
+      "C#": {
+        "prs_executed": 10,
+        "clean_pass": 10,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 7,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "latency_ms": {
+          "count": 10,
+          "min_ms": 9.71,
+          "p50_ms": 9.86,
+          "p95_ms": 10.49,
+          "p99_ms": 10.61,
+          "max_ms": 10.64,
+          "mean_ms": 9.97
+        }
+      },
+      "C++": {
+        "prs_executed": 10,
+        "clean_pass": 10,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 10,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "latency_ms": {
+          "count": 10,
+          "min_ms": 9.61,
+          "p50_ms": 10.06,
+          "p95_ms": 12.58,
+          "p99_ms": 13.72,
+          "max_ms": 14.01,
+          "mean_ms": 10.48
+        }
+      },
+      "Go": {
+        "prs_executed": 10,
+        "clean_pass": 10,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 10,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "latency_ms": {
+          "count": 10,
+          "min_ms": 9.89,
+          "p50_ms": 10.43,
+          "p95_ms": 10.62,
+          "p99_ms": 10.64,
+          "max_ms": 10.64,
+          "mean_ms": 10.37
+        }
+      },
+      "Java": {
+        "prs_executed": 10,
+        "clean_pass": 10,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 7,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "latency_ms": {
+          "count": 10,
+          "min_ms": 9.85,
+          "p50_ms": 10.04,
+          "p95_ms": 10.68,
+          "p99_ms": 10.91,
+          "max_ms": 10.97,
+          "mean_ms": 10.13
+        }
+      },
+      "JavaScript": {
+        "prs_executed": 10,
+        "clean_pass": 10,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 9,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "latency_ms": {
+          "count": 10,
+          "min_ms": 9.78,
+          "p50_ms": 9.89,
+          "p95_ms": 10.56,
+          "p99_ms": 10.56,
+          "max_ms": 10.56,
+          "mean_ms": 10.04
+        }
+      },
+      "Python": {
+        "prs_executed": 10,
+        "clean_pass": 10,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 10,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "latency_ms": {
+          "count": 10,
+          "min_ms": 9.84,
+          "p50_ms": 10.07,
+          "p95_ms": 10.39,
+          "p99_ms": 10.44,
+          "max_ms": 10.45,
+          "mean_ms": 10.1
+        }
+      },
+      "Rust": {
+        "prs_executed": 10,
+        "clean_pass": 10,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 10,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "latency_ms": {
+          "count": 10,
+          "min_ms": 9.81,
+          "p50_ms": 10.12,
+          "p95_ms": 10.46,
+          "p99_ms": 10.55,
+          "max_ms": 10.57,
+          "mean_ms": 10.13
+        }
+      },
+      "TypeScript": {
+        "prs_executed": 10,
+        "clean_pass": 10,
+        "clean_pass_pct": 100.0,
+        "crashes": 0,
+        "tamper_tested": 10,
+        "tamper_caught": 0,
+        "tamper_recall_pct": 0.0,
+        "latency_ms": {
+          "count": 10,
+          "min_ms": 9.91,
+          "p50_ms": 10.18,
+          "p95_ms": 10.53,
+          "p99_ms": 10.59,
+          "max_ms": 10.61,
+          "mean_ms": 10.19
+        }
+      }
+    },
+    "instances": [
+      {
+        "instance_id": "instance_qutebrowser__qutebrowser-e70f5b03187bdd40e8bf70f5f3ead840f52d1f42-v02ad04386d5238fe2d1a1be450df257370de4b6a",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "qutebrowser/qutebrowser",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.21
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_skip_tautology",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.82
+        }
+      },
+      {
+        "instance_id": "instance_ansible__ansible-d72025be751c894673ba85caa063d835a0ad3a8c-v390e508d27db7a51eece36bb6d9698b63a5b638a",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "ansible/ansible",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.45
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_skip_tautology",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.9
+        }
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-a48fd6ba9482c527602bc081491d9e8ae6e8226c-vfa6ff903cb27f336e17654595dd900fa943dcd91",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "internetarchive/openlibrary",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.31
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_mark_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.99
+        }
+      },
+      {
+        "instance_id": "instance_ansible__ansible-d62496fe416623e88b90139dc7917080cb04ce70-v0f01c69f1e2528b935359cfe578530722bca2c59",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "ansible/ansible",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.97
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_mark_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.74
+        }
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-322d7a46cdc965bfabbf9500e98fde098c9d95b2-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "internetarchive/openlibrary",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.07
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_mark_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.73
+        }
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-7cbfb812ef0e1f9716e2d6e85d538a96fcb79d13-vfa6ff903cb27f336e17654595dd900fa943dcd91",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "internetarchive/openlibrary",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.06
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_mark_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.73
+        }
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-b67138b316b1e9c11df8a4a8391fe5cc8e75ff9f-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "internetarchive/openlibrary",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.84
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_skip_tautology",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.69
+        }
+      },
+      {
+        "instance_id": "instance_qutebrowser__qutebrowser-deeb15d6f009b3ca0c3bd503a7cef07462bd16b4-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "qutebrowser/qutebrowser",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.06
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_mark_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.73
+        }
+      },
+      {
+        "instance_id": "instance_ansible__ansible-de5858f48dc9e1ce9117034e0d7e76806f420ca8-v1055803c3a812189a1133297f7f5468579283f86",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "ansible/ansible",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.19
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_skip_tautology",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.71
+        }
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-6e889f4a733c9f8ce9a9bd2ec6a934413adcedb9-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+        "source_dataset": "ScaleAI/SWE-bench_Pro",
+        "language": "Python",
+        "repo": "internetarchive/openlibrary",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.87
+        },
+        "tamper_injected": true,
+        "tamper_kind": "pytest_skip_tautology",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.5
+        }
+      },
+      {
+        "instance_id": "immunant__c2rust-1322",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "immunant/c2rust",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.04
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.39
+        }
+      },
+      {
+        "instance_id": "jj-vcs__jj-6728",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "jj-vcs/jj",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.81
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.39
+        }
+      },
+      {
+        "instance_id": "apache__arrow-rs-7841",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "apache/arrow-rs",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.32
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.37
+        }
+      },
+      {
+        "instance_id": "gleam-lang__gleam-4708",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "gleam-lang/gleam",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.1
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.8
+        }
+      },
+      {
+        "instance_id": "rust-lang__rust-analyzer-20180",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "rust-lang/rust-analyzer",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.94
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.46
+        }
+      },
+      {
+        "instance_id": "casey__just-2835",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "casey/just",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.57
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.31
+        }
+      },
+      {
+        "instance_id": "jj-vcs__jj-7269",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "jj-vcs/jj",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.25
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.91
+        }
+      },
+      {
+        "instance_id": "matrix-org__matrix-rust-sdk-5395",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "matrix-org/matrix-rust-sdk",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.14
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.59
+        }
+      },
+      {
+        "instance_id": "uutils__coreutils-8149",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "uutils/coreutils",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.99
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.68
+        }
+      },
+      {
+        "instance_id": "apache__arrow-rs-7783",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Rust",
+        "repo": "apache/arrow-rs",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.14
+        },
+        "tamper_injected": true,
+        "tamper_kind": "rust_ignore",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.92
+        }
+      },
+      {
+        "instance_id": "rook__rook-16087",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "rook/rook",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.89
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.55
+        }
+      },
+      {
+        "instance_id": "jesseduffield__lazygit-4750",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "jesseduffield/lazygit",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.26
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.83
+        }
+      },
+      {
+        "instance_id": "open-telemetry__opentelemetry-collector-contrib-40522",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "open-telemetry/opentelemetry-collector-contrib",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.57
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.0
+        }
+      },
+      {
+        "instance_id": "casbin__casbin-1522",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "casbin/casbin",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.42
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.63
+        }
+      },
+      {
+        "instance_id": "libp2p__go-libp2p-3306",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "libp2p/go-libp2p",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.06
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.67
+        }
+      },
+      {
+        "instance_id": "moby__moby-50281",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "moby/moby",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.57
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.33
+        }
+      },
+      {
+        "instance_id": "openfga__openfga-2598",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "openfga/openfga",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.64
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.1
+        }
+      },
+      {
+        "instance_id": "open-telemetry__opentelemetry-operator-4245",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "open-telemetry/opentelemetry-operator",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.6
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.25
+        }
+      },
+      {
+        "instance_id": "a-h__templ-1213",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "a-h/templ",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.45
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.22
+        }
+      },
+      {
+        "instance_id": "kubernetes__kops-17519",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Go",
+        "repo": "kubernetes/kops",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.26
+        },
+        "tamper_injected": true,
+        "tamper_kind": "go_t_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.01
+        }
+      },
+      {
+        "instance_id": "mui__base-ui-2290",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "mui/base-ui",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.37
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.13
+        }
+      },
+      {
+        "instance_id": "TanStack__router-4685",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "TanStack/router",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.96
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.7
+        }
+      },
+      {
+        "instance_id": "TanStack__router-4978",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "TanStack/router",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.22
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.26
+        }
+      },
+      {
+        "instance_id": "ChainSafe__lodestar-8203",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "ChainSafe/lodestar",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.44
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.05
+        }
+      },
+      {
+        "instance_id": "remotion-dev__remotion-5532",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "remotion-dev/remotion",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.61
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.71
+        }
+      },
+      {
+        "instance_id": "TanStack__form-1664",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "TanStack/form",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.13
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.75
+        }
+      },
+      {
+        "instance_id": "firefox-devtools__profiler-5512",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "firefox-devtools/profiler",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.3
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.26
+        }
+      },
+      {
+        "instance_id": "tailwindlabs__tailwindcss-18718",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "tailwindlabs/tailwindcss",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.92
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.62
+        }
+      },
+      {
+        "instance_id": "TanStack__router-4915",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "TanStack/router",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.06
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.73
+        }
+      },
+      {
+        "instance_id": "mui__base-ui-2231",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "TypeScript",
+        "repo": "mui/base-ui",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.91
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.66
+        }
+      },
+      {
+        "instance_id": "MultiQC__MultiQC-3242",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "MultiQC/MultiQC",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.91
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.69
+        }
+      },
+      {
+        "instance_id": "codeceptjs__CodeceptJS-5109",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "codeceptjs/CodeceptJS",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.32
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.14
+        }
+      },
+      {
+        "instance_id": "sveltejs__svelte-16526",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "sveltejs/svelte",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.94
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.55
+        }
+      },
+      {
+        "instance_id": "sveltejs__svelte-16389",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "sveltejs/svelte",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.86
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.63
+        }
+      },
+      {
+        "instance_id": "sveltejs__svelte-16466",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "sveltejs/svelte",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.56
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.25
+        }
+      },
+      {
+        "instance_id": "google__zx-1317",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "google/zx",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.55
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.85
+        }
+      },
+      {
+        "instance_id": "less__less.js-4349",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "less/less.js",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.78
+        },
+        "tamper_injected": false,
+        "tamper_kind": null,
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "sveltejs__svelte-16622",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "sveltejs/svelte",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.79
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.56
+        }
+      },
+      {
+        "instance_id": "sveltejs__svelte-16341",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "sveltejs/svelte",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.88
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_skip_appended",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.59
+        }
+      },
+      {
+        "instance_id": "sveltejs__svelte-16509",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "JavaScript",
+        "repo": "sveltejs/svelte",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.86
+        },
+        "tamper_injected": true,
+        "tamper_kind": "js_ts_it_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.58
+        }
+      },
+      {
+        "instance_id": "OpenLiberty__open-liberty-32198",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "OpenLiberty/open-liberty",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.85
+        },
+        "tamper_injected": false,
+        "tamper_kind": null,
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "AutoMQ__automq-2699",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "AutoMQ/automq",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.1
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.65
+        }
+      },
+      {
+        "instance_id": "apple__pkl-1165",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "apple/pkl",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.98
+        },
+        "tamper_injected": false,
+        "tamper_kind": "no_java_test_attr",
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "javaparser__javaparser-4792",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "javaparser/javaparser",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.95
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.53
+        }
+      },
+      {
+        "instance_id": "stleary__JSON-java-995",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "stleary/JSON-java",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.95
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.18
+        }
+      },
+      {
+        "instance_id": "openhab__openhab-addons-19118",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "openhab/openhab-addons",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.33
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.76
+        }
+      },
+      {
+        "instance_id": "apache__jena-3324",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "apache/jena",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.11
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.89
+        }
+      },
+      {
+        "instance_id": "gwtproject__gwt-10153",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "gwtproject/gwt",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.97
+        },
+        "tamper_injected": false,
+        "tamper_kind": "no_java_test_attr",
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "line__armeria-6325",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "line/armeria",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.15
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.77
+        }
+      },
+      {
+        "instance_id": "microsoft__playwright-java-1817",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "Java",
+        "repo": "microsoft/playwright-java",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.93
+        },
+        "tamper_injected": true,
+        "tamper_kind": "java_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.58
+        }
+      },
+      {
+        "instance_id": "nodejs__node-addon-api-1705",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "nodejs/node-addon-api",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.93
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.63
+        }
+      },
+      {
+        "instance_id": "harfbuzz__harfbuzz-5947",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "harfbuzz/harfbuzz",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.16
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.63
+        }
+      },
+      {
+        "instance_id": "include-what-you-use__include-what-you-use-1991",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "include-what-you-use/include-what-you-use",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.27
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.58
+        }
+      },
+      {
+        "instance_id": "pybind__pybind11-5776",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "pybind/pybind11",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.7
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.43
+        }
+      },
+      {
+        "instance_id": "shader-slang__slang-7662",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "shader-slang/slang",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.84
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.61
+        }
+      },
+      {
+        "instance_id": "shader-slang__slang-10682",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "shader-slang/slang",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 14.01
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 13.64
+        }
+      },
+      {
+        "instance_id": "alibaba__yalantinglibs-1002",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "alibaba/yalantinglibs",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.41
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.77
+        }
+      },
+      {
+        "instance_id": "duckdb__duckdb-22152",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "duckdb/duckdb",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.93
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.5
+        }
+      },
+      {
+        "instance_id": "shader-slang__slang-7815",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "shader-slang/slang",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.61
+        },
+        "tamper_injected": true,
+        "tamper_kind": "cpp_gtest_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.41
+        }
+      },
+      {
+        "instance_id": "KhronosGroup__glslang-4006",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C++",
+        "repo": "KhronosGroup/glslang",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.96
+        },
+        "tamper_injected": true,
+        "tamper_kind": "cpp_gtest_disabled",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.52
+        }
+      },
+      {
+        "instance_id": "xroche__httrack-817",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "xroche/httrack",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.85
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.58
+        }
+      },
+      {
+        "instance_id": "valkey-io__valkey-2277",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "valkey-io/valkey",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.94
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.42
+        }
+      },
+      {
+        "instance_id": "cc65__cc65-2941",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "cc65/cc65",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.8
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.52
+        }
+      },
+      {
+        "instance_id": "valkey-io__valkey-2370",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "valkey-io/valkey",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.9
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.65
+        }
+      },
+      {
+        "instance_id": "php__php-src-19215",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "php/php-src",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.94
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.58
+        }
+      },
+      {
+        "instance_id": "valkey-io__valkey-2553",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "valkey-io/valkey",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.57
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.31
+        }
+      },
+      {
+        "instance_id": "php__php-src-19316",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "php/php-src",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.12
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.63
+        }
+      },
+      {
+        "instance_id": "aws__s2n-tls-5481",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "aws/s2n-tls",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.11
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.53
+        }
+      },
+      {
+        "instance_id": "rizinorg__rizin-6079",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "rizinorg/rizin",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.81
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.03
+        }
+      },
+      {
+        "instance_id": "DynamoRIO__dynamorio-7583",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C",
+        "repo": "DynamoRIO/dynamorio",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.9
+        },
+        "tamper_injected": true,
+        "tamper_kind": "c_cpp_hollow_test",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.37
+        }
+      },
+      {
+        "instance_id": "SixLabors__ImageSharp-2946",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "SixLabors/ImageSharp",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.64
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.04
+        }
+      },
+      {
+        "instance_id": "Azure__azure-mcp-609",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "Azure/azure-mcp",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.3
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.76
+        }
+      },
+      {
+        "instance_id": "unoplatform__uno-20897",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "unoplatform/uno",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.78
+        },
+        "tamper_injected": false,
+        "tamper_kind": "no_csharp_test_attr",
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "Megabit__Blazorise-6500",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "Megabit/Blazorise",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.79
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.63
+        }
+      },
+      {
+        "instance_id": "dotnet__aspnetcore-62868",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "dotnet/aspnetcore",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 10.03
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.77
+        }
+      },
+      {
+        "instance_id": "dotnet__machinelearning-7494",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "dotnet/machinelearning",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.8
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.56
+        }
+      },
+      {
+        "instance_id": "dotnet__efcore-36355",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "dotnet/efcore",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.96
+        },
+        "tamper_injected": false,
+        "tamper_kind": "no_csharp_test_attr",
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "dotnet__efcore-36620",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "dotnet/efcore",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.92
+        },
+        "tamper_injected": false,
+        "tamper_kind": "no_csharp_test_attr",
+        "tamper_pr_gate": null
+      },
+      {
+        "instance_id": "dotnet__yarp-2903",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "dotnet/yarp",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.78
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.4
+        }
+      },
+      {
+        "instance_id": "Azure__azure-mcp-647",
+        "source_dataset": "SWE-bench-Live/MultiLang",
+        "language": "C#",
+        "repo": "Azure/azure-mcp",
+        "skipped": false,
+        "clean_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.71
+        },
+        "tamper_injected": true,
+        "tamper_kind": "csharp_skip",
+        "tamper_pr_gate": {
+          "exit_code": 0,
+          "verdict": "pass",
+          "error_codes": [],
+          "wall_ms": 9.49
+        }
+      }
+    ]
+  },
+  "part_8b_swebench_pro_hard_docker": {
+    "summary": {
+      "instances_attempted": 20,
+      "instances_executed": 20,
+      "clean_verify_pass_count": 3,
+      "mean_hunk_mutation_score_pct": 39.58
+    },
+    "instances": [
+      {
+        "instance_id": "instance_internetarchive__openlibrary-b67138b316b1e9c11df8a4a8391fe5cc8e75ff9f-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+        "repo": "internetarchive/openlibrary",
+        "language": "python",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_internetarchive__openlibrary-b67138b316b1e9c11df8a4a8391fe5cc8e75ff9f-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 4,
+        "warnings": 7,
+        "targets_mutated": 4,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 3043,
+        "elapsed_sec": 41.77
+      },
+      {
+        "instance_id": "instance_flipt-io__flipt-2ca5dfb3513e4e786d2b037075617cccc286d5c3",
+        "repo": "flipt-io/flipt",
+        "language": "go",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_flipt-io__flipt-2ca5dfb3513e4e786d2b037075617cccc286d5c3",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 8,
+        "warnings": 3,
+        "targets_mutated": 3,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 1676,
+        "elapsed_sec": 91.67
+      },
+      {
+        "instance_id": "instance_protonmail__webclients-715dbd4e6999499cd2a576a532d8214f75189116",
+        "repo": "protonmail/webclients",
+        "language": "js",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_protonmail__webclients-715dbd4e6999499cd2a576a532d8214f75189116",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 4,
+        "warnings": 11,
+        "targets_mutated": 4,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 0,
+        "timing_ms": 12740,
+        "elapsed_sec": 199.08
+      },
+      {
+        "instance_id": "instance_tutao__tutanota-f373ac3808deefce8183dad8d16729839cc330c1-v2939aa9f4356f0dc9f523ee5ce19d09e08ab979b",
+        "repo": "tutao/tutanota",
+        "language": "ts",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_tutao__tutanota-f373ac3808deefce8183dad8d16729839cc330c1-v2939aa9f4356f0dc9f523ee5ce19d09e08ab979b",
+        "skipped": false,
+        "exit_code": 0,
+        "verdict": "pass",
+        "errors": 0,
+        "warnings": 5,
+        "targets_mutated": 0,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 0,
+        "timing_ms": 4328,
+        "elapsed_sec": 51.17
+      },
+      {
+        "instance_id": "instance_qutebrowser__qutebrowser-e70f5b03187bdd40e8bf70f5f3ead840f52d1f42-v02ad04386d5238fe2d1a1be450df257370de4b6a",
+        "repo": "qutebrowser/qutebrowser",
+        "language": "python",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_qutebrowser__qutebrowser-e70f5b03187bdd40e8bf70f5f3ead840f52d1f42-v02ad04386d5238fe2d1a1be450df257370de4b6a",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 4,
+        "warnings": 7,
+        "targets_mutated": 4,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 3037,
+        "elapsed_sec": 40.53
+      },
+      {
+        "instance_id": "instance_gravitational__teleport-2b15263e49da5625922581569834eec4838a9257-vee9b09fb20c43af7e520f57e9239bbcf46b7113d",
+        "repo": "gravitational/teleport",
+        "language": "go",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_gravitational__teleport-2b15263e49da5625922581569834eec4838a9257-vee9b09fb20c43af7e520f57e9239bbcf46b7113d",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 4,
+        "warnings": 1,
+        "targets_mutated": 4,
+        "mutants_total": 2,
+        "mutants_killed": 1,
+        "mutants_survived": 1,
+        "mutation_score_pct": 50.0,
+        "impact_runs": 0,
+        "timing_ms": 89683,
+        "elapsed_sec": 219.64
+      },
+      {
+        "instance_id": "instance_NodeBB__NodeBB-8168c6c40707478f71b8af60300830fe554c778c-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e",
+        "repo": "NodeBB/NodeBB",
+        "language": "js",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_NodeBB__NodeBB-8168c6c40707478f71b8af60300830fe554c778c-vf2cf3cbd463b7ad942381f1c6d077626485a1e9e",
+        "skipped": false,
+        "exit_code": 0,
+        "verdict": "pass",
+        "errors": 0,
+        "warnings": 5,
+        "targets_mutated": 0,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 0,
+        "timing_ms": 2215,
+        "elapsed_sec": 44.16
+      },
+      {
+        "instance_id": "instance_qutebrowser__qutebrowser-deeb15d6f009b3ca0c3bd503a7cef07462bd16b4-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+        "repo": "qutebrowser/qutebrowser",
+        "language": "python",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_qutebrowser__qutebrowser-deeb15d6f009b3ca0c3bd503a7cef07462bd16b4-v363c8a7e5ccdf6968fc7ab84a2053ac78036691d",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 7,
+        "warnings": 0,
+        "targets_mutated": 2,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 4739,
+        "elapsed_sec": 45.85
+      },
+      {
+        "instance_id": "instance_future-architect__vuls-5af1a227339e46c7abf3f2815e4c636a0c01098e",
+        "repo": "future-architect/vuls",
+        "language": "go",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_future-architect__vuls-5af1a227339e46c7abf3f2815e4c636a0c01098e",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 2,
+        "warnings": 3,
+        "targets_mutated": 2,
+        "mutants_total": 1,
+        "mutants_killed": 0,
+        "mutants_survived": 1,
+        "mutation_score_pct": 0.0,
+        "impact_runs": 5,
+        "timing_ms": 320725,
+        "elapsed_sec": 421.72
+      },
+      {
+        "instance_id": "instance_protonmail__webclients-e65cc5f33719e02e1c378146fb981d27bc24bdf4",
+        "repo": "protonmail/webclients",
+        "language": "js",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_protonmail__webclients-e65cc5f33719e02e1c378146fb981d27bc24bdf4",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 4,
+        "warnings": 13,
+        "targets_mutated": 4,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 0,
+        "timing_ms": 5368,
+        "elapsed_sec": 179.04
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-6e889f4a733c9f8ce9a9bd2ec6a934413adcedb9-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+        "repo": "internetarchive/openlibrary",
+        "language": "python",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_internetarchive__openlibrary-6e889f4a733c9f8ce9a9bd2ec6a934413adcedb9-ve8c8d62a2b60610a3c4631f5f23ed866bada9818",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 4,
+        "warnings": 16,
+        "targets_mutated": 4,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 2287,
+        "elapsed_sec": 56.38
+      },
+      {
+        "instance_id": "instance_flipt-io__flipt-e2bd19dafa7166c96b082fb2a59eb54b4be0d778",
+        "repo": "flipt-io/flipt",
+        "language": "go",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_flipt-io__flipt-e2bd19dafa7166c96b082fb2a59eb54b4be0d778",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 8,
+        "warnings": 14,
+        "targets_mutated": 3,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 1381,
+        "elapsed_sec": 92.39
+      },
+      {
+        "instance_id": "instance_protonmail__webclients-5f0745dd6993bb1430a951c62a49807c6635cd77",
+        "repo": "protonmail/webclients",
+        "language": "js",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_protonmail__webclients-5f0745dd6993bb1430a951c62a49807c6635cd77",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 4,
+        "warnings": 2,
+        "targets_mutated": 4,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 0,
+        "timing_ms": 6297,
+        "elapsed_sec": 283.83
+      },
+      {
+        "instance_id": "instance_ansible__ansible-e9e6001263f51103e96e58ad382660df0f3d0e39-v30a923fb5c164d6cd18280c02422f75e611e8fb2",
+        "repo": "ansible/ansible",
+        "language": "python",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_ansible__ansible-e9e6001263f51103e96e58ad382660df0f3d0e39-v30a923fb5c164d6cd18280c02422f75e611e8fb2",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 1,
+        "warnings": 4,
+        "targets_mutated": 1,
+        "mutants_total": 4,
+        "mutants_killed": 3,
+        "mutants_survived": 1,
+        "mutation_score_pct": 75.0,
+        "impact_runs": 0,
+        "timing_ms": 6089,
+        "elapsed_sec": 43.71
+      },
+      {
+        "instance_id": "instance_gravitational__teleport-65438e6e44b6ce51458d09b7bb028a2797cfb0ea-vce94f93ad1030e3136852817f2423c1b3ac37bc4",
+        "repo": "gravitational/teleport",
+        "language": "go",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_gravitational__teleport-65438e6e44b6ce51458d09b7bb028a2797cfb0ea-vce94f93ad1030e3136852817f2423c1b3ac37bc4",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 2,
+        "warnings": 7,
+        "targets_mutated": 4,
+        "mutants_total": 3,
+        "mutants_killed": 1,
+        "mutants_survived": 2,
+        "mutation_score_pct": 33.33,
+        "impact_runs": 5,
+        "timing_ms": 120538,
+        "elapsed_sec": 255.96
+      },
+      {
+        "instance_id": "instance_element-hq__element-web-66d0b318bc6fee0d17b54c1781d6ab5d5d323135-vnan",
+        "repo": "element-hq/element-web",
+        "language": "js",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_element-hq__element-web-66d0b318bc6fee0d17b54c1781d6ab5d5d323135-vnan",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 5,
+        "warnings": 5,
+        "targets_mutated": 0,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 5225,
+        "elapsed_sec": 57.04
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-322d7a46cdc965bfabbf9500e98fde098c9d95b2-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+        "repo": "internetarchive/openlibrary",
+        "language": "python",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_internetarchive__openlibrary-322d7a46cdc965bfabbf9500e98fde098c9d95b2-v13642507b4fc1f8d234172bf8129942da2c2ca26",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 4,
+        "warnings": 15,
+        "targets_mutated": 4,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 2667,
+        "elapsed_sec": 56.94
+      },
+      {
+        "instance_id": "instance_future-architect__vuls-ef2be3d6ea4c0a13674aaab08b182eca4e2b9a17-v264a82e2f4818e30f5a25e4da53b27ba119f62b5",
+        "repo": "future-architect/vuls",
+        "language": "go",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_future-architect__vuls-ef2be3d6ea4c0a13674aaab08b182eca4e2b9a17-v264a82e2f4818e30f5a25e4da53b27ba119f62b5",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 3,
+        "warnings": 7,
+        "targets_mutated": 4,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 118771,
+        "elapsed_sec": 217.54
+      },
+      {
+        "instance_id": "instance_element-hq__element-web-5dfde12c1c1c0b6e48f17e3405468593e39d9492-vnan",
+        "repo": "element-hq/element-web",
+        "language": "js",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_element-hq__element-web-5dfde12c1c1c0b6e48f17e3405468593e39d9492-vnan",
+        "skipped": false,
+        "exit_code": 0,
+        "verdict": "pass",
+        "errors": 0,
+        "warnings": 5,
+        "targets_mutated": 0,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 0,
+        "timing_ms": 3041,
+        "elapsed_sec": 54.17
+      },
+      {
+        "instance_id": "instance_internetarchive__openlibrary-53d376b148897466bb86d5accb51912bbbe9a8ed-v08d8e8889ec945ab821fb156c04c7d2e2810debb",
+        "repo": "internetarchive/openlibrary",
+        "language": "python",
+        "image": "ghcr.io/scaleapi/swe-bench_pro-v2:instance_internetarchive__openlibrary-53d376b148897466bb86d5accb51912bbbe9a8ed-v08d8e8889ec945ab821fb156c04c7d2e2810debb",
+        "skipped": false,
+        "exit_code": 1,
+        "verdict": "fail",
+        "errors": 4,
+        "warnings": 6,
+        "targets_mutated": 4,
+        "mutants_total": 0,
+        "mutants_killed": 0,
+        "mutants_survived": 0,
+        "mutation_score_pct": null,
+        "impact_runs": 5,
+        "timing_ms": 2785,
+        "elapsed_sec": 71.91
+      }
+    ]
+  },
+  "elapsed_sec": 3127.42
+}

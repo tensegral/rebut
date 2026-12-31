@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Tensegral Logo">
+  <rect x="4" y="4" width="248" height="248" rx="20" fill="#09090B" stroke="#27272A" stroke-width="2" />
+  <g transform="translate(60, 60)">
+    <polygon points="64,0 95,0 95,32 32,95 0,95 0,32 32,32" fill="#FAFAFA" />
+    <polygon points="104,41 136,41 136,104 104,104 72,136 41,136 41,104" fill="#FAFAFA" />
+  </g>
+</svg>

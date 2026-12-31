@@ -1,0 +1,23 @@
+{
+  "version": "1.0",
+  "skills": [
+    {
+      "name": "rebut",
+      "version": "1.0.0",
+      "description": "Neutral deterministic verification kernel & Ed25519 DSSE receipt standard for AI-written code and tests.",
+      "path": "skills/rebut",
+      "entry": "SKILL.md",
+      "scripts_dir": "skills/rebut/scripts",
+      "bin_dir": "skills/rebut/bin",
+      "targets": [
+        "claude-code",
+        "openclaw",
+        "cursor",
+        "codex",
+        "windsurf"
+      ],
+      "install_command": "npx skills add tensegral/rebut",
+      "license": "MIT OR Apache-2.0"
+    }
+  ]
+}

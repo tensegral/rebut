@@ -1,0 +1,808 @@
+{
+  "suite": "suite4a_evalplus_real_ai",
+  "meta": {
+    "rebut_version": "rebut 1.0.0-rc.2",
+    "rebut_bin": "C:\\Users\\nguye\\Project\\rebut\\target\\release\\rebut.exe",
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python_version": "3.13.14",
+    "cpu_count": 12,
+    "timestamp_utc": "2026-12-25T07:30:41Z"
+  },
+  "methodology_note": "Paired control-group evaluation (Cohort A: base_pass & plus_fail vs Cohort B: base_pass & plus_pass) using EvalPlus (NeurIPS 2023) 80x hidden tests as independent external oracle. Tier-1 archives are labeled honestly as NeurIPS 2023 model-agnostic reference corpus; Tier-2 accepts late-2026 frontier solutions (Gemini Neon/Helium on Antigravity, ChatGPT Codex, Claude Code) via --custom-solutions.",
+  "artifact_sha256": {
+    "HumanEvalPlus.jsonl.gz": "272720b90ac375502c8ed23cd791c2a93dfb22a911641a494da74a426c09f101",
+    "MbppPlus.jsonl.gz": "af43697e8791c4c149bdfd6b489d8b5412507551ac20e28a439f650b8225db63",
+    "gpt-4-1106-preview_temp_0.0.zip": "4e060bf3473b09b763567e042c693fd99d4922d9602124dcb70ab184bcbb252d",
+    "deepseek-coder-33b-instruct_temp_0.zip": "4e99d8ceff14d0ce88048606e7ff8e453a0732fb6e224b422569193d14066ce2",
+    "code-llama-34b_temp_0.zip": "e3be3bbd8aeff29ed2e96de30abaf6d8cff7353d0bb2ee6c81f7214276a6e336",
+    "gpt-3.5-turbo_temp_0.0.zip": "44c228692d438ffe788cee12a997d711d1e87ea4a904c2149fea9cb2f9f1f7cf"
+  },
+  "part_4a1_paired_control_study": {
+    "aggregate_cohort_a_false_positive": {
+      "count": 100,
+      "mean_line_coverage_pct": 96.95,
+      "refused_titanium_count": 33,
+      "refused_titanium_pct": 33.0,
+      "mean_mutation_score_pct": 90.28,
+      "total_surviving_mutants": 57,
+      "wall_ms": {
+        "count": 100,
+        "min_ms": 2857.91,
+        "p50_ms": 4702.85,
+        "p95_ms": 34674.6,
+        "p99_ms": 43305.83,
+        "max_ms": 53422.25,
+        "mean_ms": 7918.43
+      }
+    },
+    "aggregate_cohort_b_control_correct": {
+      "count": 100,
+      "mean_line_coverage_pct": 97.82,
+      "refused_titanium_count": 30,
+      "refused_titanium_pct": 30.0,
+      "mean_mutation_score_pct": 89.04,
+      "total_surviving_mutants": 57,
+      "wall_ms": {
+        "count": 100,
+        "min_ms": 1406.37,
+        "p50_ms": 4604.02,
+        "p95_ms": 6480.37,
+        "p99_ms": 24686.43,
+        "max_ms": 25000.37,
+        "mean_ms": 5439.15
+      }
+    },
+    "by_model": {
+      "gpt-4-1106-preview": {
+        "tier": "tier1_neurips2023_reference",
+        "total_solutions_scanned": 399,
+        "total_fp_discovered": 50,
+        "total_correct_discovered": 256,
+        "cohort_a_false_positive": {
+          "count": 25,
+          "mean_line_coverage_pct": 95.13,
+          "refused_titanium_count": 12,
+          "refused_titanium_pct": 48.0,
+          "mean_mutation_score_pct": 86.0,
+          "total_surviving_mutants": 21,
+          "wall_ms": {
+            "count": 25,
+            "min_ms": 2894.54,
+            "p50_ms": 4654.46,
+            "p95_ms": 6832.32,
+            "p99_ms": 42241.34,
+            "max_ms": 53422.25,
+            "mean_ms": 7157.82
+          }
+        },
+        "cohort_b_control_correct": {
+          "count": 25,
+          "mean_line_coverage_pct": 97.87,
+          "refused_titanium_count": 6,
+          "refused_titanium_pct": 24.0,
+          "mean_mutation_score_pct": 90.2,
+          "total_surviving_mutants": 13,
+          "wall_ms": {
+            "count": 25,
+            "min_ms": 4373.25,
+            "p50_ms": 4522.21,
+            "p95_ms": 6461.8,
+            "p99_ms": 6598.67,
+            "max_ms": 6634.27,
+            "mean_ms": 5010.93
+          }
+        }
+      },
+      "deepseek-coder-33b": {
+        "tier": "tier1_neurips2023_reference",
+        "total_solutions_scanned": 399,
+        "total_fp_discovered": 41,
+        "total_correct_discovered": 248,
+        "cohort_a_false_positive": {
+          "count": 25,
+          "mean_line_coverage_pct": 99.43,
+          "refused_titanium_count": 5,
+          "refused_titanium_pct": 20.0,
+          "mean_mutation_score_pct": 95.65,
+          "total_surviving_mutants": 5,
+          "wall_ms": {
+            "count": 25,
+            "min_ms": 2857.91,
+            "p50_ms": 4633.6,
+            "p95_ms": 32477.43,
+            "p99_ms": 41115.81,
+            "max_ms": 43097.8,
+            "mean_ms": 8258.27
+          }
+        },
+        "cohort_b_control_correct": {
+          "count": 25,
+          "mean_line_coverage_pct": 96.17,
+          "refused_titanium_count": 8,
+          "refused_titanium_pct": 32.0,
+          "mean_mutation_score_pct": 87.24,
+          "total_surviving_mutants": 17,
+          "wall_ms": {
+            "count": 25,
+            "min_ms": 4348.44,
+            "p50_ms": 4673.5,
+            "p95_ms": 6448.1,
+            "p99_ms": 6488.37,
+            "max_ms": 6498.4,
+            "mean_ms": 5260.57
+          }
+        }
+      },
+      "code-llama-34b": {
+        "tier": "tier1_neurips2023_reference",
+        "total_solutions_scanned": 399,
+        "total_fp_discovered": 48,
+        "total_correct_discovered": 183,
+        "cohort_a_false_positive": {
+          "count": 25,
+          "mean_line_coverage_pct": 96.69,
+          "refused_titanium_count": 7,
+          "refused_titanium_pct": 28.0,
+          "mean_mutation_score_pct": 87.5,
+          "total_surviving_mutants": 18,
+          "wall_ms": {
+            "count": 25,
+            "min_ms": 2943.3,
+            "p50_ms": 6224.21,
+            "p95_ms": 39444.99,
+            "p99_ms": 43187.43,
+            "max_ms": 43203.64,
+            "mean_ms": 9836.13
+          }
+        },
+        "cohort_b_control_correct": {
+          "count": 25,
+          "mean_line_coverage_pct": 97.92,
+          "refused_titanium_count": 10,
+          "refused_titanium_pct": 40.0,
+          "mean_mutation_score_pct": 83.76,
+          "total_surviving_mutants": 20,
+          "wall_ms": {
+            "count": 25,
+            "min_ms": 4393.11,
+            "p50_ms": 4579.05,
+            "p95_ms": 6357.03,
+            "p99_ms": 20293.44,
+            "max_ms": 24683.26,
+            "mean_ms": 5684.94
+          }
+        }
+      },
+      "gpt-3.5-turbo": {
+        "tier": "tier1_neurips2023_reference",
+        "total_solutions_scanned": 399,
+        "total_fp_discovered": 47,
+        "total_correct_discovered": 259,
+        "cohort_a_false_positive": {
+          "count": 25,
+          "mean_line_coverage_pct": 96.57,
+          "refused_titanium_count": 9,
+          "refused_titanium_pct": 36.0,
+          "mean_mutation_score_pct": 92.36,
+          "total_surviving_mutants": 13,
+          "wall_ms": {
+            "count": 25,
+            "min_ms": 2893.87,
+            "p50_ms": 6172.42,
+            "p95_ms": 6645.16,
+            "p99_ms": 27948.22,
+            "max_ms": 34665.92,
+            "mean_ms": 6421.5
+          }
+        },
+        "cohort_b_control_correct": {
+          "count": 25,
+          "mean_line_coverage_pct": 99.33,
+          "refused_titanium_count": 6,
+          "refused_titanium_pct": 24.0,
+          "mean_mutation_score_pct": 95.77,
+          "total_surviving_mutants": 7,
+          "wall_ms": {
+            "count": 25,
+            "min_ms": 1406.37,
+            "p50_ms": 4712.81,
+            "p95_ms": 6477.01,
+            "p99_ms": 20555.5,
+            "max_ms": 25000.37,
+            "mean_ms": 5800.16
+          }
+        }
+      }
+    },
+    "elapsed_sec": 2393.07
+  },
+  "part_4a2_base_vs_plus_adequacy": {
+    "summary": {
+      "tasks_evaluated": 57,
+      "total_evalplus_catalog_tasks": 542,
+      "base_mean_mutation_score_pct": 95.75,
+      "plus_mean_mutation_score_pct": 98.36,
+      "mutation_score_lift_pct": 2.6,
+      "base_titanium_count": 48,
+      "plus_titanium_count": 49,
+      "base_titanium_pct": 84.21,
+      "plus_titanium_pct": 85.96,
+      "base_surviving_mutants": 16,
+      "plus_surviving_mutants": 7,
+      "elapsed_sec": 701.03
+    },
+    "tasks": [
+      {
+        "task_id": "Mbpp/238",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/89",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/277",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/780",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/52",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/564",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/233",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/30",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/805",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/94",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/127",
+        "dataset": "HumanEval+",
+        "base_grade": "SILVER",
+        "plus_grade": "SILVER",
+        "base_score": 0.63,
+        "plus_score": 0.88,
+        "base_survived": 3,
+        "plus_survived": 1
+      },
+      {
+        "task_id": "Mbpp/596",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/99",
+        "dataset": "HumanEval+",
+        "base_grade": "SILVER",
+        "plus_grade": "SILVER",
+        "base_score": 0.88,
+        "plus_score": 0.88,
+        "base_survived": 1,
+        "plus_survived": 1
+      },
+      {
+        "task_id": "HumanEval/93",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/392",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/116",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/735",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/101",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/622",
+        "dataset": "MBPP+",
+        "base_grade": "SILVER",
+        "plus_grade": "SILVER",
+        "base_score": 0.63,
+        "plus_score": 0.88,
+        "base_survived": 3,
+        "plus_survived": 1
+      },
+      {
+        "task_id": "Mbpp/741",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/786",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/94",
+        "dataset": "HumanEval+",
+        "base_grade": "SILVER",
+        "plus_grade": "SILVER",
+        "base_score": 0.88,
+        "plus_score": 0.88,
+        "base_survived": 1,
+        "plus_survived": 1
+      },
+      {
+        "task_id": "Mbpp/733",
+        "dataset": "MBPP+",
+        "base_grade": "SILVER",
+        "plus_grade": "SILVER",
+        "base_score": 0.63,
+        "plus_score": 0.88,
+        "base_survived": 3,
+        "plus_survived": 1
+      },
+      {
+        "task_id": "Mbpp/227",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/284",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/132",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/1",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/809",
+        "dataset": "MBPP+",
+        "base_grade": "SILVER",
+        "plus_grade": "TITANIUM",
+        "base_score": 0.5,
+        "plus_score": 1.0,
+        "base_survived": 1,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/137",
+        "dataset": "HumanEval+",
+        "base_grade": "SILVER",
+        "plus_grade": "SILVER",
+        "base_score": 0.75,
+        "plus_score": 0.88,
+        "base_survived": 2,
+        "plus_survived": 1
+      },
+      {
+        "task_id": "Mbpp/62",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/754",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/98",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/66",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/144",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/22",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/96",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/16",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/745",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/26",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/454",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/57",
+        "dataset": "HumanEval+",
+        "base_grade": "SILVER",
+        "plus_grade": "TITANIUM",
+        "base_score": 0.88,
+        "plus_score": 1.0,
+        "base_survived": 1,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/11",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/265",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/42",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/100",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/404",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "FAILED",
+        "base_score": 1.0,
+        "plus_score": null,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/790",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/156",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/108",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/68",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/222",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/9",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/608",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "HumanEval/5",
+        "dataset": "HumanEval+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/429",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/170",
+        "dataset": "MBPP+",
+        "base_grade": "TITANIUM",
+        "plus_grade": "TITANIUM",
+        "base_score": 1.0,
+        "plus_score": 1.0,
+        "base_survived": 0,
+        "plus_survived": 0
+      },
+      {
+        "task_id": "Mbpp/472",
+        "dataset": "MBPP+",
+        "base_grade": "SILVER",
+        "plus_grade": "SILVER",
+        "base_score": 0.8,
+        "plus_score": 0.8,
+        "base_survived": 1,
+        "plus_survived": 1
+      }
+    ]
+  }
+}

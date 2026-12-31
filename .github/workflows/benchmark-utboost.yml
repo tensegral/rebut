@@ -1,0 +1,71 @@
+name: Benchmark Pillar B (Test B2-docker — UTBoost Docker)
+
+on:
+  workflow_dispatch:
+    inputs:
+      count:
+        description: "Number of SWE-bench-Verified-UTBoost instances to evaluate"
+        required: false
+        default: "26"
+      seed:
+        description: "Deterministic PRNG seed"
+        required: false
+        default: "42"
+      max_mutants:
+        description: "Max viable AST mutants per target"
+        required: false
+        default: "6"
+      jobs:
+        description: "Parallel sandbox workers inside container"
+        required: false
+        default: "4"
+      include_frontier_2026:
+        description: "Evaluate official 2026 Frontier S3 patches (Claude 4.6 Opus, GPT-5.2 Codex, Gemini 3 Pro High)"
+        required: false
+        type: boolean
+        default: true
+
+jobs:
+  utboost-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Free Disk Space on ubuntu-latest (~25-30 GB for SWE-bench images)
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          docker system prune -af || true
+          df -h
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust musl target & build static Linux rebut binary
+        run: |
+          sudo apt-get update -y && sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Run Pillar B Test B2-docker (UTBoost + Official 2026 Frontier S3 Patches)
+        run: |
+          # Remove any stale checked-in receipt so if: always() can never silently upload old results
+          rm -f benchmarks/results/pillar_b_utboost_docker.json
+          EXTRA_ARGS=""
+          if [ "${{ github.event.inputs.include_frontier_2026 }}" = "false" ]; then
+            EXTRA_ARGS="--skip-frontier-2026"
+          fi
+          python3 benchmarks/pillar_b_utboost_docker.py \
+            --count "${{ github.event.inputs.count }}" \
+            --seed "${{ github.event.inputs.seed }}" \
+            --max-mutants "${{ github.event.inputs.max_mutants }}" \
+            --jobs "${{ github.event.inputs.jobs }}" \
+            --rebut-linux-bin target/x86_64-unknown-linux-musl/release/rebut \
+            --out benchmarks/results/pillar_b_utboost_docker.json \
+            $EXTRA_ARGS
+
+      - name: Upload Pillar B UTBoost Docker Receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pillar-b-utboost-docker-receipt
+          path: benchmarks/results/pillar_b_utboost_docker.json
+          if-no-files-found: warn

@@ -1,0 +1,18 @@
+{
+  "name": "rebut",
+  "displayName": "Rebut",
+  "version": "1.0.0",
+  "description": "Rebut AI-written tests before production does.",
+  "author": {
+    "name": "Tensegral",
+    "url": "https://github.com/tensegral"
+  },
+  "homepage": "https://github.com/tensegral/rebut",
+  "repository": "https://github.com/tensegral/rebut",
+  "logo": "docs/assets/rebut-logo.svg",
+  "suggestedPrompts": [
+    "Run Rebut PR gate against main and explain any findings",
+    "Verify my changed functions with Rebut mutation testing",
+    "Certify this RLVR task or generate a signed Ed25519 DSSE verification receipt with Rebut"
+  ]
+}

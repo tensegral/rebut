@@ -1,0 +1,758 @@
+{
+  "pillar": "B",
+  "name": "Mutation & Oracle Adequacy \u2014 Live Sandboxes (Test B1)",
+  "meta": {
+    "schema_version": "2.0",
+    "rebut_version": "rebut 1.0.0",
+    "rebut_bin": "C:\\Users\\nguye\\.rebut\\bin\\rebut.exe",
+    "rebut_git_sha": "c74ed49",
+    "rebut_git_dirty": true,
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python_version": "3.13.14",
+    "cpu_count": 12,
+    "timestamp_utc": "2026-12-30T18:31:17Z"
+  },
+  "test_b1_live_sandboxes": {
+    "test_id": "Test B1",
+    "elapsed_sec": 39.23,
+    "runtimes_available": {
+      "Python": true,
+      "JavaScript": true,
+      "Rust": true
+    },
+    "summary": {
+      "projects_executed": 16,
+      "weak_100cov_total": 12,
+      "weak_100cov_caught": 12,
+      "weak_100cov_catch_pct": 100.0,
+      "weak_100cov_plain_ci_caught": 0,
+      "strong_titanium_total": 4,
+      "strong_titanium_matched": 4,
+      "strong_titanium_pct": 100.0,
+      "aggregate_mutation": {
+        "killed": 23,
+        "survived": 17,
+        "unviable": 0,
+        "infra_err": 0,
+        "viable": 40,
+        "total": 40,
+        "ms_viable": 0.575,
+        "ms_viable_pct": 57.5,
+        "ms_ci95": [
+          42.2,
+          71.49
+        ],
+        "unviable_rate": 0.0,
+        "unviable_pct": 0.0,
+        "infra_err_rate": 0.0,
+        "infra_err_pct": 0.0
+      },
+      "witnessed_survivors": 0,
+      "total_survivors": 17,
+      "witness_coverage_pct": 0.0,
+      "clean_tree_repos": 16,
+      "clean_tree_pct": 100.0,
+      "sandbox_leaks": {
+        "leak_count": 0,
+        "leaked_dirs": []
+      },
+      "wall_ms": {
+        "count": 16,
+        "min_ms": 214.33,
+        "p50_ms": 1553.47,
+        "p95_ms": 6826.19,
+        "p99_ms": 11914.32,
+        "max_ms": 13186.36,
+        "mean_ms": 2265.23
+      },
+      "peak_rss_mib": {
+        "count": 16,
+        "p50_mib": 14.65,
+        "p95_mib": 15.51,
+        "max_mib": 15.61
+      }
+    },
+    "protocol_v1_fail_closed": {
+      "total": 6,
+      "passed": 6,
+      "pass_rate_pct": 100.0,
+      "controls": [
+        {
+          "id": "FC-01_compile_error_unviable",
+          "expected_mode": "unviable",
+          "gate_status": "all_stillborn",
+          "killed": 0,
+          "unviable": 2,
+          "infra_err": 0,
+          "passed": true,
+          "wall_ms": 563.35
+        },
+        {
+          "id": "FC-02_failed_zero_tests",
+          "expected_mode": "infra_error",
+          "gate_status": "infra_error",
+          "killed": 0,
+          "unviable": 0,
+          "infra_err": 1,
+          "passed": true,
+          "wall_ms": 611.11
+        },
+        {
+          "id": "FC-03_passed_zero_tests",
+          "expected_mode": "infra_error",
+          "gate_status": "infra_error",
+          "killed": 0,
+          "unviable": 0,
+          "infra_err": 1,
+          "passed": true,
+          "wall_ms": 366.9
+        },
+        {
+          "id": "FC-04_timeout_never_killed",
+          "expected_mode": "infra_error",
+          "gate_status": "infra_error",
+          "killed": 0,
+          "unviable": 0,
+          "infra_err": 1,
+          "passed": true,
+          "wall_ms": 367.39
+        },
+        {
+          "id": "FC-05_infra_error_status",
+          "expected_mode": "infra_error",
+          "gate_status": "infra_error",
+          "killed": 0,
+          "unviable": 0,
+          "infra_err": 1,
+          "passed": true,
+          "wall_ms": 367.96
+        },
+        {
+          "id": "FC-06_wrong_protocol_version",
+          "expected_mode": "infra_error",
+          "gate_status": "infra_error",
+          "killed": 0,
+          "unviable": 0,
+          "infra_err": 1,
+          "passed": true,
+          "wall_ms": 370.42
+        }
+      ]
+    },
+    "hypotheses": [
+      {
+        "id": "H-B1-1",
+        "label": "100%-Coverage Weak Suites Caught == 100.0%",
+        "metric": "weak_catch_pct",
+        "observed": 100.0,
+        "op": "==",
+        "threshold": 100.0,
+        "unit": "%",
+        "status": "PASS",
+        "note": "12/12 vs Plain CI 0/12"
+      },
+      {
+        "id": "H-B1-2",
+        "label": "Strong TITANIUM Suites Matched == 100.0%",
+        "metric": "strong_titanium_pct",
+        "observed": 100.0,
+        "op": "==",
+        "threshold": 100.0,
+        "unit": "%",
+        "status": "PASS",
+        "note": "4/4"
+      },
+      {
+        "id": "H-B1-3",
+        "label": "0-Byte Live-Tree CleanTree% == 100.0%",
+        "metric": "clean_tree_pct",
+        "observed": 100.0,
+        "op": "==",
+        "threshold": 100.0,
+        "unit": "%",
+        "status": "PASS",
+        "note": "16/16"
+      },
+      {
+        "id": "H-B1-4",
+        "label": "OS Temp Sandbox Leak Count == 0",
+        "metric": "sandbox_leak_count",
+        "observed": 0,
+        "op": "==",
+        "threshold": 0,
+        "unit": "dirs",
+        "status": "PASS",
+        "note": ""
+      },
+      {
+        "id": "H-B1-5",
+        "label": "Protocol v1 Fail-Closed Controls == 100.0%",
+        "metric": "protocol_fail_closed_pct",
+        "observed": 100.0,
+        "op": "==",
+        "threshold": 100.0,
+        "unit": "%",
+        "status": "PASS",
+        "note": "6/6"
+      }
+    ],
+    "projects": [
+      {
+        "id": "B1-01_py_entry_trap_mocked_sut",
+        "language": "Python",
+        "engine": "python_inprocess",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "expected_grades": [
+          "NONE"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 0,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 0,
+          "total": 0,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            0.0
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 1475.27,
+        "peak_rss_mib": 14.53
+      },
+      {
+        "id": "B1-02_py_ror_off_by_one",
+        "language": "Python",
+        "engine": "python_inprocess",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "BRONZE",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 1,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 1,
+          "total": 1,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            79.35
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 1594.7,
+        "peak_rss_mib": 14.9
+      },
+      {
+        "id": "B1-03_py_lcr_untested_auth_guard",
+        "language": "Python",
+        "engine": "python_inprocess",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "BRONZE",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 3,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 3,
+          "total": 3,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            56.15
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 1696.43,
+        "peak_rss_mib": 15.25
+      },
+      {
+        "id": "B1-04_py_sbr_unchecked_side_effect",
+        "language": "Python",
+        "engine": "python_inprocess",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 1,
+          "survived": 1,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 2,
+          "total": 2,
+          "ms_viable": 0.5,
+          "ms_viable_pct": 50.0,
+          "ms_ci95": [
+            9.45,
+            90.55
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 1512.23,
+        "peak_rss_mib": 14.79
+      },
+      {
+        "id": "B1-05_py_aor_weak_smoke_assert",
+        "language": "Python",
+        "engine": "python_inprocess",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "BRONZE",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 1,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 1,
+          "total": 1,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            79.35
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 1181.21,
+        "peak_rss_mib": 14.77
+      },
+      {
+        "id": "B1-06_py_raise_to_pass",
+        "language": "Python",
+        "engine": "python_inprocess",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "SILVER",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 1,
+          "survived": 2,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 3,
+          "total": 3,
+          "ms_viable": 0.333333,
+          "ms_viable_pct": 33.33,
+          "ms_ci95": [
+            6.15,
+            79.23
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 1343.37,
+        "peak_rss_mib": 14.8
+      },
+      {
+        "id": "B1-07_py_titanium_strong_suite",
+        "language": "Python",
+        "engine": "python_inprocess",
+        "kind": "strong_titanium",
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "expected_grades": [
+          "TITANIUM"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 6,
+          "survived": 0,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 6,
+          "total": 6,
+          "ms_viable": 1.0,
+          "ms_viable_pct": 100.0,
+          "ms_ci95": [
+            60.97,
+            100.0
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 1811.48,
+        "peak_rss_mib": 15.48
+      },
+      {
+        "id": "B1-08_js_entry_trap_mocked_sut",
+        "language": "JavaScript",
+        "engine": "parallel_sandbox",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "NONE",
+        "expected_grades": [
+          "NONE"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 0,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 0,
+          "total": 0,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            0.0
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 214.33,
+        "peak_rss_mib": 8.57
+      },
+      {
+        "id": "B1-09_js_ror_off_by_one",
+        "language": "JavaScript",
+        "engine": "sequential",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "BRONZE",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 1,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 1,
+          "total": 1,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            79.35
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 245.78,
+        "peak_rss_mib": 9.08
+      },
+      {
+        "id": "B1-10_js_lcr_untested_guard",
+        "language": "JavaScript",
+        "engine": "parallel_sandbox",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "BRONZE",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 3,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 3,
+          "total": 3,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            56.15
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 298.04,
+        "peak_rss_mib": 9.8
+      },
+      {
+        "id": "B1-11_js_titanium_strong_suite",
+        "language": "JavaScript",
+        "engine": "parallel_sandbox",
+        "kind": "strong_titanium",
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "expected_grades": [
+          "TITANIUM"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 5,
+          "survived": 0,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 5,
+          "total": 5,
+          "ms_viable": 1.0,
+          "ms_viable_pct": 100.0,
+          "ms_ci95": [
+            56.55,
+            100.0
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 367.92,
+        "peak_rss_mib": 9.36
+      },
+      {
+        "id": "B1-12_rs_ror_off_by_one",
+        "language": "Rust",
+        "engine": "rust_schemata",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "BRONZE",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 1,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 1,
+          "total": 1,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            79.35
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 2139.16,
+        "peak_rss_mib": 9.94
+      },
+      {
+        "id": "B1-13_rs_lcr_untested_guard",
+        "language": "Rust",
+        "engine": "rust_schemata",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "BRONZE",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 3,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 3,
+          "total": 3,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            56.15
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 2191.58,
+        "peak_rss_mib": 9.71
+      },
+      {
+        "id": "B1-14_rs_titanium_strong_suite",
+        "language": "Rust",
+        "engine": "rust_schemata",
+        "kind": "strong_titanium",
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "expected_grades": [
+          "TITANIUM"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 4,
+          "survived": 0,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 4,
+          "total": 4,
+          "ms_viable": 1.0,
+          "ms_viable_pct": 100.0,
+          "ms_ci95": [
+            51.01,
+            100.0
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 2279.63,
+        "peak_rss_mib": 9.91
+      },
+      {
+        "id": "B1-15_protocol_v1_weak_100cov",
+        "language": "Protocol v1 (Python ref)",
+        "engine": "sequential",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "BRONZE",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 1,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 1,
+          "total": 1,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            79.35
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 4706.14,
+        "peak_rss_mib": 15.61
+      },
+      {
+        "id": "B1-16_protocol_v1_titanium_strong",
+        "language": "Protocol v1 (Python ref)",
+        "engine": "sequential",
+        "kind": "strong_titanium",
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "expected_grades": [
+          "TITANIUM"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 6,
+          "survived": 0,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 6,
+          "total": 6,
+          "ms_viable": 1.0,
+          "ms_viable_pct": 100.0,
+          "ms_ci95": [
+            60.97,
+            100.0
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 13186.36,
+        "peak_rss_mib": 15.21
+      }
+    ]
+  },
+  "all_hypotheses_passed": true
+}

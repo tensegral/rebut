@@ -1,0 +1,581 @@
+# SECURITY WARNING:
+# 1. NEVER enable `mutate-paths`, `trust-repo-config`, `waiver-file`, or `pr-author` under
+#    privileged triggers (`pull_request_target`, `workflow_run`, `issue_comment`) — this action
+#    fails closed (exit 2) to prevent fork RCE / secret exfiltration / waiver abuse. Always use
+#    the standard `pull_request` trigger.
+# 2. NEVER combine `receipt-out` (signing key in runner env) with `mutate-paths` on untrusted
+#    `pull_request` runs — without OS/UID container isolation, untrusted test code executes as
+#    the same runner UID and could read ancestor process env. Emit signed receipts on trusted
+#    `push` / merge-queue runs (or Layer-1 static PR gates with no PR test execution).
+
+name: "Rebut — Day-1 Zero-Config PR Gate"
+description: "Rebut AI-written tests before production does."
+author: "Tensegral"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  base:
+    description: "Base git ref or commit SHA to diff against (auto-detected for pull_request and push when omitted)."
+    required: false
+    default: ""
+  head:
+    description: "Head git ref or commit SHA to evaluate (defaults to PR head SHA or GITHUB_SHA / HEAD)."
+    required: false
+    default: ""
+  path:
+    description: "Repository working directory to inspect."
+    required: false
+    default: "."
+  mutate-paths:
+    description: "Optional comma-separated globs enabling Layer-2 AST mutation testing on changed functions (e.g. 'src/auth/**,src/billing/**')."
+    required: false
+    default: ""
+  max-targets:
+    description: "Maximum changed functions to mutate in Layer-2 mode."
+    required: false
+    default: "10"
+  max-mutants:
+    description: "Maximum viable AST mutants per function in Layer-2 mode."
+    required: false
+    default: "8"
+  mutation-budget-secs:
+    description: "Wall-clock budget in seconds for Layer-2 mutation testing."
+    required: false
+    default: "180"
+  require-tests:
+    description: "Promote NO_MATCHING_TEST_FOUND from warning to error in Layer-2 mode ('true' or 'false')."
+    required: false
+    default: "false"
+  hunk-only:
+    description: "Restrict Layer-2 mutation testing strictly to changed diff hunks matching local `rebut verify` ('true' or 'false')."
+    required: false
+    default: "true"
+  strict:
+    description: "Enforce 100%-kill blocking on every surviving mutant instead of gradual ADVISORY tiering ('true' or 'false')."
+    required: false
+    default: "false"
+  trust-repo-config:
+    description: "Explicitly trust [runners.custom], [runners.protocol.*], and [runners].sandbox_env_allowlist in rebut.toml (NEVER allowed under pull_request_target/workflow_run/issue_comment or when rebut.toml/adapter scripts changed in PR diff)."
+    required: false
+    default: "false"
+  waiver-file:
+    description: "Optional path to a Maker-Checker waivers JSON file (must be unmodified at merge-base or an external CI artifact outside the repo; NEVER allowed under pull_request_target/workflow_run/issue_comment)."
+    required: false
+    default: ""
+  pr-author:
+    description: "Optional PR author identity for Maker-Checker self-approval enforcement (auto-defaults to github.event.pull_request.user.login on pull_request when waiver-file is set and pr-author is empty)."
+    required: false
+    default: ""
+  receipt-out:
+    description: "Optional file path to emit a signed Ed25519 DSSE in-toto v1 verification receipt (requires signing key via env var in signing-key-env)."
+    required: false
+    default: ""
+  signing-key-env:
+    description: "Environment variable name holding the Ed25519 signing key (pass key via step env:, never plaintext inputs)."
+    required: false
+    default: "REBUT_SIGNING_KEY"
+  comment:
+    description: "Post or update one idempotent PR comment on pull_request events ('true' or 'false')."
+    required: false
+    default: "true"
+  annotations:
+    description: "Emit GitHub Actions ::error / ::warning workflow annotations ('true' or 'false')."
+    required: false
+    default: "true"
+  version:
+    description: "Optional explicit Rebut release version without leading 'v' (defaults to Cargo.toml [package].version)."
+    required: false
+    default: ""
+  github-token:
+    description: "GitHub token used ONLY to upsert PR comments on the target repository (never sent to tensegral/rebut binary downloads)."
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  verdict:
+    description: "Gate verdict: pass, fail, or error."
+    value: ${{ steps.gate.outputs.verdict }}
+  exit-code:
+    description: "Rebut Exit Code v1: 0 (pass), 1 (violation), or 2 (config/git/runtime error)."
+    value: ${{ steps.gate.outputs.exit-code }}
+  error-count:
+    description: "Number of error findings."
+    value: ${{ steps.gate.outputs.error-count }}
+  warning-count:
+    description: "Number of warning findings."
+    value: ${{ steps.gate.outputs.warning-count }}
+  report-path:
+    description: "Path to the generated JSON report file."
+    value: ${{ steps.gate.outputs.report-path }}
+  receipt-path:
+    description: "Path to the signed Ed25519 DSSE receipt file when receipt-out is configured."
+    value: ${{ steps.gate.outputs.receipt-path }}
+  waivers-applied-count:
+    description: "Number of Maker-Checker waivers applied in this run."
+    value: ${{ steps.gate.outputs.waivers-applied-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Download and verify Rebut binary (SHA256 fail-closed)
+      id: download
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_VERSION: ${{ inputs.version }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+
+        VERSION="$INPUT_VERSION"
+        if [ -z "$VERSION" ]; then
+          VERSION="$(awk '
+            { sub(/\r$/, "") }
+            /^\[package\]/ { in_pkg = 1; next }
+            /^\[/ { in_pkg = 0 }
+            in_pkg && /^version[[:space:]]*=/ {
+              gsub(/^[^"]*"/, "", $0)
+              gsub(/".*$/, "", $0)
+              print $0
+              exit
+            }
+          ' "${ACTION_PATH}/Cargo.toml")"
+        fi
+        VERSION="${VERSION#v}"
+        if [ -z "$VERSION" ] || [[ "$VERSION" == *$'\n'* ]] || [[ "$VERSION" == *$'\r'* ]] || ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+          echo "::error::Invalid or missing Rebut semver version: ${VERSION}"
+          exit 2
+        fi
+
+        UNAME_S="$(uname -s)"
+        UNAME_M="$(uname -m)"
+        ASSET=""
+        case "$UNAME_S" in
+          Linux*)
+            case "$UNAME_M" in
+              x86_64|amd64)
+                if [ -f /etc/alpine-release ] || (command -v ldd >/dev/null 2>&1 && ldd --version 2>&1 | grep -qi musl); then
+                  ASSET="rebut-linux-x86_64-musl"
+                else
+                  ASSET="rebut-linux-x86_64"
+                fi
+                ;;
+              aarch64|arm64)
+                ASSET="rebut-linux-aarch64"
+                ;;
+            esac
+            ;;
+          Darwin*)
+            case "$UNAME_M" in
+              arm64|aarch64) ASSET="rebut-macos-aarch64" ;;
+              x86_64|amd64) ASSET="rebut-macos-x86_64" ;;
+            esac
+            ;;
+          MINGW*|MSYS*|CYGWIN*)
+            ASSET="rebut-windows-x86_64.exe"
+            ;;
+        esac
+
+        if [ -z "$ASSET" ]; then
+          echo "::error::Unsupported platform for prebuilt Rebut binary: ${UNAME_S} / ${UNAME_M}"
+          exit 2
+        fi
+
+        DEST_DIR="${RUNNER_TEMP_DIR}/rebut-bin-${VERSION}"
+        mkdir -p "$DEST_DIR"
+        BIN_PATH="${DEST_DIR}/${ASSET}"
+        SUMS_PATH="${DEST_DIR}/SHA256SUMS.txt"
+        BASE_URL="https://github.com/tensegral/rebut/releases/download/v${VERSION}"
+
+        # IMPORTANT: Do NOT pass customer GITHUB_TOKEN to tensegral/rebut public release downloads.
+        curl -fsSL --retry 3 --retry-delay 2 -o "$SUMS_PATH" "${BASE_URL}/SHA256SUMS.txt"
+        EXPECTED_SHA="$(awk -v asset="$ASSET" '
+          {
+            sub(/\r$/, "")
+            fname = $2
+            sub(/^\*/, "", fname)
+            if (fname == asset) {
+              h = tolower($1)
+              sub(/^\\/, "", h)
+              print h
+              exit
+            }
+          }
+        ' "$SUMS_PATH")"
+        if [ -z "$EXPECTED_SHA" ] || ! printf '%s' "$EXPECTED_SHA" | grep -Eq '^[0-9a-f]{64}$'; then
+          echo "::error::SHA256SUMS.txt does not contain a valid 64-hex checksum for ${ASSET}"
+          exit 2
+        fi
+
+        curl -fsSL --retry 3 --retry-delay 2 -o "$BIN_PATH" "${BASE_URL}/${ASSET}"
+
+        if command -v sha256sum >/dev/null 2>&1; then
+          ACTUAL_SHA="$(cd "$DEST_DIR" && sha256sum "$ASSET" | awk '{h=tolower($1); sub(/^\\/, "", h); print h}')"
+        elif command -v shasum >/dev/null 2>&1; then
+          ACTUAL_SHA="$(cd "$DEST_DIR" && shasum -a 256 "$ASSET" | awk '{h=tolower($1); sub(/^\\/, "", h); print h}')"
+        else
+          echo "::error::Neither sha256sum nor shasum is available to verify Rebut binary checksum"
+          exit 2
+        fi
+
+        if [ "$ACTUAL_SHA" != "$EXPECTED_SHA" ]; then
+          rm -f "$BIN_PATH"
+          echo "::error::SHA256 checksum mismatch for ${ASSET} (expected ${EXPECTED_SHA}, got ${ACTUAL_SHA})"
+          exit 2
+        fi
+
+        chmod +x "$BIN_PATH"
+        echo "bin-path=${BIN_PATH}" >> "$GITHUB_OUTPUT"
+
+    - name: Run Rebut PR Gate
+      id: gate
+      shell: bash
+      env:
+        REBUT_BIN: ${{ steps.download.outputs.bin-path }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_HEAD: ${{ inputs.head }}
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_MUTATE_PATHS: ${{ inputs.mutate-paths }}
+        INPUT_MAX_TARGETS: ${{ inputs.max-targets }}
+        INPUT_MAX_MUTANTS: ${{ inputs.max-mutants }}
+        INPUT_BUDGET_SECS: ${{ inputs.mutation-budget-secs }}
+        INPUT_REQUIRE_TESTS: ${{ inputs.require-tests }}
+        INPUT_HUNK_ONLY: ${{ inputs.hunk-only }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_TRUST_REPO_CONFIG: ${{ inputs.trust-repo-config }}
+        INPUT_WAIVER_FILE: ${{ inputs.waiver-file }}
+        INPUT_PR_AUTHOR: ${{ inputs.pr-author }}
+        INPUT_RECEIPT_OUT: ${{ inputs.receipt-out }}
+        INPUT_SIGNING_KEY_ENV: ${{ inputs.signing-key-env }}
+        INPUT_ANNOTATIONS: ${{ inputs.annotations }}
+        EVENT_NAME: ${{ github.event_name }}
+        PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        PR_AUTHOR_LOGIN: ${{ github.event.pull_request.user.login }}
+        PUSH_BEFORE_SHA: ${{ github.event.before }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        CURRENT_SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+
+        EVENT_NORM="$(printf '%s' "$EVENT_NAME" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        MUTATE_TRIM="$(printf '%s' "$INPUT_MUTATE_PATHS" | tr -d '[:space:]')"
+        TRUST_NORM="$(printf '%s' "$INPUT_TRUST_REPO_CONFIG" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        ENV_TRUST_NORM="$(printf '%s' "${REBUT_TRUST_REPO_CONFIG:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        STRICT_NORM="$(printf '%s' "$INPUT_STRICT" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        HUNK_ONLY_NORM="$(printf '%s' "$INPUT_HUNK_ONLY" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        REQ_TESTS_NORM="$(printf '%s' "$INPUT_REQUIRE_TESTS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        ANN_NORM="$(printf '%s' "$INPUT_ANNOTATIONS" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+        RECEIPT_OUT_TRIM="$(printf '%s' "$INPUT_RECEIPT_OUT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        WAIVER_FILE_TRIM="$(printf '%s' "$INPUT_WAIVER_FILE" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        PR_AUTHOR_TRIM="$(printf '%s' "$INPUT_PR_AUTHOR" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+        for num_in in "$INPUT_MAX_TARGETS" "$INPUT_MAX_MUTANTS" "$INPUT_BUDGET_SECS"; do
+          if [[ "$num_in" == *$'\n'* ]] || [[ "$num_in" == *$'\r'* ]] || ! [[ "$num_in" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid numeric action input: ${num_in}"
+            exit 2
+          fi
+        done
+
+        for raw_in in "$INPUT_BASE" "$INPUT_HEAD" "$INPUT_PATH" "$INPUT_MUTATE_PATHS" "$INPUT_WAIVER_FILE" "$INPUT_PR_AUTHOR" "$INPUT_RECEIPT_OUT"; do
+          if [[ "$raw_in" == *$'\n'* ]] || [[ "$raw_in" == *$'\r'* ]]; then
+            echo "::error::Action input contains forbidden newline characters."
+            exit 2
+          fi
+        done
+
+        # Fail closed on non-empty whitespace-only waiver-file or pr-author (prevent silent fallback)
+        if [ -n "$INPUT_WAIVER_FILE" ] && [ -z "$WAIVER_FILE_TRIM" ]; then
+          echo "::error::Invalid whitespace-only waiver-file input (fail-closed)."
+          exit 2
+        fi
+        if [ -n "$INPUT_PR_AUTHOR" ] && [ -z "$PR_AUTHOR_TRIM" ]; then
+          echo "::error::Invalid whitespace-only pr-author input (fail-closed)."
+          exit 2
+        fi
+
+        # Fail-closed PwnedRabbit / privileged fork exfiltration & waiver abuse defense
+        if [ "$EVENT_NORM" = "pull_request_target" ] || [ "$EVENT_NORM" = "workflow_run" ] || [ "$EVENT_NORM" = "issue_comment" ]; then
+          if [ -n "$MUTATE_TRIM" ] \
+            || [ -n "$WAIVER_FILE_TRIM" ] \
+            || [ -n "$PR_AUTHOR_TRIM" ] \
+            || [ "$TRUST_NORM" = "true" ] || [ "$TRUST_NORM" = "1" ] || [ "$TRUST_NORM" = "yes" ] \
+            || [ "$ENV_TRUST_NORM" = "true" ] || [ "$ENV_TRUST_NORM" = "1" ] || [ "$ENV_TRUST_NORM" = "yes" ]; then
+            echo "::error::REBUT SECURITY BLOCK: Refusing Layer-2 mutation, trusted repo config, or waivers under privileged trigger '${EVENT_NORM}' (fork RCE / secret exfiltration / waiver abuse risk). Switch trigger to pull_request or clear mutate-paths, trust-repo-config, waiver-file, and pr-author."
+            exit 2
+          fi
+          unset REBUT_TRUST_REPO_CONFIG || true
+        fi
+
+        IS_PR_EVENT=0
+        if [ "$EVENT_NORM" = "pull_request" ] || [ "$EVENT_NORM" = "pull_request_review" ] || [ "$EVENT_NORM" = "pull_request_review_comment" ]; then
+          IS_PR_EVENT=1
+        fi
+
+        EFFECTIVE_PR_AUTHOR="$PR_AUTHOR_TRIM"
+        if [ -n "$WAIVER_FILE_TRIM" ] && [ -z "$EFFECTIVE_PR_AUTHOR" ] && [ "$IS_PR_EVENT" -eq 1 ]; then
+          EFFECTIVE_PR_AUTHOR="$(printf '%s' "$PR_AUTHOR_LOGIN" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        fi
+        if [[ "$EFFECTIVE_PR_AUTHOR" == *$'\n'* ]] || [[ "$EFFECTIVE_PR_AUTHOR" == *$'\r'* ]]; then
+          echo "::error::Invalid resolved pr-author value containing newline characters."
+          exit 2
+        fi
+
+        # Fail-closed same-UID signing-key isolation defense: never mix untrusted PR test execution
+        # (`mutate-paths`) with signing keys (`receipt-out`) inside the same PR runner UID.
+        if [ -n "$RECEIPT_OUT_TRIM" ] && [ -n "$MUTATE_TRIM" ] && [ "$IS_PR_EVENT" -eq 1 ]; then
+          echo "::error::REBUT SECURITY BLOCK: Refusing to combine 'receipt-out' with 'mutate-paths' on untrusted '${EVENT_NORM}' runs (same-UID runner env exposure & empty fork secrets). Run signed Layer-2 receipts on trusted 'push' / 'merge_group' workflows or inside an isolated container."
+          exit 2
+        fi
+
+        if [ -n "$RECEIPT_OUT_TRIM" ]; then
+          if [[ "$INPUT_SIGNING_KEY_ENV" == *$'\n'* ]] || [[ "$INPUT_SIGNING_KEY_ENV" == *$'\r'* ]] || ! [[ "$INPUT_SIGNING_KEY_ENV" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            echo "::error::Invalid signing-key-env variable name: ${INPUT_SIGNING_KEY_ENV}"
+            exit 2
+          fi
+        fi
+
+        BASE_REF="$(printf '%s' "$INPUT_BASE" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        HEAD_REF="$(printf '%s' "$INPUT_HEAD" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+        PATH_TRIM="$(printf '%s' "$INPUT_PATH" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+        if [ -z "$BASE_REF" ]; then
+          if [ "$IS_PR_EVENT" -eq 1 ] || [ "$EVENT_NORM" = "pull_request_target" ]; then
+            BASE_REF="$PR_BASE_SHA"
+          elif [ "$EVENT_NORM" = "push" ] && [ -n "$PUSH_BEFORE_SHA" ] && [ "$PUSH_BEFORE_SHA" != "0000000000000000000000000000000000000000" ]; then
+            BASE_REF="$PUSH_BEFORE_SHA"
+          elif [ -n "$DEFAULT_BRANCH" ]; then
+            BASE_REF="$DEFAULT_BRANCH"
+          else
+            BASE_REF="main"
+          fi
+        fi
+
+        if [ -z "$HEAD_REF" ]; then
+          if [ "$IS_PR_EVENT" -eq 1 ] || [ "$EVENT_NORM" = "pull_request_target" ]; then
+            HEAD_REF="${PR_HEAD_SHA:-HEAD}"
+          elif [ -n "$CURRENT_SHA" ]; then
+            HEAD_REF="$CURRENT_SHA"
+          else
+            HEAD_REF="HEAD"
+          fi
+        fi
+
+        # Reject leading '-' option-injection values across path/ref/identity arguments
+        for opt_val in "$BASE_REF" "$HEAD_REF" "$PATH_TRIM" "$WAIVER_FILE_TRIM" "$RECEIPT_OUT_TRIM" "$EFFECTIVE_PR_AUTHOR"; do
+          if [[ "$opt_val" == -* ]]; then
+            echo "::error::Action argument cannot start with '-': ${opt_val}"
+            exit 2
+          fi
+        done
+
+        REPORT_JSON="${RUNNER_TEMP_DIR}/rebut-pr-gate-report.json"
+        REPORT_MD="${RUNNER_TEMP_DIR}/rebut-pr-gate-summary.md"
+        rm -f "$REPORT_JSON" "$REPORT_MD"
+
+        ARGS=(
+          pr-gate
+          "--base=${BASE_REF}"
+          "--head=${HEAD_REF}"
+          "--path=${PATH_TRIM}"
+          "--max-targets=${INPUT_MAX_TARGETS}"
+          "--max-mutants=${INPUT_MAX_MUTANTS}"
+          "--mutation-budget-secs=${INPUT_BUDGET_SECS}"
+          "--out-json=${REPORT_JSON}"
+          "--out-markdown=${REPORT_MD}"
+          --json
+        )
+        if [ -n "$MUTATE_TRIM" ]; then
+          ARGS+=("--mutate-paths=${INPUT_MUTATE_PATHS}")
+        fi
+        if [ "$REQ_TESTS_NORM" = "true" ] || [ "$REQ_TESTS_NORM" = "1" ] || [ "$REQ_TESTS_NORM" = "yes" ]; then
+          ARGS+=(--require-tests)
+        fi
+        if [ "$HUNK_ONLY_NORM" = "true" ] || [ "$HUNK_ONLY_NORM" = "1" ] || [ "$HUNK_ONLY_NORM" = "yes" ]; then
+          ARGS+=(--hunk-only)
+        fi
+        if [ "$STRICT_NORM" = "true" ] || [ "$STRICT_NORM" = "1" ] || [ "$STRICT_NORM" = "yes" ]; then
+          ARGS+=(--strict)
+        fi
+        if [ "$TRUST_NORM" = "true" ] || [ "$TRUST_NORM" = "1" ] || [ "$TRUST_NORM" = "yes" ]; then
+          ARGS+=(--trust-repo-config)
+        fi
+        if [ "$ANN_NORM" = "true" ] || [ "$ANN_NORM" = "1" ] || [ "$ANN_NORM" = "yes" ]; then
+          ARGS+=(--github-annotations)
+        fi
+        if [ -n "$WAIVER_FILE_TRIM" ]; then
+          ARGS+=("--waiver-file=${WAIVER_FILE_TRIM}")
+        fi
+        if [ -n "$EFFECTIVE_PR_AUTHOR" ]; then
+          ARGS+=("--pr-author=${EFFECTIVE_PR_AUTHOR}")
+        fi
+        if [ -n "$RECEIPT_OUT_TRIM" ]; then
+          ARGS+=("--receipt-out=${RECEIPT_OUT_TRIM}" "--signing-key-env=${INPUT_SIGNING_KEY_ENV}")
+        fi
+
+        GATE_RC=0
+        "$REBUT_BIN" "${ARGS[@]}" || GATE_RC=$?
+
+        if [ -f "$REPORT_MD" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat "$REPORT_MD" >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+        VERDICT="error"
+        ERR_COUNT="0"
+        WARN_COUNT="0"
+        WAIVERS_APPLIED_COUNT="0"
+        if [ -f "$REPORT_JSON" ]; then
+          if command -v jq >/dev/null 2>&1; then
+            VERDICT="$(jq -r '.verdict // "error"' "$REPORT_JSON" 2>/dev/null | tr -d '\r' || echo error)"
+            ERR_COUNT="$(jq -r '.summary.errors // 0' "$REPORT_JSON" 2>/dev/null | tr -d '\r' || echo 0)"
+            WARN_COUNT="$(jq -r '.summary.warnings // 0' "$REPORT_JSON" 2>/dev/null | tr -d '\r' || echo 0)"
+            WAIVERS_APPLIED_COUNT="$(jq -r '(.waivers_applied // []) | length' "$REPORT_JSON" 2>/dev/null | tr -d '\r' || echo 0)"
+          elif command -v python3 >/dev/null 2>&1; then
+            PARSED_LINE="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1],encoding="utf-8")); s=d.get("summary") or {}; v=(d.get("verdict") or "error") if isinstance(d.get("verdict"),str) and d.get("verdict") else "error"; print(v, s.get("errors",0), s.get("warnings",0), len(d.get("waivers_applied") or []))' "$REPORT_JSON" 2>/dev/null | tr -d '\r' || true)"
+            if [ -n "$PARSED_LINE" ]; then
+              read -r VERDICT ERR_COUNT WARN_COUNT WAIVERS_APPLIED_COUNT <<< "$PARSED_LINE"
+            fi
+          fi
+        fi
+
+        echo "verdict=${VERDICT}" >> "$GITHUB_OUTPUT"
+        echo "exit-code=${GATE_RC}" >> "$GITHUB_OUTPUT"
+        echo "error-count=${ERR_COUNT}" >> "$GITHUB_OUTPUT"
+        echo "warning-count=${WARN_COUNT}" >> "$GITHUB_OUTPUT"
+        echo "waivers-applied-count=${WAIVERS_APPLIED_COUNT}" >> "$GITHUB_OUTPUT"
+        if [ -f "$REPORT_JSON" ]; then
+          echo "report-path=${REPORT_JSON}" >> "$GITHUB_OUTPUT"
+        else
+          echo "report-path=" >> "$GITHUB_OUTPUT"
+        fi
+        if [ -n "$RECEIPT_OUT_TRIM" ] && [ -f "$RECEIPT_OUT_TRIM" ] && [ -f "$REPORT_JSON" ] && { [ "$GATE_RC" -eq 0 ] || [ "$GATE_RC" -eq 1 ]; }; then
+          echo "receipt-path=${RECEIPT_OUT_TRIM}" >> "$GITHUB_OUTPUT"
+        else
+          echo "receipt-path=" >> "$GITHUB_OUTPUT"
+        fi
+        if [ -f "$REPORT_MD" ]; then
+          echo "md-path=${REPORT_MD}" >> "$GITHUB_OUTPUT"
+        else
+          echo "md-path=" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Upsert idempotent PR comment
+      if: (inputs.comment == 'true' || inputs.comment == 'TRUE' || inputs.comment == '1' || inputs.comment == 'yes') && github.event_name == 'pull_request' && github.event.pull_request.number != ''
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_API_URL: ${{ github.api_url }}
+        GH_REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPORT_MD: ${{ steps.gate.outputs.md-path }}
+        RUNNER_TEMP_DIR: ${{ runner.temp }}
+      run: |
+        set -euo pipefail
+        if [ ! -f "$REPORT_MD" ] || [ -z "$GH_TOKEN" ]; then
+          exit 0
+        fi
+
+        MARKER="<!-- rebut-pr-gate -->"
+        RESP_FILE="${RUNNER_TEMP_DIR}/rebut-comments-list.json"
+        EXISTING_ID=""
+
+        # Paginate up to 5 pages (500 comments) and match ONLY bot-owned comments so an untrusted
+        # fork PR author cannot spoof `<!-- rebut-pr-gate -->` to hijack or DoS the PR gate comment.
+        for PAGE in 1 2 3 4 5; do
+          COMMENTS_URL="${GH_API_URL}/repos/${GH_REPO}/issues/${PR_NUMBER}/comments?per_page=100&page=${PAGE}"
+          LIST_CODE="$(curl -sS -K - -o "$RESP_FILE" -w '%{http_code}' \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "$COMMENTS_URL" <<EOF || true
+header = "Authorization: Bearer ${GH_TOKEN}"
+EOF
+          )"
+          LIST_CODE="${LIST_CODE:-000}"
+
+          if [ "$LIST_CODE" = "403" ]; then
+            echo "::notice::Rebut PR Gate: skipped PR comment (HTTP 403 — read-only fork PR token; see Job Summary and Annotations)."
+            exit 0
+          fi
+          if [ "$LIST_CODE" != "200" ]; then
+            echo "::notice::Rebut PR Gate: could not list PR comments (HTTP ${LIST_CODE}); skipping PR comment."
+            exit 0
+          fi
+
+          PAGE_COUNT="0"
+          if command -v jq >/dev/null 2>&1; then
+            PAGE_COUNT="$(jq 'length' "$RESP_FILE" 2>/dev/null | tr -d '\r' || echo 0)"
+            EXISTING_ID="$(jq -r --arg m "$MARKER" '[.[] | select(((.user.type // "") == "Bot") and ((.body // "") | contains($m)))][0].id // empty' "$RESP_FILE" 2>/dev/null | tr -d '\r' || true)"
+          elif command -v python3 >/dev/null 2>&1; then
+            COMMENT_LINE="$(python3 -c 'import json,sys; arr=json.load(open(sys.argv[1],encoding="utf-8")); m=sys.argv[2]; hits=[str(c.get("id","")) for c in arr if (c.get("user") or {}).get("type")=="Bot" and m in (c.get("body") or "")]; print(len(arr), hits[0] if hits else "")' "$RESP_FILE" "$MARKER" 2>/dev/null | tr -d '\r' || true)"
+            if [ -n "$COMMENT_LINE" ]; then
+              read -r PAGE_COUNT EXISTING_ID <<< "$COMMENT_LINE"
+            fi
+          fi
+
+          if [ -n "$EXISTING_ID" ] || [ "$PAGE_COUNT" -lt 100 ]; then
+            break
+          fi
+        done
+
+        PAYLOAD_FILE="${RUNNER_TEMP_DIR}/rebut-comment-payload.json"
+        if command -v jq >/dev/null 2>&1; then
+          jq -Rs '{ body: . }' < "$REPORT_MD" > "$PAYLOAD_FILE"
+        elif command -v python3 >/dev/null 2>&1; then
+          python3 -c 'import json,sys; open(sys.argv[2],"w",encoding="utf-8").write(json.dumps({"body": open(sys.argv[1],encoding="utf-8").read()}))' "$REPORT_MD" "$PAYLOAD_FILE"
+        else
+          echo "::notice::Rebut PR Gate: neither jq nor python3 found; skipping PR comment."
+          exit 0
+        fi
+
+        if [ -n "$EXISTING_ID" ]; then
+          POST_URL="${GH_API_URL}/repos/${GH_REPO}/issues/comments/${EXISTING_ID}"
+          METHOD="PATCH"
+        else
+          POST_URL="${GH_API_URL}/repos/${GH_REPO}/issues/${PR_NUMBER}/comments"
+          METHOD="POST"
+        fi
+
+        POST_CODE="$(curl -sS -K - -o /dev/null -w '%{http_code}' \
+          -X "$METHOD" \
+          -H "Accept: application/vnd.github+json" \
+          -H "X-GitHub-Api-Version: 2022-11-28" \
+          -H "Content-Type: application/json" \
+          --data-binary "@${PAYLOAD_FILE}" \
+          "$POST_URL" <<EOF || true
+header = "Authorization: Bearer ${GH_TOKEN}"
+EOF
+        )"
+        POST_CODE="${POST_CODE:-000}"
+
+        # If PATCH failed with 403 on a different bot's comment, fall back once to creating a fresh comment.
+        if [ "$METHOD" = "PATCH" ] && [ "$POST_CODE" = "403" ]; then
+          METHOD="POST"
+          POST_URL="${GH_API_URL}/repos/${GH_REPO}/issues/${PR_NUMBER}/comments"
+          POST_CODE="$(curl -sS -K - -o /dev/null -w '%{http_code}' \
+            -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            -H "Content-Type: application/json" \
+            --data-binary "@${PAYLOAD_FILE}" \
+            "$POST_URL" <<EOF || true
+header = "Authorization: Bearer ${GH_TOKEN}"
+EOF
+          )"
+          POST_CODE="${POST_CODE:-000}"
+        fi
+
+        if [ "$POST_CODE" = "403" ]; then
+          echo "::notice::Rebut PR Gate: skipped PR comment write (HTTP 403 — read-only fork PR token; see Job Summary and Annotations)."
+        elif [ "$POST_CODE" != "200" ] && [ "$POST_CODE" != "201" ]; then
+          echo "::notice::Rebut PR Gate: PR comment ${METHOD} returned HTTP ${POST_CODE}; see Job Summary."
+        fi
+
+    - name: Propagate Rebut PR Gate Exit Code
+      shell: bash
+      env:
+        GATE_RC: ${{ steps.gate.outputs.exit-code }}
+      run: |
+        exit "${GATE_RC:-2}"
