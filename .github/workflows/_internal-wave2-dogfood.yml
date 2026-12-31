@@ -1,0 +1,65 @@
+# TEMPORARY INTERNAL-ONLY DOGFOOD WORKFLOW (deleted prior to merging into origin/main).
+# Verifies Wave 1 Harbor Docker build/run on native Linux Docker and Wave 2 auto-waive-from-reviews
+# on live pull_request + pull_request_review events using `uses: ./`.
+
+name: Internal Wave 1-2 Dogfood
+
+on:
+  push:
+    branches: [ lab/v1.1-launch-kit ]
+  pull_request:
+    branches: [ lab/v1.1-launch-kit ]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+
+concurrency:
+  group: internal-wave2-dogfood-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  wave2-auto-waiver-gate:
+    name: Wave 2 Auto-Waiver PR Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR head cleanly (fork & pull_request_review safe)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+          fetch-depth: 0
+
+      - name: Run Rebut Gate (local action.yml + published v1.0.1 binary)
+        uses: ./
+        with:
+          version: "1.0.1"
+          auto-waive-from-reviews: "true"
+
+  wave1-harbor-docker-smoke:
+    name: Wave 1 Harbor Docker E2E Smoke
+    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download verified v1.0.1 Linux binary for local CLI smoke
+        run: |
+          set -euo pipefail
+          BASE_URL="https://github.com/tensegral/rebut/releases/download/v1.0.1"
+          curl -fsSL -o /tmp/SHA256SUMS.txt "${BASE_URL}/SHA256SUMS.txt"
+          EXPECTED="$(awk '$2=="rebut-linux-x86_64-musl"{print tolower($1); exit}' /tmp/SHA256SUMS.txt)"
+          curl -fsSL -o /tmp/rebut-linux-x86_64-musl "${BASE_URL}/rebut-linux-x86_64-musl"
+          printf '%s  /tmp/rebut-linux-x86_64-musl\n' "$EXPECTED" | sha256sum -c -
+          install -m 0755 /tmp/rebut-linux-x86_64-musl /usr/local/bin/rebut
+          rebut --version
+
+      - name: Install pytest
+        run: python3 -m pip install --quiet pytest
+
+      - name: Run RLVR Starter Smoke + Real Harbor Docker Container E2E
+        run: python3 examples/rlvr_starter/smoke_test.py --docker --rebut-version 1.0.1
