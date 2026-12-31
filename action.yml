@@ -4,7 +4,7 @@
 #    (`pull_request_target`, `workflow_run`, `issue_comment`) — this action fails closed (exit 2)
 #    to prevent fork RCE / secret exfiltration / waiver abuse. Always use `pull_request`
 #    (and optionally `pull_request_review: types: [submitted, dismissed]` with
-#    `refs/pull/<N>/head` checkout + `concurrency` + `if: review.state != 'commented'`).
+#    `refs/pull/<N>/head` checkout + `concurrency` + `if: github.event_name != 'pull_request_review' || github.event.pull_request.state == 'open'`).
 # 2. NEVER combine `receipt-out` (or ambient `REBUT_SIGNING_KEY` in runner env) with
 #    `mutate-paths` on untrusted `pull_request` / `pull_request_review` runs — without OS/UID
 #    container isolation, untrusted test code executes as the same runner UID and could read
@@ -736,7 +736,7 @@ runs:
         if [ ! -f "$REPORT_MD" ] || [ -z "$GH_TOKEN" ]; then
           exit 0
         fi
-        if [[ "$GH_TOKEN" == *'"'* ]] || [[ "$GH_TOKEN" == *$'\n'* ]] || [[ "$GH_TOKEN" == *$'\r'* ]]; then
+        if [[ "$GH_TOKEN" == *'"'* ]] || [[ "$GH_TOKEN" == *'\'* ]] || [[ "$GH_TOKEN" == *$'\n'* ]] || [[ "$GH_TOKEN" == *$'\r'* ]]; then
           echo "::notice::Rebut PR Gate: invalid characters in github-token; skipping PR comment."
           exit 0
         fi

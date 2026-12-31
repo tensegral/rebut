@@ -77,11 +77,10 @@ RUN find /workspace \( -name '__pycache__' -o -name '.pytest_cache' \) -prune -e
     && find /workspace -name '*.py' -exec sed -i 's/\r$//' {} + \
     && git init -q \
     && git config core.autocrlf false \
-    && git config commit.gpgsign false \
     && git config user.name "RLVR Task Builder" \
     && git config user.email "rlvr@tensegral.dev" \
     && git add -A \
-    && git commit -q -m "chore: initial RLVR task workspace"
+    && git -c commit.gpgsign=false commit --no-gpg-sign -q -m "chore: initial RLVR task workspace"
 
 COPY sample_task/gold.diff /verifier/gold.diff
 COPY harbor/verifier/test.sh /verifier/test.sh

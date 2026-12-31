@@ -86,11 +86,10 @@ def init_clean_workspace(dest: Path) -> None:
     for git_cmd in (
         ["git", "init", "-q"],
         ["git", "config", "core.autocrlf", "false"],
-        ["git", "config", "commit.gpgsign", "false"],
         ["git", "config", "user.name", "RLVR Smoke"],
         ["git", "config", "user.email", "smoke@tensegral.dev"],
         ["git", "add", "-A"],
-        ["git", "commit", "-q", "-m", "chore: initial RLVR task workspace"],
+        ["git", "-c", "commit.gpgsign=false", "commit", "--no-gpg-sign", "-q", "-m", "chore: initial RLVR task workspace"],
     ):
         subprocess.run(git_cmd, cwd=dest, check=True)
 
@@ -188,7 +187,11 @@ def verify_local_cli(rebut_bin: str) -> None:
         init_clean_workspace(leak_ws)
         (leak_ws / "NOTES.txt").write_text("leaked history commit\n", encoding="utf-8", newline="\n")
         subprocess.run(["git", "add", "NOTES.txt"], cwd=leak_ws, check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "fix: leaked solution hint"], cwd=leak_ws, check=True)
+        subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "commit", "--no-gpg-sign", "-q", "-m", "fix: leaked solution hint"],
+            cwd=leak_ws,
+            check=True,
+        )
         leak_out = root / "leak_reward.json"
         leak_res = run_cmd(
             [
@@ -231,11 +234,10 @@ def verify_local_cli(rebut_bin: str) -> None:
         for git_cmd in (
             ["git", "init", "-q"],
             ["git", "config", "core.autocrlf", "false"],
-            ["git", "config", "commit.gpgsign", "false"],
             ["git", "config", "user.name", "RLVR Smoke"],
             ["git", "config", "user.email", "smoke@tensegral.dev"],
             ["git", "add", "-A"],
-            ["git", "commit", "-q", "-m", "chore: initial poisoned tautology workspace"],
+            ["git", "-c", "commit.gpgsign=false", "commit", "--no-gpg-sign", "-q", "-m", "chore: initial poisoned tautology workspace"],
         ):
             subprocess.run(git_cmd, cwd=taut_ws, check=True)
         taut_out = root / "taut_reward.json"
@@ -371,6 +373,7 @@ def verify_templates_static() -> None:
                 env={
                     "VERIFIER_LOGS_DIR": str(logs_dir),
                     "REBUT_SIGNING_KEY": "fake-secret-key",
+                    "GIT_CONFIG_GLOBAL": str(Path(td) / "gitconfig"),
                 },
             )
             assert res_key.returncode == 2, f"Expected test.sh exit 2 on REBUT_SIGNING_KEY, got {res_key.returncode}"
@@ -424,7 +427,11 @@ def verify_harbor_docker(rebut_version: str) -> None:
         init_clean_workspace(bad_ws)
         (bad_ws / "EXTRA.txt").write_text("leaked\n", encoding="utf-8", newline="\n")
         subprocess.run(["git", "add", "EXTRA.txt"], cwd=bad_ws, check=True)
-        subprocess.run(["git", "commit", "-q", "-m", "second commit leak"], cwd=bad_ws, check=True)
+        subprocess.run(
+            ["git", "-c", "commit.gpgsign=false", "commit", "--no-gpg-sign", "-q", "-m", "second commit leak"],
+            cwd=bad_ws,
+            check=True,
+        )
         bad_logs = Path(td) / "bad_logs"
         bad_logs.mkdir()
         run_bad = run_cmd(

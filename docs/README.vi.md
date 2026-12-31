@@ -166,7 +166,7 @@ jobs:
 > - Không ghép `receipt-out` (khóa ký trong biến môi trường runner) cùng `mutate-paths` trên `pull_request` không tin cậy, và không bật cờ thực thi/waiver dưới `pull_request_target` (chỉ xuất biên lai ký số trên `push` / merge-queue đáng tin hoặc cổng tĩnh Tầng 1), vì khi không có cô lập OS/UID thì mã test chưa tin cậy chạy chung quyền user runner có thể đọc khóa bí mật trong env hoặc lạm dụng quyền fork (Rebut mặc định chặn cứng fail-closed).
 
 ### 2. CLI độc lập (Binary `v1.0.1` hoặc build bằng Cargo MSRV `1.88`)
-Tải binary đã kiểm chứng SHA-256 từ [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) (`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), hoặc cài từ mã nguồn:
+Tải binary đã kiểm chứng SHA-256 từ [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) (`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), hoặc cài từ mã nguồn:
 ```bash
 cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
 

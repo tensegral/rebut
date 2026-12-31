@@ -68,7 +68,7 @@ query($owner: String!, $name: String!, $pr: Int!, $cursor: String) {
           endCursor
         }
         nodes {
-          databaseId
+          fullDatabaseId
           state
           submittedAt
           lastEditedAt
@@ -284,10 +284,21 @@ def fetch_pr_and_reviews(
         for node in nodes:
             if not isinstance(node, dict):
                 continue
+            raw_id = node.get("fullDatabaseId")
+            if raw_id is None:
+                raw_id = node.get("databaseId")
+            try:
+                rid = int(raw_id)
+                if rid <= 0:
+                    raise ValueError("non-positive review id")
+            except (TypeError, ValueError) as exc:
+                raise AutoWaiverError(
+                    f"GitHub GraphQL review node returned missing or invalid fullDatabaseId={raw_id!r} (fail-closed)."
+                ) from exc
             author = node.get("author")
             reviews.append(
                 {
-                    "id": node.get("databaseId"),
+                    "id": rid,
                     "state": node.get("state"),
                     "submitted_at": node.get("submittedAt"),
                     "last_edited_at": node.get("lastEditedAt"),
@@ -364,9 +375,13 @@ def select_active_approved_reviews(
             continue
         sub_dt = parse_rfc3339_utc(str(rev.get("submitted_at") or "")) or epoch_zero
         try:
-            rid = int(rev.get("id") or 0)
-        except (TypeError, ValueError):
-            rid = 0
+            rid = int(rev.get("id"))
+            if rid <= 0:
+                raise ValueError("non-positive review id")
+        except (TypeError, ValueError) as exc:
+            raise AutoWaiverError(
+                f"Active approved review by `{approver}` is missing a valid positive review ID (fail-closed)."
+            ) from exc
         state_changing.append((sub_dt, rid, login.lower(), rev))
 
     state_changing.sort(key=lambda item: (item[0], item[1]))
@@ -606,9 +621,13 @@ def build_waiver_file(
         user = rev.get("user") or {}
         approver = str(user.get("login") or "").strip()
         try:
-            rid = int(rev.get("id") or 0)
-        except (TypeError, ValueError):
-            rid = 0
+            rid = int(rev.get("id"))
+            if rid <= 0:
+                raise ValueError("non-positive review id")
+        except (TypeError, ValueError) as exc:
+            raise AutoWaiverError(
+                f"Active approved review by `{approver}` is missing a valid positive review ID (fail-closed)."
+            ) from exc
         directives = parse_waive_directives(str(rev.get("body") or ""))
         if not directives:
             continue

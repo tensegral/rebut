@@ -126,7 +126,7 @@ rebut pr-gate --base main [--head HEAD] \
 | Diff mode | Working tree vs `HEAD` (or `--base`) | Explicit `--base` .. `--head` | Auto-detected PR / push SHAs |
 | Mutation (`mutate-paths`) | Enabled (`**`) unless `--fast` | Off by default (opt-in `--mutate-paths`) | Off by default (opt-in `mutate-paths`) |
 | `--hunk-only` | `true` | `false` (pass `--hunk-only`) | `true` (default input) |
-| Witnesses & 2-hop impact | Enabled (unless `--fast`) | Disabled (`enable_impact_tests = false`) | Disabled |
+| Witnesses & 2-hop impact | Enabled (unless `--fast`) | Witnesses enabled with `--mutate-paths`; 2-hop impact disabled | Witnesses enabled with `mutate-paths`; 2-hop impact disabled |
 
 ### `rebut verify-proof`
 Executes baseline tests, unconditional runtime Entry-Trap reachability probing, and optional AST mutation verification on one explicit target (`FUNC:<file>::<symbol>` or `FILE:<file>`):

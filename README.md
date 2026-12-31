@@ -153,7 +153,7 @@ permissions:
 
 jobs:
   rebut-gate:
-    if: github.event_name != 'pull_request_review' || (github.event.pull_request.state == 'open' && github.event.review.state != 'commented')
+    if: github.event_name != 'pull_request_review' || github.event.pull_request.state == 'open'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

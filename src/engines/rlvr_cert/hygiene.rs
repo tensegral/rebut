@@ -3,7 +3,7 @@
 use super::types::{PrGateFinding, push_rlvr_finding};
 use crate::analyzers::mutation::{SPAWN_ERROR_EXIT_CODE, run_cmd_with_timeout_split};
 use crate::foundation::fs_util::{strip_windows_verbatim_prefix, walk_repo_files};
-use crate::foundation::git_exec::safe_git_command;
+use crate::foundation::git_exec::{parse_git_config_entries, safe_git_command};
 use crate::foundation::text::{is_test_file_path, normalize_rel_path};
 use std::fs;
 use std::path::Path;
@@ -186,7 +186,7 @@ fn scan_workspace_for_leaks(repo_path: &Path, findings: &mut Vec<PrGateFinding>)
 fn audit_git_files_and_config(dot_git: &Path, findings: &mut Vec<PrGateFinding>) -> (bool, bool) {
     let mut hygiene_ok = true;
 
-    if dot_git.join("objects").join("info").join("alternates").exists() {
+    if fs::symlink_metadata(dot_git.join("objects").join("info").join("alternates")).is_ok() {
         hygiene_ok = false;
         push_rlvr_finding(
             findings, "rlvr_hygiene", "RLVR_GIT_ALTERNATES_LEAK", "error",
@@ -200,12 +200,14 @@ fn audit_git_files_and_config(dot_git: &Path, findings: &mut Vec<PrGateFinding>)
         "ORIG_HEAD", "FETCH_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD",
         "MERGE_MSG", "SQUASH_MSG", "shallow", "modules", "worktrees",
         "rebase-merge", "rebase-apply", "sequencer", "info/refs", "info/grafts",
+        "config.worktree", "info/attributes",
     ] {
         let p = dot_git.join(meta_entry);
-        let exists_non_empty = if p.is_dir() {
-            fs::read_dir(&p).map(|mut rd| rd.next().is_some()).unwrap_or(false)
-        } else {
-            p.exists()
+        let exists_non_empty = match fs::symlink_metadata(&p) {
+            Ok(m) if m.file_type().is_symlink() => true,
+            Ok(m) if m.is_dir() => fs::read_dir(&p).map(|mut rd| rd.next().is_some()).unwrap_or(true),
+            Ok(_) => true,
+            Err(_) => false,
         };
         if exists_non_empty {
             hygiene_ok = false;
@@ -238,33 +240,96 @@ fn audit_git_files_and_config(dot_git: &Path, findings: &mut Vec<PrGateFinding>)
     }
 
     let mut git_config_unsafe = false;
-    if let Ok(cfg_bytes) = fs::read(dot_git.join("config")) {
-        let cfg_txt = String::from_utf8_lossy(&cfg_bytes);
-        for line in cfg_txt.lines() {
-            let low = line.trim().to_ascii_lowercase();
-            let key_low = low.split_once('=').map(|(k, _)| k.trim()).unwrap_or("");
-            let is_exec_or_ext_directive = low.starts_with("[submodule")
-                || low.starts_with("[include")
-                || low.starts_with("[filter")
-                || low.starts_with("[diff")
-                || low.starts_with("[credential")
-                || matches!(
-                    key_low,
-                    "url" | "clean" | "smudge" | "process" | "textconv" | "fsmonitor"
-                        | "hookspath" | "sshcommand" | "external" | "command" | "helper"
-                        | "askpass" | "editor" | "pager"
-                );
-            if is_exec_or_ext_directive {
+    let cfg_path = dot_git.join("config");
+    match fs::symlink_metadata(&cfg_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 256 * 1024 {
                 hygiene_ok = false;
                 git_config_unsafe = true;
                 push_rlvr_finding(
                     findings, "rlvr_hygiene", "RLVR_GIT_METADATA_LEAK", "error",
                     ".git/config", None, None,
-                    format!("`.git/config` contains external reference or executable directive `{}`.", line.trim()),
-                    "Strip remote URLs, submodules, includes, filters, diff drivers, and hook/command directives from `.git/config`.",
+                    "`.git/config` is a symlink, non-regular file, or exceeds 256 KiB (fail-closed).",
+                    "Replace `.git/config` with a clean regular Git configuration file.",
                 );
-                break;
+            } else if let Ok(cfg_bytes) = fs::read(&cfg_path) {
+                let cfg_txt = String::from_utf8_lossy(&cfg_bytes);
+                for entry in parse_git_config_entries(&cfg_txt) {
+                    let sect = entry.section.as_str();
+                    let key = entry.key.as_deref().unwrap_or("");
+                    // Strict fail-closed ALLOWLIST for clean single-commit RLVR `.git/config` files.
+                    let val_low = entry
+                        .value
+                        .as_deref()
+                        .map(|v| v.trim().to_ascii_lowercase());
+                    let allowed = entry.subsection.is_none()
+                        && match sect {
+                            "core" => matches!(
+                                key,
+                                "" | "repositoryformatversion"
+                                    | "filemode"
+                                    | "bare"
+                                    | "logallrefupdates"
+                                    | "ignorecase"
+                                    | "precomposeunicode"
+                                    | "symlinks"
+                                    | "hidedotfiles"
+                                    | "autocrlf"
+                                    | "safecrlf"
+                                    | "eol"
+                                    | "quotepath"
+                                    | "longpaths"
+                                    | "fscache"
+                                    | "sharedrepository"
+                            ),
+                            "user" => matches!(key, "" | "name" | "email"),
+                            "init" => matches!(key, "" | "defaultbranch"),
+                            "commit" => {
+                                key.is_empty()
+                                    || (key == "gpgsign"
+                                        && matches!(
+                                            val_low.as_deref(),
+                                            Some("false" | "no" | "0" | "off")
+                                        ))
+                            }
+                            _ => false,
+                        };
+                    if !allowed {
+                        hygiene_ok = false;
+                        git_config_unsafe = true;
+                        push_rlvr_finding(
+                            findings, "rlvr_hygiene", "RLVR_GIT_METADATA_LEAK", "error",
+                            ".git/config", None, None,
+                            format!(
+                                "`.git/config` contains non-allowlisted section or directive `{}`.",
+                                entry.raw_snippet
+                            ),
+                            "Keep only standard `git init` `[core]`/`[user]`/`[init]` settings in `.git/config` and strip all remotes, hooks, aliases, pagers, includes, filters, and executable directives.",
+                        );
+                        break;
+                    }
+                }
+            } else {
+                hygiene_ok = false;
+                git_config_unsafe = true;
+                push_rlvr_finding(
+                    findings, "rlvr_hygiene", "RLVR_GIT_METADATA_LEAK", "error",
+                    ".git/config", None, None,
+                    "`.git/config` could not be read for hygiene verification (fail-closed).",
+                    "Ensure `.git/config` is readable and free of executable/external directives.",
+                );
             }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => {
+            hygiene_ok = false;
+            git_config_unsafe = true;
+            push_rlvr_finding(
+                findings, "rlvr_hygiene", "RLVR_GIT_METADATA_LEAK", "error",
+                ".git/config", None, None,
+                "`.git/config` metadata could not be inspected (fail-closed).",
+                "Ensure `.git/config` is a clean readable regular file.",
+            );
         }
     }
     (hygiene_ok, git_config_unsafe)
@@ -282,6 +347,14 @@ fn audit_git_reflogs(
         return true;
     }
     for ent in WalkDir::new(&logs_dir).into_iter().flatten() {
+        if ent.file_type().is_symlink() {
+            push_rlvr_finding(
+                findings, "rlvr_hygiene", "RLVR_GIT_REFLOG_LEAK", "error", ".git/logs", None, None,
+                "Symlink detected inside `.git/logs/` (fail-closed).",
+                "Remove `.git/logs` symlinks or re-initialize `.git` cleanly.",
+            );
+            return false;
+        }
         if !ent.file_type().is_file() {
             continue;
         }

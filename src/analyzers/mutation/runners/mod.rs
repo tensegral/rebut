@@ -15,14 +15,16 @@ use crate::foundation::config::RunnersConfig;
 use crate::foundation::fs_util::sanitize_repo_relative_path;
 use std::path::Path;
 
+#[allow(unused_imports)]
 pub(crate) use common::{
-    collect_custom_script_paths, has_custom_runner_for_test_target, prep_runner_cmd,
-    same_canonical_dir,
+    build_resolved_command, collect_custom_script_paths, has_custom_runner_for_test_target,
+    path_is_within_root, prep_runner_cmd, prep_strict_witness_cmd, resolve_on_path,
+    run_witness_cmd_with_timeout, same_canonical_dir,
 };
 #[allow(unused_imports)]
 pub(crate) use go::{
     GoRunner, build_go_test_plan, find_nearest_go_mod_dir, go_output_ran_zero_tests,
-    is_go_race_cgo_unavailable_error, select_go_gomaxprocs_and_race,
+    is_go_race_cgo_unavailable_error, resolve_go_bin, select_go_gomaxprocs_and_race,
 };
 #[allow(unused_imports)]
 pub(crate) use js_ts::{
@@ -50,8 +52,10 @@ pub(crate) use rust::{
 #[allow(unused_imports)]
 pub(crate) use rust_manifest::{
     CompiledRustTestBin, RustCargoTestPlan, RustSchemataCompileFailure,
-    build_cargo_encoded_rustflags, build_cargo_encoded_rustflags_from, build_rust_cargo_test_plan,
-    is_safe_rust_selector, resolve_rust_baseline_target_dir, resolve_rust_mut_target_dir,
+    acquire_cargo_mut_lock_with_timeout, build_cargo_encoded_rustflags,
+    build_cargo_encoded_rustflags_from, build_rust_cargo_test_plan,
+    ensure_sandbox_cargo_paths_rewritten, is_safe_rust_selector,
+    resolve_rust_baseline_target_dir, resolve_rust_mut_target_dir,
     resolve_rust_mut_target_lock_path, rewrite_cargo_toml_paths_in_str,
     rewrite_sandbox_cargo_toml_paths, rust_output_ran_zero_tests,
 };

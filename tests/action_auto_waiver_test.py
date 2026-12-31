@@ -107,7 +107,7 @@ def _mk_gql_review(
     last_edited_at: str | None = None,
 ) -> dict[str, Any]:
     return {
-        "databaseId": rid,
+        "fullDatabaseId": str(rid),
         "state": state,
         "submittedAt": submitted_at,
         "lastEditedAt": last_edited_at,
@@ -415,9 +415,10 @@ class TestLiveGraphQLMockServer(unittest.TestCase):
 
     def test_graphql_paginated_happy_path(self) -> None:
         body = '/rebut-waive TEST_FILE_DELETED path=tests/old.py reason="Legacy auth removed in RFC-42"'
+        # Exercise 64-bit review IDs (> 2^31 - 1) returned as strings by GitHub GraphQL `fullDatabaseId`.
         pages = {
-            None: (200, self._gql_page([_mk_gql_review(1, "bob", body="LGTM")], has_next=True, end_cursor="c2")),
-            "c2": (200, self._gql_page([_mk_gql_review(2, "owner1", assoc="OWNER", body=body)])),
+            None: (200, self._gql_page([_mk_gql_review(3_000_000_101, "bob", body="LGTM")], has_next=True, end_cursor="c2")),
+            "c2": (200, self._gql_page([_mk_gql_review(3_000_000_102, "owner1", assoc="OWNER", body=body)])),
         }
         proc, out_w, _ = self._run_cli_with_gql(pages)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -425,6 +426,13 @@ class TestLiveGraphQLMockServer(unittest.TestCase):
         data = json.loads(out_w.read_text(encoding="utf-8"))
         self.assertEqual(data["schema_version"], "1.0")
         self.assertEqual(data["waivers"][0]["approver"], "owner1")
+
+        # Missing / invalid fullDatabaseId must fail closed (exit 2)
+        bad_node = _mk_gql_review(1, "owner1", assoc="OWNER", body=body)
+        bad_node["fullDatabaseId"] = None
+        proc_bad, out_w_bad, _ = self._run_cli_with_gql({None: (200, self._gql_page([bad_node]))})
+        self.assertEqual(proc_bad.returncode, 2)
+        self.assertFalse(out_w_bad.exists())
 
     def test_graphql_org_repo_without_allowlist_fails_closed(self) -> None:
         pages = {None: (200, self._gql_page([], owner_type="Organization"))}

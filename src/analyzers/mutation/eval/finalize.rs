@@ -22,6 +22,7 @@ pub(crate) fn finalize_mutation_gate_result(
     sb_tier: Option<String>,
     execution_mode: &'static str,
     baseline_ms: u64,
+    rust_compile_ms: Option<u64>,
     mutant_timeout_ms: u64,
     sandbox: Option<&MutationSandbox>,
     runners_cfg: &RunnersConfig,
@@ -42,8 +43,10 @@ pub(crate) fn finalize_mutation_gate_result(
         ..
     } = acc;
 
-    if enable_witness && survived > 0 {
-        enrich_surviving_mutants(
+    if enable_witness
+        && survived > 0
+        && infra_errors == 0
+        && let Err(restore_err) = enrich_surviving_mutants(
             repo_path,
             sandbox,
             runners_cfg,
@@ -52,9 +55,27 @@ pub(crate) fn finalize_mutation_gate_result(
             original_code,
             matched_fn,
             test_target,
+            baseline_ms,
+            rust_compile_ms,
             &mut details,
             &surviving_sources,
-        );
+        )
+    {
+        return MutationGateResult {
+            status: "error".to_string(),
+            mutation_gate_status: "sandbox_error".to_string(),
+            mutants_total: valid_total,
+            mutants_killed: killed,
+            mutants_survived: survived,
+            mutation_score: None,
+            proof_grade: "FAILED".to_string(),
+            message: restore_err,
+            details,
+            causal_reflexion: None,
+            sandbox_tier: sb_tier,
+            execution_mode: Some(execution_mode.to_string()),
+            t0_budget_note: None,
+        };
     }
 
     let score = if valid_total > 0 {

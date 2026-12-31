@@ -86,8 +86,10 @@ def normalize_fail_closed_reward(reward_path: Path, exit_code: int, stderr_excer
         if not reward_path.is_symlink() and reward_path.is_file():
             payload = json.loads(reward_path.read_text(encoding="utf-8"))
             if isinstance(payload, dict):
-                ok_pass = exit_code == 0 and payload.get("reward") == 1.0 and payload.get("certified") is True
-                ok_reject = exit_code == 1 and payload.get("reward") == 0.0 and payload.get("certified") is False
+                rw = payload.get("reward")
+                rw_is_num = isinstance(rw, (int, float)) and not isinstance(rw, bool)
+                ok_pass = exit_code == 0 and rw_is_num and rw == 1.0 and payload.get("certified") is True
+                ok_reject = exit_code == 1 and rw_is_num and rw == 0.0 and payload.get("certified") is False
                 if ok_pass or ok_reject:
                     payload["exit_code"] = exit_code
                     return payload
@@ -156,11 +158,10 @@ if modal is not None and hasattr(modal, "App"):
             for git_cmd in (
                 ["git", "init", "-q"],
                 ["git", "config", "core.autocrlf", "false"],
-                ["git", "config", "commit.gpgsign", "false"],
                 ["git", "config", "user.name", "RLVR Modal Runner"],
                 ["git", "config", "user.email", "rlvr@tensegral.dev"],
                 ["git", "add", "-A"],
-                ["git", "commit", "-q", "-m", "chore: initial RLVR task workspace"],
+                ["git", "-c", "commit.gpgsign=false", "commit", "--no-gpg-sign", "-q", "-m", "chore: initial RLVR task workspace"],
             ):
                 subprocess.run(git_cmd, cwd=ws, check=True)
 

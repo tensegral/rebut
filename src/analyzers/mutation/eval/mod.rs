@@ -173,11 +173,11 @@ pub(crate) fn evaluate_mutations_with_sandbox(args: EvalMutationsArgs<'_>) -> Mu
             sb, args.repo_path, &prep.safe_source_rel, args.test_target,
             &prep.original_code, fn_span, &specs, false, &prep.cfg.runners, evaluate_entry_trap_verdict,
         ) {
-            RustSchemataRawOutcome::Completed { acc, bin_baseline_ms, bin_timeout_ms, .. } => {
+            RustSchemataRawOutcome::Completed { acc, compile_ms, bin_baseline_ms, bin_timeout_ms, .. } => {
                 return finalize_mutation_gate_result(
                     args.repo_path, args.target_id, &prep.safe_source_rel, args.test_target,
                     "rust", &prep.original_code, Some(fn_span), args.read_only, prep.sb_tier,
-                    "rust_schemata", bin_baseline_ms, bin_timeout_ms, Some(sb),
+                    "rust_schemata", bin_baseline_ms, Some(compile_ms), bin_timeout_ms, Some(sb),
                     &prep.cfg.runners, args.enable_witness, acc,
                 );
             }
@@ -230,7 +230,7 @@ pub(crate) fn evaluate_mutations_with_sandbox(args: EvalMutationsArgs<'_>) -> Mu
                 return finalize_mutation_gate_result(
                     args.repo_path, args.target_id, &prep.safe_source_rel, args.test_target,
                     &prep.lang, &prep.original_code, prep.matched_fn.as_ref(), args.read_only,
-                    prep.sb_tier, "parallel_sandbox", baseline_ms, mutant_timeout_ms,
+                    prep.sb_tier, "parallel_sandbox", baseline_ms, None, mutant_timeout_ms,
                     active_sandbox, &prep.cfg.runners, args.enable_witness, acc,
                 );
             }
@@ -256,7 +256,7 @@ pub(crate) fn evaluate_mutations_with_sandbox(args: EvalMutationsArgs<'_>) -> Mu
     finalize_mutation_gate_result(
         args.repo_path, args.target_id, &prep.safe_source_rel, args.test_target,
         &prep.lang, &prep.original_code, prep.matched_fn.as_ref(), args.read_only,
-        prep.sb_tier, "sequential", baseline_ms, mutant_timeout_ms, active_sandbox,
+        prep.sb_tier, "sequential", baseline_ms, None, mutant_timeout_ms, active_sandbox,
         &prep.cfg.runners, args.enable_witness, acc,
     )
 }

@@ -1,0 +1,3 @@
+# Enforce LF line endings on shell scripts and patch diffs across Windows/macOS/Linux
+*.sh text eol=lf
+*.diff text eol=lf

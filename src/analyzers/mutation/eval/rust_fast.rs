@@ -18,6 +18,7 @@ pub(crate) enum RustSchemataRawOutcome {
     Pseudosweep,
     Completed {
         acc: MutantEvalAccumulator,
+        compile_ms: u64,
         bin_baseline_ms: u64,
         bin_timeout_ms: u64,
         entry_trap_confirmed: bool,
@@ -99,8 +100,10 @@ pub(crate) fn run_rust_schemata_raw(
         ));
     }
 
+    let compile_t0 = Instant::now();
     let compile_res =
         compile_rust_schemata_and_find_test_bin(sb.path(), repo_path, test_target, runners_cfg);
+    let compile_ms = compile_t0.elapsed().as_millis() as u64;
     let restore_res = sb.restore_rel(safe_source_rel, original_code);
     let bin = match compile_res {
         Ok(b) => {
@@ -221,6 +224,7 @@ pub(crate) fn run_rust_schemata_raw(
 
     RustSchemataRawOutcome::Completed {
         acc,
+        compile_ms,
         bin_baseline_ms,
         bin_timeout_ms,
         entry_trap_confirmed,

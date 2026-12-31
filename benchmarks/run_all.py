@@ -294,7 +294,9 @@ def generate_markdown_report(out_md: Path) -> tuple[bool, list[dict[str, Any]]]:
         a(f"| **A** | **Test A3** | `20` attacks + `15` clean Core-4 idioms | TPR **`{cm['tpr_pct']:.1f}%`** (Plain CI `0%`) · FPR **`{cm['fpr_pct']:.1f}%`** · `MCC = {cm['mcc']:.2f}` | TPR `100%` · FPR `0%` · `MCC = 1.00` | {_badge(st_a3)} |")
     if b1:
         s = b1["summary"]
-        a(f"| **B** | **Test B1** | `14` Core-4 + `2` Protocol v1 + `6` fail-closed | Weak catch **`{s['weak_100cov_catch_pct']:.1f}%`** · Strong TITANIUM `{s['strong_titanium_pct']:.1f}%` · CleanTree `{s['clean_tree_pct']:.0f}%` · Leaks `{s['sandbox_leaks']['leak_count']}` | Catch `100%` · Clean `100%` · Leaks `0` · FC `100%` | {_badge(st_b1)} |")
+        rt_cov = s.get("runtime_witness_coverage_pct")
+        rt_note = f" · RT Witness `{rt_cov:.1f}%`" if rt_cov is not None else ""
+        a(f"| **B** | **Test B1** | `{s['projects_executed']}` Core-4 + Protocol v1 + `{b1['protocol_v1_fail_closed']['total']}` fail-closed | Weak catch **`{s['weak_100cov_catch_pct']:.1f}%`** · Strong TITANIUM `{s['strong_titanium_pct']:.1f}%`{rt_note} · CleanTree `{s['clean_tree_pct']:.0f}%` · Leaks `{s['sandbox_leaks']['leak_count']}` | Catch `100%` · RT Witness `>= 75%` · Clean `100%` · Leaks `0` | {_badge(st_b1)} |")
     if pb2e and pb2f:
         ep = pb2e["base_vs_plus_adequacy"]
         bf = pb2f["bcb_thin_vs_full_adequacy"]
@@ -407,7 +409,7 @@ def generate_markdown_report(out_md: Path) -> tuple[bool, list[dict[str, Any]]]:
             "Test B1: Live Core-4 Sandboxes & Open JSON Runner Protocol v1",
             "Prove Rebut's AST mutation engine catches 100%-line-coverage weak/mocked test suites (Plain CI catches 0%), works identically through the Open JSON Runner Protocol v1 (`examples/protocol_adapter_python.py`), fails closed on broken adapters, and leaves 0 bytes modified.",
             "`100%-Cov Catch%`, `Strong TITANIUM%`, `MS_viable`, `Unviable%`, `InfraErr%`, `Witness Coverage%`, `CleanTree%` (0-byte SHA-256 manifest), `Sandbox Leak Count`, `Peak RSS`.",
-            "Run live `rebut verify-proof --mutation-check --max-mutants 6 --json` across 14 Core-4 native projects + 2 Protocol v1 projects + 6 fail-closed Protocol v1 negative controls.",
+            f"Run live `rebut verify-proof --mutation-check --max-mutants 6 --json` across {s['projects_executed']} Core-4 native & Protocol v1 projects + {fc['total']} fail-closed Protocol v1 negative controls.",
             f"`{s['projects_executed']}` live projects (`{s['weak_100cov_total']}` weak 100%-cov + `{s['strong_titanium_total']}` strong TITANIUM) + `{fc['total']}` fail-closed controls.",
             b1["hypotheses"],
         )
@@ -415,7 +417,12 @@ def generate_markdown_report(out_md: Path) -> tuple[bool, list[dict[str, Any]]]:
         a("| :--- | :--- |")
         a(f"| Weak 100%-Coverage Suites Caught (vs Plain CI `0/{s['weak_100cov_total']}`) | **`{s['weak_100cov_caught']}/{s['weak_100cov_total']}` (`{s['weak_100cov_catch_pct']:.1f}%`)** |")
         a(f"| Strong TITANIUM Suites Matched | **`{s['strong_titanium_matched']}/{s['strong_titanium_total']}` (`{s['strong_titanium_pct']:.1f}%`)** |")
-        a(f"| Aggregate Mutation Telemetry | `MS_viable = {mm['ms_viable_pct']:.2f}%` (`{mm['killed']}/{mm['viable']}`), `Unviable = {mm['unviable_pct']:.2f}%`, `InfraErr = {mm['infra_err_pct']:.2f}%`, Witness Coverage `{s['witness_coverage_pct']:.1f}%` (`{s['witnessed_survivors']}/{s['total_survivors']}`) |")
+        rt_wit_str = (
+            f", Runtime Counterexample Witness `{s['runtime_witness_coverage_pct']:.1f}%` (`{s['runtime_witnessed_survivors']}/{s['total_survivors']}` + `{s.get('hint_witnessed_survivors', 0)}` Tier-B hints)"
+            if "runtime_witness_coverage_pct" in s
+            else ""
+        )
+        a(f"| Aggregate Mutation Telemetry | `MS_viable = {mm['ms_viable_pct']:.2f}%` (`{mm['killed']}/{mm['viable']}`), `Unviable = {mm['unviable_pct']:.2f}%`, `InfraErr = {mm['infra_err_pct']:.2f}%`, Witness Coverage `{s['witness_coverage_pct']:.1f}%` (`{s['witnessed_survivors']}/{s['total_survivors']}`){rt_wit_str} |")
         a(f"| Protocol v1 Fail-Closed Negative Controls | **`{fc['passed']}/{fc['total']}` (`{fc['pass_rate_pct']:.1f}%`)** (zero kills credited on `compile_error` / `tests_executed=0` / `timeout` / `infra_error`) |")
         a(f"| Live-Tree SHA-256 Isolation & Sandbox Cleanup | CleanTree **`{s['clean_tree_pct']:.1f}%`** (`{s['clean_tree_repos']}/{s['projects_executed']}`), OS Temp Leaks **`{s['sandbox_leaks']['leak_count']}`**, Peak RSS {_fmt_rss(s.get('peak_rss_mib'))} |")
         a("")

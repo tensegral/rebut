@@ -94,10 +94,10 @@ def build_certify_command(
     inner = (
         'export PYTHONDONTWRITEBYTECODE=1 PATH="${HOME:-/tmp}/.local/bin:${PATH}"; '
         f"cd {shlex.quote(workspace_dir)}; "
-        "git init -q && git config core.autocrlf false && git config commit.gpgsign false "
+        "git init -q && git config core.autocrlf false "
         '&& git config user.name "RLVR Daytona Runner" '
         '&& git config user.email "rlvr@tensegral.dev" '
-        '&& git add -A && git commit -q -m "chore: initial RLVR task workspace"; '
+        '&& git add -A && git -c commit.gpgsign=false commit --no-gpg-sign -q -m "chore: initial RLVR task workspace"; '
         f"rm -f {shlex.quote(reward_path)}; "
         f"rebut audit-rlvr --path={shlex.quote(workspace_dir)} --test={shlex.quote(test_file)} "
         f"--target-file={shlex.quote(target_file)} --gold-patch={shlex.quote(gold_patch)} "
@@ -113,8 +113,10 @@ def parse_fail_closed_reward(raw_bytes: bytes | None, exit_code: int) -> dict[st
         try:
             payload = json.loads(raw_bytes.decode("utf-8"))
             if isinstance(payload, dict):
-                ok_pass = exit_code == 0 and payload.get("reward") == 1.0 and payload.get("certified") is True
-                ok_reject = exit_code == 1 and payload.get("reward") == 0.0 and payload.get("certified") is False
+                rw = payload.get("reward")
+                rw_is_num = isinstance(rw, (int, float)) and not isinstance(rw, bool)
+                ok_pass = exit_code == 0 and rw_is_num and rw == 1.0 and payload.get("certified") is True
+                ok_reject = exit_code == 1 and rw_is_num and rw == 0.0 and payload.get("certified") is False
                 if ok_pass or ok_reject:
                     payload["exit_code"] = exit_code
                     return payload
