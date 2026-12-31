@@ -19,14 +19,14 @@ Proves AI- and human-written tests actually catch bugs — before you merge a PR
 
 ## WHAT — What is Rebut?
 
-**Rebut** is a single, deterministic Rust binary that sits **outside your coding agent's write boundary** to verify test integrity, run diff-scoped mutation testing in isolated temp sandboxes (`0` bytes touched in your repo), certify RLVR environments, and emit offline-verifiable **Ed25519 DSSE (`in-toto` v1)** audit receipts — at **`$0` LLM cost**.
+**Rebut** is a single, deterministic Rust binary that sits **outside your coding agent's write boundary** to verify test integrity, run diff-scoped mutation testing in isolated temp copies (`0` bytes touched in your repo), certify RLVR environments, and emit offline-verifiable **Ed25519 DSSE (`in-toto` v1)** audit receipts — at **`$0` LLM cost**.
 
 ### See It in 45 Seconds (`python examples/demo_rebut_verify.py`)
 
 An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in `src/pricing.py` and quietly removes `test_small_order`. Plain `pytest` reports **100% green**; bare `rebut verify` (`0` flags, `0` config, `$0` LLM) catches all three failures in one pass:
 
 <p align="center">
-  <img src="docs/assets/demo-verify.svg" alt="Animated demo showing plain pytest reporting false green while bare rebut verify catches surviving mutant witness, 1-hop cross-module regression, and silent test deletion in an isolated temp sandbox." width="100%" />
+  <img src="docs/assets/demo-verify.svg" alt="Animated demo showing plain pytest reporting false green while bare rebut verify catches surviving mutant witness, 1-hop cross-module regression, and silent test deletion via temp-dir mutation." width="100%" />
 </p>
 
 <details>
@@ -57,7 +57,8 @@ An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in 
 | **`rebut audit-rlvr`** | 4-check deterministic RLVR task certifier: git/bytecode/oracle anti-leakage, strict test integrity, trivial-stub hackability probe, and gold-patch F2P + mutation adequacy (`--format harbor` → `reward.json`). | **`1.89 s`** (`p50`) |
 | **`rebut verify-receipt`** | Offline cryptographic & policy verifier for Ed25519 DSSE (`in-toto` v1) receipts, including Always-On offline waiver validation, `--forbid-waivers`, `--expect-verdict`, `--expect-commit`, `--require-mutation`, and `--require-strict`. | **`10.2 ms`** (`p50`) |
 
-> **Language Scope:** Native embedded Tree-sitter AST & isolated mutation runners for **Python, TypeScript, JavaScript, Rust, and Go** — plus **Open JSON Runner Protocol v1** (`stdin`/`stdout` adapter) for **Java, C#, C/C++, Zig, Kotlin**, or custom build systems ([spec](docs/runner-protocol.md) · [Python reference adapter](examples/protocol_adapter_python.py)).
+> [!NOTE]
+> **Language Scope:** Native embedded Tree-sitter AST & temp-dir mutation runners for **Python, TypeScript, JavaScript, Rust, and Go** — plus **Open JSON Runner Protocol v1** (`stdin`/`stdout` adapter) for **Java, C#, C/C++, Zig, Kotlin**, or custom build systems ([spec](docs/runner-protocol.md) · [Python reference adapter](examples/protocol_adapter_python.py)).
 
 ---
 
@@ -88,7 +89,7 @@ Every metric, Wilson 95% CI, exact McNemar/Fisher $p$-value, and PASS/FAIL gate 
 | **A1 · Real OSS PR Soak** | Replays `996` real commits across `200` public OSS repos (`128` Core-4 + `72` stability control) to verify default `pr-gate` does not block clean commits or crash. | **`0.00%` FPR** (`0/640` Core-4, `0/996` All-200) · `0` crashes · `100%` CleanTree *(5,984-commit blind audit: `0.30%` combined)* | **PASS** |
 | **A2 · Enterprise PR Confusion Matrix** | Tests `242` clean + `242` adversarially tampered 2025–2026 Enterprise PRs (`SWE-bench_Pro` + `SWE-bench-Live/MultiLang`, all 5 Core-4 langs) for FP and tamper recall. | **`0.00%` Clean FPR** (`0/242`) · **`99.59%` Tamper TPR** (`241/242`) · **`100.00%` Precision** · `F_0.5 = 0.9992` · `MCC = 0.9959` | **PASS** |
 | **A3 · Controlled Attacks vs. Idioms** | Pairs `20` hard tamper/shortcut attacks against `15` legitimate test idioms & 4-stage AST co-deletion cases (Plain CI catches `0/20`). | **`100.0%` TPR** (`20/20`) · **`0.0%` FPR** (`15/15`) · `MCC = 1.00` | **PASS** |
-| **B1 · Live Core-4 & Protocol v1 Sandboxes** | Runs live mutation on `12` weak 100%-line-coverage suites, `4` strong TITANIUM suites, and `6` broken Protocol v1 negative controls (Plain CI catches `0/12`). | **`100%` weak caught** (`12/12`) · **`100%` TITANIUM** (`4/4`) · **`6/6`** Protocol fail-closed · `0` repo edits · `0` temp leaks | **PASS** |
+| **B1 · Live Core-4 & Protocol v1 Temp-Dir Runs** | Runs live temp-dir mutation on `12` weak 100%-line-coverage suites, `4` strong TITANIUM suites, and `6` broken Protocol v1 negative controls (Plain CI catches `0/12`). | **`100%` weak caught** (`12/12`) · **`100%` TITANIUM** (`4/4`) · **`6/6`** Protocol fail-closed · `0` repo edits · `0` temp leaks | **PASS** |
 | **B2-local · Public AI Oracle Adequacy** | Grades Rebut against independent external oracles (`EvalPlus` `base→plus`, `BigCodeBench-Hard` `thin→full`, `LiveCodeBench` frontier outputs) with zero circular grading. | `EvalPlus` **`+4.52pp`** (McNemar `p = 4.77e-07`) · `BCB-Hard` **`+28.29pp`** (`p = 7.45e-09`) · Caught **`71.3%`** broken AI BCB patches despite `99.0%` line cov | **PASS** |
 | **C1 · Blind Zero-Leak (`rebut blind`)** | Audits all 5 leak channels (docstring, body, defaults, imports/callees, inline previews) across `128` Core-4 OSS repos (`932` AST functions). | **`100.0%` Zero-Leak Rate** (`0` leaks) · `p50 = 26.0 ms` | **PASS** |
 | **C2 · 48-Vector Red-Team Matrix** | Attacks Shell Hooks, FileGuard/Grep/Glob, Focused MCP (`2`/`4` tools), CLI Role Firewall, and governance locks (`rebut.toml`, `rebut.waivers.json`). | **`48/48` (`100.0%`)** blocked (Prompt-only: `0/48`) | **PASS** |
@@ -116,6 +117,9 @@ Every metric, Wilson 95% CI, exact McNemar/Fisher $p$-value, and PASS/FAIL gate 
 - **Whole-repo mutation on huge compiled workspaces:** Large Rust workspaces (e.g. 80 crates, `~44 s` warm) should enable Layer-2 selectively via `mutate-paths` rather than on every commit across the entire repo.
 - **Dynamic reflection / DI & non-Core-4 deep AST:** Static 2-hop impact does not trace Python/JS runtime monkey-patching or DI containers, and external Protocol v1 languages (Java/C#/C++) use lexical rather than full AST mutation.
 - **OS-level container isolation:** Rebut runs *inside* your existing CI container or AI sandbox (Docker, Firecracker, gVisor, Modal, Daytona, E2B) rather than replacing OS sandboxing.
+
+> [!TIP]
+> **Recommended Rollout:** Start Day-1 with zero-config Layer-1 (`uses: tensegral/rebut@v1`, `~300 ms`) across every PR, then enable Layer-2 `mutate-paths` selectively on high-risk pure-logic folders (`src/auth/**`, `src/billing/**`, parsers, state machines) for fast, flake-free mutation checks.
 
 ---
 
@@ -147,6 +151,11 @@ jobs:
         #   mutate-paths: "src/auth/**,src/billing/**"
         #   waiver-file: "${{ runner.temp }}/waiver.json"
 ```
+
+**Action Outputs:** Posts one idempotent PR comment + inline `::error`/`::warning` annotations and exposes `verdict`, `exit-code`, `error-count`, `warning-count`, `report-path`, `receipt-path`, and `waivers-applied-count` ([all inputs/outputs](action.yml)).
+
+> [!IMPORTANT]
+> Always keep `fetch-depth: 0` on `actions/checkout` so diff & 4-stage co-deletion can inspect the merge-base. Never combine `receipt-out` (signing key in runner env) with `mutate-paths` on untrusted `pull_request` runs — emit signed DSSE receipts on trusted `push` / merge-queue runs or static Layer-1 gates, and never enable execution or waiver inputs under `pull_request_target` (Rebut fails closed).
 
 ### 2. Standalone CLI (`v1.0.0` Binary or Cargo MSRV `1.88`)
 Download a SHA-256 verified binary from [GitHub Releases (`v1.0.0`)](https://github.com/tensegral/rebut/releases/tag/v1.0.0) (`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), or install from source:
