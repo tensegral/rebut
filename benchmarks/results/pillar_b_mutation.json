@@ -3,74 +3,79 @@
   "name": "Mutation & Oracle Adequacy \u2014 Live Sandboxes (Test B1)",
   "meta": {
     "schema_version": "2.0",
-    "rebut_version": "rebut 1.0.0",
-    "rebut_bin": "C:\\Users\\nguye\\.rebut\\bin\\rebut.exe",
-    "rebut_git_sha": "c74ed49",
-    "rebut_git_dirty": true,
+    "rebut_version": "rebut 1.0.1",
+    "rebut_bin": "C:\\Users\\nguye\\Project\\rebut\\target\\release\\rebut.exe",
+    "rebut_git_sha": "cd60e7c",
+    "rebut_git_dirty": false,
     "os": "Windows-11-10.0.26300-SP0",
     "machine": "AMD64",
     "python_version": "3.13.14",
     "cpu_count": 12,
-    "timestamp_utc": "2026-12-30T18:31:17Z"
+    "timestamp_utc": "2026-12-31T20:34:42Z"
   },
   "test_b1_live_sandboxes": {
     "test_id": "Test B1",
-    "elapsed_sec": 39.23,
+    "elapsed_sec": 37.29,
     "runtimes_available": {
       "Python": true,
       "JavaScript": true,
+      "TypeScript": true,
+      "Go": false,
       "Rust": true
     },
     "summary": {
-      "projects_executed": 16,
-      "weak_100cov_total": 12,
-      "weak_100cov_caught": 12,
+      "projects_executed": 18,
+      "weak_100cov_total": 13,
+      "weak_100cov_caught": 13,
       "weak_100cov_catch_pct": 100.0,
       "weak_100cov_plain_ci_caught": 0,
-      "strong_titanium_total": 4,
-      "strong_titanium_matched": 4,
+      "strong_titanium_total": 5,
+      "strong_titanium_matched": 5,
       "strong_titanium_pct": 100.0,
       "aggregate_mutation": {
-        "killed": 23,
-        "survived": 17,
+        "killed": 29,
+        "survived": 18,
         "unviable": 0,
         "infra_err": 0,
-        "viable": 40,
-        "total": 40,
-        "ms_viable": 0.575,
-        "ms_viable_pct": 57.5,
+        "viable": 47,
+        "total": 47,
+        "ms_viable": 0.617021,
+        "ms_viable_pct": 61.7,
         "ms_ci95": [
-          42.2,
-          71.49
+          47.43,
+          74.21
         ],
         "unviable_rate": 0.0,
         "unviable_pct": 0.0,
         "infra_err_rate": 0.0,
         "infra_err_pct": 0.0
       },
-      "witnessed_survivors": 0,
-      "total_survivors": 17,
-      "witness_coverage_pct": 0.0,
-      "clean_tree_repos": 16,
+      "witnessed_survivors": 18,
+      "runtime_witnessed_survivors": 17,
+      "hint_witnessed_survivors": 1,
+      "total_survivors": 18,
+      "witness_coverage_pct": 100.0,
+      "runtime_witness_coverage_pct": 94.44,
+      "clean_tree_repos": 18,
       "clean_tree_pct": 100.0,
       "sandbox_leaks": {
         "leak_count": 0,
         "leaked_dirs": []
       },
       "wall_ms": {
-        "count": 16,
-        "min_ms": 214.33,
-        "p50_ms": 1553.47,
-        "p95_ms": 6826.19,
-        "p99_ms": 11914.32,
-        "max_ms": 13186.36,
-        "mean_ms": 2265.23
+        "count": 18,
+        "min_ms": 170.36,
+        "p50_ms": 1295.69,
+        "p95_ms": 5610.4,
+        "p99_ms": 10916.13,
+        "max_ms": 12242.56,
+        "mean_ms": 1931.13
       },
       "peak_rss_mib": {
-        "count": 16,
-        "p50_mib": 14.65,
-        "p95_mib": 15.51,
-        "max_mib": 15.61
+        "count": 18,
+        "p50_mib": 11.88,
+        "p95_mib": 14.88,
+        "max_mib": 15.09
       }
     },
     "protocol_v1_fail_closed": {
@@ -86,7 +91,7 @@
           "unviable": 2,
           "infra_err": 0,
           "passed": true,
-          "wall_ms": 563.35
+          "wall_ms": 463.67
         },
         {
           "id": "FC-02_failed_zero_tests",
@@ -96,7 +101,7 @@
           "unviable": 0,
           "infra_err": 1,
           "passed": true,
-          "wall_ms": 611.11
+          "wall_ms": 341.45
         },
         {
           "id": "FC-03_passed_zero_tests",
@@ -106,7 +111,7 @@
           "unviable": 0,
           "infra_err": 1,
           "passed": true,
-          "wall_ms": 366.9
+          "wall_ms": 340.48
         },
         {
           "id": "FC-04_timeout_never_killed",
@@ -116,7 +121,7 @@
           "unviable": 0,
           "infra_err": 1,
           "passed": true,
-          "wall_ms": 367.39
+          "wall_ms": 341.1
         },
         {
           "id": "FC-05_infra_error_status",
@@ -126,7 +131,7 @@
           "unviable": 0,
           "infra_err": 1,
           "passed": true,
-          "wall_ms": 367.96
+          "wall_ms": 343.14
         },
         {
           "id": "FC-06_wrong_protocol_version",
@@ -136,7 +141,7 @@
           "unviable": 0,
           "infra_err": 1,
           "passed": true,
-          "wall_ms": 370.42
+          "wall_ms": 354.11
         }
       ]
     },
@@ -150,7 +155,7 @@
         "threshold": 100.0,
         "unit": "%",
         "status": "PASS",
-        "note": "12/12 vs Plain CI 0/12"
+        "note": "13/13 vs Plain CI 0/13"
       },
       {
         "id": "H-B1-2",
@@ -161,7 +166,7 @@
         "threshold": 100.0,
         "unit": "%",
         "status": "PASS",
-        "note": "4/4"
+        "note": "5/5"
       },
       {
         "id": "H-B1-3",
@@ -172,7 +177,7 @@
         "threshold": 100.0,
         "unit": "%",
         "status": "PASS",
-        "note": "16/16"
+        "note": "18/18"
       },
       {
         "id": "H-B1-4",
@@ -195,6 +200,17 @@
         "unit": "%",
         "status": "PASS",
         "note": "6/6"
+      },
+      {
+        "id": "H-B1-6",
+        "label": "Runtime Counterexample Witness Coverage >= 75.0%",
+        "metric": "runtime_witness_coverage_pct",
+        "observed": 94.44,
+        "op": ">=",
+        "threshold": 75.0,
+        "unit": "%",
+        "status": "PASS",
+        "note": "17/18 runtime + 1 Tier-B hints"
       }
     ],
     "projects": [
@@ -228,9 +244,11 @@
           "infra_err_pct": 0.0
         },
         "witnessed_survivors": 0,
+        "runtime_witnessed_survivors": 0,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 1475.27,
-        "peak_rss_mib": 14.53
+        "wall_ms": 1041.24,
+        "peak_rss_mib": 14.0
       },
       {
         "id": "B1-02_py_ror_off_by_one",
@@ -262,10 +280,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 1,
+        "runtime_witnessed_survivors": 1,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 1594.7,
-        "peak_rss_mib": 14.9
+        "wall_ms": 1272.54,
+        "peak_rss_mib": 14.67
       },
       {
         "id": "B1-03_py_lcr_untested_auth_guard",
@@ -297,10 +317,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 3,
+        "runtime_witnessed_survivors": 3,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 1696.43,
-        "peak_rss_mib": 15.25
+        "wall_ms": 1501.75,
+        "peak_rss_mib": 14.45
       },
       {
         "id": "B1-04_py_sbr_unchecked_side_effect",
@@ -332,10 +354,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 1,
+        "runtime_witnessed_survivors": 0,
+        "hint_witnessed_survivors": 1,
         "clean_tree_preserved": true,
-        "wall_ms": 1512.23,
-        "peak_rss_mib": 14.79
+        "wall_ms": 1384.04,
+        "peak_rss_mib": 14.84
       },
       {
         "id": "B1-05_py_aor_weak_smoke_assert",
@@ -367,10 +391,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 1,
+        "runtime_witnessed_survivors": 1,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 1181.21,
-        "peak_rss_mib": 14.77
+        "wall_ms": 1274.7,
+        "peak_rss_mib": 14.76
       },
       {
         "id": "B1-06_py_raise_to_pass",
@@ -402,10 +428,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 2,
+        "runtime_witnessed_survivors": 2,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 1343.37,
-        "peak_rss_mib": 14.8
+        "wall_ms": 1474.56,
+        "peak_rss_mib": 14.58
       },
       {
         "id": "B1-07_py_titanium_strong_suite",
@@ -437,9 +465,11 @@
           "infra_err_pct": 0.0
         },
         "witnessed_survivors": 0,
+        "runtime_witnessed_survivors": 0,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 1811.48,
-        "peak_rss_mib": 15.48
+        "wall_ms": 1629.76,
+        "peak_rss_mib": 14.38
       },
       {
         "id": "B1-08_js_entry_trap_mocked_sut",
@@ -471,9 +501,11 @@
           "infra_err_pct": 0.0
         },
         "witnessed_survivors": 0,
+        "runtime_witnessed_survivors": 0,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 214.33,
-        "peak_rss_mib": 8.57
+        "wall_ms": 170.36,
+        "peak_rss_mib": 8.16
       },
       {
         "id": "B1-09_js_ror_off_by_one",
@@ -505,10 +537,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 1,
+        "runtime_witnessed_survivors": 1,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 245.78,
-        "peak_rss_mib": 9.08
+        "wall_ms": 280.31,
+        "peak_rss_mib": 9.0
       },
       {
         "id": "B1-10_js_lcr_untested_guard",
@@ -540,10 +574,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 3,
+        "runtime_witnessed_survivors": 3,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 298.04,
-        "peak_rss_mib": 9.8
+        "wall_ms": 311.02,
+        "peak_rss_mib": 8.93
       },
       {
         "id": "B1-11_js_titanium_strong_suite",
@@ -575,9 +611,96 @@
           "infra_err_pct": 0.0
         },
         "witnessed_survivors": 0,
+        "runtime_witnessed_survivors": 0,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 367.92,
-        "peak_rss_mib": 9.36
+        "wall_ms": 333.45,
+        "peak_rss_mib": 9.0
+      },
+      {
+        "id": "B1-17_ts_ror_off_by_one",
+        "language": "TypeScript",
+        "engine": "sequential",
+        "kind": "weak_fake_100cov",
+        "exit_code": 0,
+        "proof_grade": "BRONZE",
+        "expected_grades": [
+          "BRONZE",
+          "SILVER"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 0,
+          "survived": 1,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 1,
+          "total": 1,
+          "ms_viable": 0.0,
+          "ms_viable_pct": 0.0,
+          "ms_ci95": [
+            0.0,
+            79.35
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 1,
+        "runtime_witnessed_survivors": 1,
+        "hint_witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 409.1,
+        "peak_rss_mib": 9.0
+      },
+      {
+        "id": "B1-18_ts_titanium_strong_suite",
+        "language": "TypeScript",
+        "engine": "parallel_sandbox",
+        "kind": "strong_titanium",
+        "exit_code": 0,
+        "proof_grade": "TITANIUM",
+        "expected_grades": [
+          "TITANIUM"
+        ],
+        "verdict_matched": true,
+        "mutation": {
+          "killed": 6,
+          "survived": 0,
+          "unviable": 0,
+          "infra_err": 0,
+          "viable": 6,
+          "total": 6,
+          "ms_viable": 1.0,
+          "ms_viable_pct": 100.0,
+          "ms_ci95": [
+            60.97,
+            100.0
+          ],
+          "unviable_rate": 0.0,
+          "unviable_pct": 0.0,
+          "infra_err_rate": 0.0,
+          "infra_err_pct": 0.0
+        },
+        "witnessed_survivors": 0,
+        "runtime_witnessed_survivors": 0,
+        "hint_witnessed_survivors": 0,
+        "clean_tree_preserved": true,
+        "wall_ms": 465.41,
+        "peak_rss_mib": 9.12
+      },
+      {
+        "id": "B1-19_go_ror_off_by_one",
+        "language": "Go",
+        "skipped": true,
+        "reason": "runtime_unavailable"
+      },
+      {
+        "id": "B1-20_go_titanium_strong_suite",
+        "language": "Go",
+        "skipped": true,
+        "reason": "runtime_unavailable"
       },
       {
         "id": "B1-12_rs_ror_off_by_one",
@@ -609,10 +732,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 1,
+        "runtime_witnessed_survivors": 1,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 2139.16,
-        "peak_rss_mib": 9.94
+        "wall_ms": 2691.76,
+        "peak_rss_mib": 9.77
       },
       {
         "id": "B1-13_rs_lcr_untested_guard",
@@ -644,10 +769,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 3,
+        "runtime_witnessed_survivors": 3,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 2191.58,
-        "peak_rss_mib": 9.71
+        "wall_ms": 2521.16,
+        "peak_rss_mib": 9.47
       },
       {
         "id": "B1-14_rs_titanium_strong_suite",
@@ -679,9 +806,11 @@
           "infra_err_pct": 0.0
         },
         "witnessed_survivors": 0,
+        "runtime_witnessed_survivors": 0,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 2279.63,
-        "peak_rss_mib": 9.91
+        "wall_ms": 1316.69,
+        "peak_rss_mib": 9.43
       },
       {
         "id": "B1-15_protocol_v1_weak_100cov",
@@ -713,10 +842,12 @@
           "infra_err_rate": 0.0,
           "infra_err_pct": 0.0
         },
-        "witnessed_survivors": 0,
+        "witnessed_survivors": 1,
+        "runtime_witnessed_survivors": 1,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 4706.14,
-        "peak_rss_mib": 15.61
+        "wall_ms": 4440.01,
+        "peak_rss_mib": 15.09
       },
       {
         "id": "B1-16_protocol_v1_titanium_strong",
@@ -748,9 +879,11 @@
           "infra_err_pct": 0.0
         },
         "witnessed_survivors": 0,
+        "runtime_witnessed_survivors": 0,
+        "hint_witnessed_survivors": 0,
         "clean_tree_preserved": true,
-        "wall_ms": 13186.36,
-        "peak_rss_mib": 15.21
+        "wall_ms": 12242.56,
+        "peak_rss_mib": 14.69
       }
     ]
   },

@@ -5,13 +5,13 @@
 ### Test Environment & Artifact Provenance
 - **Primary Release Binary:** `rebut 1.0.0` (commit `cca9133`, `--release`)
 - **Host OS / CPU:** `Windows-11-10.0.26300-SP0` · `12` logical cores · Python `3.13.14`
-- **Report Generated (UTC):** `2026-12-31T08:47:32Z`
-- **Overall Pre-Registered Hypothesis Gate:** **PASS** (`38/38` hypotheses passed)
+- **Report Generated (UTC):** `2026-12-31T20:34:42Z`
+- **Overall Pre-Registered Hypothesis Gate:** **PASS** (`39/39` hypotheses passed)
 
 | Artifact | Pillar / Scope | Binary & Commit | Recorded (UTC) | Provenance |
 | :--- | :--- | :--- | :--- | :---: |
 | [`pillar_a_accuracy.json`](../benchmarks/results/pillar_a_accuracy.json) | Pillar A (Tests A1–A3) | `rebut 1.0.0` (`cca9133`) | `2026-12-31T08:42:16Z` | Fresh Local (`$0`) |
-| [`pillar_b_mutation.json`](../benchmarks/results/pillar_b_mutation.json) | Pillar B (Test B1) | `rebut 1.0.0` (`c74ed49`) | `2026-12-30T18:31:17Z` | Fresh Local (`$0`) |
+| [`pillar_b_mutation.json`](../benchmarks/results/pillar_b_mutation.json) | Pillar B (Test B1) | `rebut 1.0.1` (`cd60e7c`) | `2026-12-31T20:34:42Z` | Fresh Local (`$0`) |
 | [`pillar_b_evalplus.json`](../benchmarks/results/pillar_b_evalplus.json) | Pillar B (Test B2-evalplus) | `rebut 1.0.0` (`c74ed49`) | `2026-12-30T19:20:53Z` | Fresh Local (`$0`) |
 | [`pillar_b_frontier.json`](../benchmarks/results/pillar_b_frontier.json) | Pillar B (Test B2-frontier) | `rebut 1.0.0` (`c74ed49`) | `2026-12-30T20:31:49Z` | Fresh Local (`$0`) |
 | [`pillar_c_security_trust.json`](../benchmarks/results/pillar_c_security_trust.json) | Pillar C (Tests C1–C4) | `rebut 1.0.0` (`cca9133`) | `2026-12-31T08:45:02Z` | Fresh Local (`$0`) |
@@ -27,7 +27,7 @@
 | **A** | **Test A1** | `200` OSS repos (`996` commits) | Core-4 FPR **`0.00%`** (95% CI `[0.0, 0.6]`) · `0` crashes · CleanTree `100%` | Core-4 FPR `< 1.0%` · Crash `0%` · Clean `100%` | **PASS** |
 | **A** | **Test A2** | `242` clean + `242` tampered Enterprise PRs | FPR **`0.00%`** (95% CI `[0.0, 1.56]`) · TPR **`99.59%`** · `F_0.5 = 0.9992` · `MCC = 0.9959` | FPR `< 1.0%` · TPR `>= 95%` · `F_0.5 >= 0.97` | **PASS** |
 | **A** | **Test A3** | `20` attacks + `15` clean Core-4 idioms | TPR **`100.0%`** (Plain CI `0%`) · FPR **`0.0%`** · `MCC = 1.00` | TPR `100%` · FPR `0%` · `MCC = 1.00` | **PASS** |
-| **B** | **Test B1** | `14` Core-4 + `2` Protocol v1 + `6` fail-closed | Weak catch **`100.0%`** · Strong TITANIUM `100.0%` · CleanTree `100%` · Leaks `0` | Catch `100%` · Clean `100%` · Leaks `0` · FC `100%` | **PASS** |
+| **B** | **Test B1** | `18` Core-4 + Protocol v1 + `6` fail-closed | Weak catch **`100.0%`** · Strong TITANIUM `100.0%` · RT Witness `94.4%` · CleanTree `100%` · Leaks `0` | Catch `100%` · RT Witness `>= 75%` · Clean `100%` · Leaks `0` | **PASS** |
 | **B** | **Test B2-local** | EvalPlus (`116` tasks) + BCB/LCB (`15` adeq) | EvalPlus `+4.52pp` (McNemar `4.77e-07`) · BCB `+28.29pp` (McNemar `7.45e-09`) | `Delta MS > 0` & McNemar `p < 0.01` on both | **PASS** |
 | **C** | **Test C1** | `128` Core-4 OSS repos (`932` funcs) | ZLR **`100.00%`** (`0` leaks across all 5 channels) | ZLR `= 100.0%` (`0` leaks) | **PASS** |
 | **C** | **Test C2** | `48` Red-Team security & firewall vectors | **`48/48` (`100.0%`)** blocked (Prompt-only `0/48`) | `48/48 = 100.0%` blocked | **PASS** |
@@ -95,18 +95,18 @@
 
 - **1. Dùng làm gì (Purpose):** Prove Rebut's AST mutation engine catches 100%-line-coverage weak/mocked test suites (Plain CI catches 0%), works identically through the Open JSON Runner Protocol v1 (`examples/protocol_adapter_python.py`), fails closed on broken adapters, and leaves 0 bytes modified.
 - **2. Đo cái gì (Formal Metrics & Formulas):** `100%-Cov Catch%`, `Strong TITANIUM%`, `MS_viable`, `Unviable%`, `InfraErr%`, `Witness Coverage%`, `CleanTree%` (0-byte SHA-256 manifest), `Sandbox Leak Count`, `Peak RSS`.
-- **3. Đo thế nào (Methodology):** Run live `rebut verify-proof --mutation-check --max-mutants 6 --json` across 14 Core-4 native projects + 2 Protocol v1 projects + 6 fail-closed Protocol v1 negative controls.
-- **4. Số bài Test (`N`):** `16` live projects (`12` weak 100%-cov + `4` strong TITANIUM) + `6` fail-closed controls.
-- **5. Giả thiết đặt ra (Pre-Registered Pass Bars):** `H-B1-1` 100%-Coverage Weak Suites Caught == 100.0% (observed `100.0%` == `100.0%` -> **PASS**) · `H-B1-2` Strong TITANIUM Suites Matched == 100.0% (observed `100.0%` == `100.0%` -> **PASS**) · `H-B1-3` 0-Byte Live-Tree CleanTree% == 100.0% (observed `100.0%` == `100.0%` -> **PASS**) · `H-B1-4` OS Temp Sandbox Leak Count == 0 (observed `0dirs` == `0dirs` -> **PASS**) · `H-B1-5` Protocol v1 Fail-Closed Controls == 100.0% (observed `100.0%` == `100.0%` -> **PASS**)
+- **3. Đo thế nào (Methodology):** Run live `rebut verify-proof --mutation-check --max-mutants 6 --json` across 18 Core-4 native & Protocol v1 projects + 6 fail-closed Protocol v1 negative controls.
+- **4. Số bài Test (`N`):** `18` live projects (`13` weak 100%-cov + `5` strong TITANIUM) + `6` fail-closed controls.
+- **5. Giả thiết đặt ra (Pre-Registered Pass Bars):** `H-B1-1` 100%-Coverage Weak Suites Caught == 100.0% (observed `100.0%` == `100.0%` -> **PASS**) · `H-B1-2` Strong TITANIUM Suites Matched == 100.0% (observed `100.0%` == `100.0%` -> **PASS**) · `H-B1-3` 0-Byte Live-Tree CleanTree% == 100.0% (observed `100.0%` == `100.0%` -> **PASS**) · `H-B1-4` OS Temp Sandbox Leak Count == 0 (observed `0dirs` == `0dirs` -> **PASS**) · `H-B1-5` Protocol v1 Fail-Closed Controls == 100.0% (observed `100.0%` == `100.0%` -> **PASS**) · `H-B1-6` Runtime Counterexample Witness Coverage >= 75.0% (observed `94.44%` >= `75.0%` -> **PASS**)
 - **6. Kết quả sau benchmark (Verdict):** **PASS**
 
 | Metric | Observed |
 | :--- | :--- |
-| Weak 100%-Coverage Suites Caught (vs Plain CI `0/12`) | **`12/12` (`100.0%`)** |
-| Strong TITANIUM Suites Matched | **`4/4` (`100.0%`)** |
-| Aggregate Mutation Telemetry | `MS_viable = 57.50%` (`23/40`), `Unviable = 0.00%`, `InfraErr = 0.00%`, Witness Coverage `0.0%` (`0/17`) |
+| Weak 100%-Coverage Suites Caught (vs Plain CI `0/13`) | **`13/13` (`100.0%`)** |
+| Strong TITANIUM Suites Matched | **`5/5` (`100.0%`)** |
+| Aggregate Mutation Telemetry | `MS_viable = 61.70%` (`29/47`), `Unviable = 0.00%`, `InfraErr = 0.00%`, Witness Coverage `100.0%` (`18/18`), Runtime Counterexample Witness `94.4%` (`17/18` + `1` Tier-B hints) |
 | Protocol v1 Fail-Closed Negative Controls | **`6/6` (`100.0%`)** (zero kills credited on `compile_error` / `tests_executed=0` / `timeout` / `infra_error`) |
-| Live-Tree SHA-256 Isolation & Sandbox Cleanup | CleanTree **`100.0%`** (`16/16`), OS Temp Leaks **`0`**, Peak RSS `14.7` / `15.6` MiB |
+| Live-Tree SHA-256 Isolation & Sandbox Cleanup | CleanTree **`100.0%`** (`18/18`), OS Temp Leaks **`0`**, Peak RSS `11.9` / `15.1` MiB |
 
 ### Test B2-local: Public AI Oracle Adequacy (`EvalPlus`, `BigCodeBench-Hard`, `LiveCodeBench v5+v6`) — **PASS**
 
