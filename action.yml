@@ -8,7 +8,7 @@
 #    the same runner UID and could read ancestor process env. Emit signed receipts on trusted
 #    `push` / merge-queue runs (or Layer-1 static PR gates with no PR test execution).
 
-name: "Rebut PR Gate"
+name: "Rebut: Day-1 Zero-Config PR Gate"
 description: "Rebut AI-written tests before production does."
 author: "Tensegral"
 branding:
