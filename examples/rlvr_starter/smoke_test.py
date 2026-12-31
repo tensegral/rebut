@@ -61,6 +61,9 @@ def init_clean_workspace(dest: Path) -> None:
         dest,
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
     )
+    # Normalize LF line endings so `git apply gold.diff` works even when checked out with CRLF on Windows.
+    for py_file in dest.rglob("*.py"):
+        py_file.write_bytes(py_file.read_bytes().replace(b"\r\n", b"\n"))
     for git_cmd in (
         ["git", "init", "-q"],
         ["git", "config", "core.autocrlf", "false"],
@@ -84,7 +87,7 @@ def verify_local_cli(rebut_bin: str) -> None:
     with tempfile.TemporaryDirectory(prefix="rebut_rlvr_smoke_") as td:
         root = Path(td)
         gold_file = root / "gold.diff"
-        gold_file.write_bytes(SAMPLE_GOLD_DIFF.read_bytes())
+        gold_file.write_bytes(SAMPLE_GOLD_DIFF.read_bytes().replace(b"\r\n", b"\n"))
 
         # 1. Clean certified task + trusted offline DSSE receipt signing & verification
         clean_ws = root / "clean_ws"

@@ -2,6 +2,15 @@
 
 All notable changes to **Rebut** (`tensegral/rebut`) will be documented in this file.
 
+## [Unreleased / 1.1.0]
+
+### Added
+- **5-Minute RLVR Starter Kit (`examples/rlvr_starter/`):** Drop-in templates for **Harbor** (`harbor/Dockerfile` using `python:3.11-slim-trixie` + static `rebut-linux-x86_64-musl` + `harbor/verifier/test.sh` with `EXIT`-trap fail-closed `reward.json` and root signing-key isolation guard), **Modal** (`modal/modal_eval.py`, `modal>=1.0`), and **Daytona** (`daytona/daytona_eval.py`, `daytona>=0.20`), backed by a clean-vs-poisoned Python sample task (`sample_task/workspace/` isolated from sibling `gold.diff`) and 1-command local smoke test (`smoke_test.py [--docker]`).
+- **Automated GitHub Maker–Checker Review Waivers (`action.yml`, `.github/scripts/auto_waiver.py`, `.github/scripts/render_pr_comment.py`):**
+  - Opt-in `auto-waive-from-reviews: "true"` (default `"false"`) synthesizes external `$RUNNER_TEMP/rebut-auto-waivers.json` inside a dedicated `GH_TOKEN`-isolated step BEFORE `Run Rebut PR Gate`, enforcing live PR `head.sha` freshness, GitHub's review state machine (`APPROVED` / `CHANGES_REQUESTED` / `DISMISSED`), exact `commit_id == PR_HEAD_SHA`, human-only `reviewer != pr_author`, and **`OWNER`-only default authorization** (expandable explicitly via `waiver-approvers` allowlist — blocking read-only org `MEMBER`s and `triage` collaborators by default).
+  - Appends a collapsible copy-pasteable `/rebut-waive <RULE> path=<PATH> reason="..."` hint block to both PR comments and Job Summaries strictly for waivable `error` findings (enforced 1-to-1 with `src/engines/pr_gate/waiver_rules.rs` via automated parity tests; never rendered for unwaivable security/sabotage rules).
+  - Adds fail-closed PR checkout verification (`cat-file -e` on `base` & `head`, `merge-base`, and `merge-base --is-ancestor "$HEAD_REF" HEAD`) plus `pull_request_review` PR comment upserts (`tests/action_auto_waiver_test.py`).
+
 ## [1.0.1] - 2027-01-01
 
 ### Fixed

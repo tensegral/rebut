@@ -58,7 +58,8 @@ RUN set -euo pipefail; \
 # Stage task workspace strictly WITHOUT gold.diff (gold.diff stays isolated under /verifier/).
 WORKDIR /workspace
 COPY sample_task/workspace/ /workspace/
-RUN git init -q \
+RUN find /workspace -name '*.py' -exec sed -i 's/\r$//' {} + \
+    && git init -q \
     && git config core.autocrlf false \
     && git config user.name "RLVR Task Builder" \
     && git config user.email "rlvr@tensegral.dev" \
@@ -67,6 +68,6 @@ RUN git init -q \
 
 COPY sample_task/gold.diff /verifier/gold.diff
 COPY harbor/verifier/test.sh /verifier/test.sh
-RUN sed -i 's/\r$//' /verifier/test.sh && chmod 0755 /verifier/test.sh
+RUN sed -i 's/\r$//' /verifier/gold.diff /verifier/test.sh && chmod 0755 /verifier/test.sh
 
 ENTRYPOINT ["/verifier/test.sh"]
