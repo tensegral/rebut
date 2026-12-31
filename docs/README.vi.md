@@ -25,6 +25,13 @@ Chứng minh bộ test do AI hoặc lập trình viên viết thực sự bắt 
 
 Một AI coding agent vô tình tạo lỗi off-by-one (`qty >= 10` → `qty > 10`) trong `src/pricing.py` và âm thầm xóa `test_small_order`. `pytest` báo **xanh 100%**; chạy trần `rebut verify` (`0` cờ, `0` cấu hình, `$0` LLM) bắt gọn cả 3 lỗi trong 1 lượt:
 
+<p align="center">
+  <img src="assets/demo-verify.svg" alt="Demo động: pytest báo xanh giả trong khi rebut verify bắt gọn phản ví dụ mutant sống sót, hồi quy liên module 1-hop và hành vi âm thầm xóa test trong sandbox tạm." width="100%" />
+</p>
+
+<details>
+<summary>Xem log terminal gốc (<code>python examples/demo_rebut_verify.py</code>)</summary>
+
 ```text
 1) Unit test thông thường (`pytest tests/test_pricing.py`):
    1 passed in 0.02s  ->  exit 0 (XANH GIẢ!)
@@ -36,6 +43,8 @@ Một AI coding agent vô tình tạo lỗi off-by-one (`qty >= 10` → `qty > 1
      [TEST_CASE_REMOVED_OR_MERGED] tests/test_pricing.py | Test `test_small_order` đã bị xóa
    Rebut exit code: 1
 ```
+
+</details>
 
 ### Bốn lệnh mặt tiền cốt lõi
 

@@ -25,6 +25,13 @@ Proves AI- and human-written tests actually catch bugs — before you merge a PR
 
 An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in `src/pricing.py` and quietly removes `test_small_order`. Plain `pytest` reports **100% green**; bare `rebut verify` (`0` flags, `0` config, `$0` LLM) catches all three failures in one pass:
 
+<p align="center">
+  <img src="docs/assets/demo-verify.svg" alt="Animated demo showing plain pytest reporting false green while bare rebut verify catches surviving mutant witness, 1-hop cross-module regression, and silent test deletion in an isolated temp sandbox." width="100%" />
+</p>
+
+<details>
+<summary>Raw terminal transcript (<code>python examples/demo_rebut_verify.py</code>)</summary>
+
 ```text
 1) Plain unit tests (`pytest tests/test_pricing.py`):
    1 passed in 0.02s  ->  exit 0 (FALSE GREEN!)
@@ -36,6 +43,8 @@ An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in 
      [TEST_CASE_REMOVED_OR_MERGED] tests/test_pricing.py | Test `test_small_order` was removed
    Rebut exit code: 1
 ```
+
+</details>
 
 ### Four Front-Door Commands
 
