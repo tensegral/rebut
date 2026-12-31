@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
   "name": "tensegral",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Rebut AI-written tests before production does.",
   "owner": {
     "name": "Tensegral",
@@ -11,7 +11,7 @@
     {
       "name": "rebut",
       "description": "Rebut AI-written tests before production does.",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "author": {
         "name": "Tensegral",
         "url": "https://github.com/tensegral"

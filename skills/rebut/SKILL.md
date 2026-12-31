@@ -1,7 +1,7 @@
 ---
 name: rebut
 description: Use when editing production code, writing or running tests, auditing PRs, certifying RLVR environments, or orchestrating Maker-Checker handoffs to verify changes with anti-tamper checks, hunk CodeGuard, AST mutation testing, blind context extraction, and Ed25519 DSSE receipts. Don't use for pure docs, Q&A, or read-only code explanations.
-version: 1.0.0
+version: 1.0.1
 license: MIT OR Apache-2.0
 ---
 

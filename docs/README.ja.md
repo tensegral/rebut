@@ -165,10 +165,10 @@ jobs:
 > - `actions/checkout` では必ず `fetch-depth: 0` を維持してください。シャロークローンでは merge-base が欠落し、差分解析および 4 段階コデリーション判定が正確に行えません。
 > - 信頼できない `pull_request` 上で `receipt-out`（ランナー環境変数に署名鍵を保持）と `mutate-paths` を併用しないでください。また `pull_request_target` で実行系・Waiver 系入力を有効にしないでください（署名済みレシートは信頼できる `push`／マージキュー、または静的 Layer-1 ゲートで発行してください）。OS/UID 分離がない状態では、未信頼テストコードが同一ランナー UID で動作して環境変数シークレットを読み取ったり Fork 権限を悪用したりする恐れがあるためです（Rebut はデフォルトで fail-closed 停止します）。
 
-### 2. スタンドアロン CLI（`v1.0.0` バイナリまたは Cargo MSRV `1.88`）
-[GitHub Releases (`v1.0.0`)](https://github.com/tensegral/rebut/releases/tag/v1.0.0) から SHA-256 検証済みバイナリ（`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`）を取得するか、ソースからインストールします：
+### 2. スタンドアロン CLI（`v1.0.1` バイナリまたは Cargo MSRV `1.88`）
+[GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) から SHA-256 検証済みバイナリ（`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`）を取得するか、ソースからインストールします：
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.0
+cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
 
 rebut verify                  # HEAD との差分に対して証明付きゲートを実行
 rebut verify --fast           # <300ms の Layer-1 AST 改ざん検知 & CodeGuard のみ

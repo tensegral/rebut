@@ -165,10 +165,10 @@ jobs:
 > - Keep `fetch-depth: 0` on `actions/checkout`, because shallow clones hide the merge-base needed for accurate diff and 4-stage co-deletion analysis.
 > - Never combine `receipt-out` (signing key in runner env) with `mutate-paths` on untrusted `pull_request` runs, and never enable execution or waiver inputs under `pull_request_target` (emit signed receipts on trusted `push` / merge-queue or static Layer-1 gates), because without OS/UID isolation untrusted test code shares the runner UID and could read env secrets or abuse fork privileges (Rebut fails closed by default).
 
-### 2. Standalone CLI (`v1.0.0` Binary or Cargo MSRV `1.88`)
-Download a SHA-256 verified binary from [GitHub Releases (`v1.0.0`)](https://github.com/tensegral/rebut/releases/tag/v1.0.0) (`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), or install from source:
+### 2. Standalone CLI (`v1.0.1` Binary or Cargo MSRV `1.88`)
+Download a SHA-256 verified binary from [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) (`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), or install from source:
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.0
+cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
 
 rebut verify                  # Full proof-carrying gate on working tree vs HEAD
 rebut verify --fast           # <300ms Layer-1 AST anti-tamper & CodeGuard only

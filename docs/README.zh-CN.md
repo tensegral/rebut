@@ -165,10 +165,10 @@ jobs:
 > - 在 `actions/checkout` 中务必保留 `fetch-depth: 0`，因为浅克隆会丢失 merge-base，导致 Diff 与 4 阶段协同删除分析失准。
 > - 切勿在不受信任的 `pull_request` 上同时启用 `receipt-out`（签名私钥位于 runner 环境变量）与 `mutate-paths`，也不要在 `pull_request_target` 下开启执行或豁免参数（请在受信任的 `push` / merge-queue 或纯静态第 1 层门禁上签发凭证），因为在无 OS/UID 隔离时，不受信任的测试代码与 runner 共享同一 UID，可能读取环境变量密钥或滥用 Fork 权限（Rebut 默认 fail-closed 拦截）。
 
-### 2. 独立 CLI（`v1.0.0` 预编译二进制或 Cargo MSRV `1.88`）
-从 [GitHub Releases (`v1.0.0`)](https://github.com/tensegral/rebut/releases/tag/v1.0.0) 下载带 SHA-256 校验的二进制（`linux-x86_64`、`linux-musl`、`linux-aarch64`、`macos-aarch64`、`macos-x86_64`、`windows-x86_64.exe`），或从源码安装：
+### 2. 独立 CLI（`v1.0.1` 预编译二进制或 Cargo MSRV `1.88`）
+从 [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) 下载带 SHA-256 校验的二进制（`linux-x86_64`、`linux-musl`、`linux-aarch64`、`macos-aarch64`、`macos-x86_64`、`windows-x86_64.exe`），或从源码安装：
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.0
+cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
 
 rebut verify                  # 针对工作区相对 HEAD 变更运行完整门禁
 rebut verify --fast           # 仅运行 <300ms 第 1 层 AST 防篡改与 CodeGuard

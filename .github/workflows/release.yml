@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+*"
+  release:
+    types: [published]
 
 permissions:
   contents: write
@@ -11,6 +13,7 @@ permissions:
 jobs:
   verify-version-parity:
     name: Verify Version Parity
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -216,11 +219,12 @@ jobs:
           test "$(wc -l < SHA256SUMS.txt)" -eq 6
           cat SHA256SUMS.txt
 
-      - name: Create GitHub Release
+      - name: Create Draft GitHub Release (ready for 1-click Marketplace publish)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           target_commitish: ${{ github.sha }}
+          draft: true
           prerelease: ${{ steps.meta.outputs.prerelease }}
           files: |
             artifacts/rebut-linux-x86_64
@@ -232,13 +236,22 @@ jobs:
             artifacts/SHA256SUMS.txt
           generate_release_notes: true
 
-      - name: Update floating v1 tag (stable v1.x.y releases only; skipped for -rc.N prereleases)
-        if: steps.meta.outputs.prerelease == 'false' && startsWith(github.ref_name, 'v1.')
+  update-floating-v1:
+    name: Update Floating v1 Tag
+    if: github.event_name == 'release' && !github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v1.')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Move floating v1 tag to published stable v1.x.y commit
         env:
-          TAG_NAME: ${{ github.ref_name }}
-          TARGET_SHA: ${{ github.sha }}
+          TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
+          TARGET_COMMIT="$(git rev-list -n 1 "refs/tags/${TAG_NAME}")"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -fa v1 -m "Update v1 floating tag to ${TAG_NAME}" "$TARGET_SHA"
+          git tag -fa v1 -m "Update v1 floating tag to ${TAG_NAME}" "$TARGET_COMMIT"
           git push origin refs/tags/v1 --force

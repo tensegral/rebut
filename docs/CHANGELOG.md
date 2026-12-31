@@ -2,6 +2,16 @@
 
 All notable changes to **Rebut** (`tensegral/rebut`) will be documented in this file.
 
+## [1.0.1] - 2027-01-01
+
+### Fixed
+- **GitHub Action YAML Parsing (`action.yml`):** Replaced 3 unindented `<<EOF` heredocs in PR comment `curl` calls with piped `printf ... | curl -sS -K -` so `action.yml` parses cleanly as valid YAML while keeping `GH_TOKEN` out of process `argv`.
+- **Self-Dogfood CI Workflow (`.github/workflows/rebut-gate.yml`):** Switched PR gate dogfooding to `uses: ./` so every PR validates live `action.yml` syntax and execution.
+
+### Changed
+- **GitHub Marketplace Listing (`action.yml`):** Shortened Action display name to **`Rebut Gate`** with `branding: { icon: shield, color: red }`, and switched `release.yml` to create Draft releases (`draft: true`) for clean 1-click Marketplace publishing while auto-updating floating `@v1` only once published.
+- **Documentation & Community Health:** Added animated pure-SVG demo (`docs/assets/demo-verify.svg`), 5-language READMEs (`EN`, `VI`, `zh-CN`, `JA`, `KO`), Action outputs & GitHub Alerts, and `.github/SECURITY.md` + `.github/CONTRIBUTING.md`.
+
 ## [1.0.0] - 2026-12-30
 
 ### Added

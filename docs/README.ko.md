@@ -165,10 +165,10 @@ jobs:
 > - `actions/checkout`에서 `fetch-depth: 0`을 유지하세요. 얕은 클론(shallow clone)은 merge-base를 숨겨 정확한 diff 및 4단계 공동 삭제 분석을 방해합니다.
 > - 신뢰할 수 없는 `pull_request`에서 `receipt-out`(러너 env에 서명 키 존재)과 `mutate-paths`를 함께 쓰지 말고 `pull_request_target`에서 실행/Waiver 옵션을 켜지 마세요(서명 영수증은 신뢰된 `push`/머지 큐 또는 정적 Layer-1 게이트에서 발급). OS/UID 격리가 없으면 신뢰되지 않은 테스트 코드가 같은 러너 UID로 실행되어 env 비밀키를 읽거나 포크 권한을 악용할 수 있습니다(Rebut은 기본 fail-closed로 차단합니다).
 
-### 2. 독립 CLI (`v1.0.0` 바이너리 또는 Cargo MSRV `1.88`)
-[GitHub Releases (`v1.0.0`)](https://github.com/tensegral/rebut/releases/tag/v1.0.0)에서 SHA-256 검증 바이너리(`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`)를 내려받거나 소스에서 설치하세요:
+### 2. 독립 CLI (`v1.0.1` 바이너리 또는 Cargo MSRV `1.88`)
+[GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1)에서 SHA-256 검증 바이너리(`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`)를 내려받거나 소스에서 설치하세요:
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.0
+cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
 
 rebut verify                  # HEAD 대비 작업 트리 전체 증명 기반 게이트
 rebut verify --fast           # <300ms Layer-1 AST 변조 탐지 & CodeGuard 전용
