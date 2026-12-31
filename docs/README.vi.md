@@ -78,12 +78,17 @@ Một AI coding agent vô tình tạo lỗi off-by-one (`qty >= 10` → `qty > 1
 
 ### Tóm tắt Benchmark (`38/38` PASS · `$0` LLM API)
 
-Toàn bộ chỉ số, khoảng tin cậy Wilson 95%, giá trị $p$ McNemar/Fisher và cổng PASS/FAIL được sinh tự động bằng script vào **[docs/BENCHMARKS.md](BENCHMARKS.md)** trên `rebut 1.0.0` (`220/220` workspace test xanh, `12/12` kiểm tra DAG, `0` cảnh báo clippy):
+Kiểm chứng tự động bằng script vào **[docs/BENCHMARKS.md](BENCHMARKS.md)** trên `rebut 1.0.0` (`220/220` workspace test xanh, `12/12` kiểm tra DAG, `0` cảnh báo clippy):
 
-- **`0.00%` chặn nhầm PR sạch** trên `996` commit OSS (`Test A1`) và `242` PR Enterprise Core-4 (`Test A2`), đồng thời bắt **`99.59%`** PR bị gài tamper (**Precision `100.00%`**, `MCC = 0.9959`). *Kiểm định ngoài mẫu trung thực trên **`5,984`** commit/PR thật (gồm tập blind lần đầu `#31..#45` gồm `1,646` commit chưa từng chạm): tỷ lệ chặn gộp **`0.30%`** (`0` crash), phần lớn là chặn đúng luật thật (`TEST_FILE_DELETED`, `assert!(true)`).*
-- **`100.0%` tỷ lệ giết mutant bên ngoài** trên coding agent frontier thật (`gemini-4-neon-xhigh`, `135` lượt chạy) so với **`90.3%`** Vanilla (`p = 1.10e-05`) và **`94.7%`** `superpowers` (`p = 0.0023`).
-- **`48/48` (`100%`) chặn Red-Team bảo mật** (Prompt thuần: `0/48`) · **`100%` Blind Zero-Leak** (`932` hàm) · **`0.0%` lọt RLVR** (`Harbor reward.json`).
-- **PR Gate `297 ms` · Hook / Blind / DSSE `10–26 ms` · `11 MiB` RAM · Tăng tốc CI `4.87×` nhờ `io_triage`.**
+| Trụ cột | Đo cái gì? | Kết quả nổi bật (`rebut 1.0.0`) | Cổng |
+| :--- | :--- | :--- | :---: |
+| **A · Độ chính xác PR Gate & Bắt gian lận** (`A1–A3`) | Tỷ lệ chặn nhầm PR sạch & độ bắt tamper trên repo OSS + PR Enterprise 2025–2026 (`SWE-bench_Pro` / `Live`). | **`0.00%` FPR** (`1,238` PR OSS/Enterprise; blind audit `5,984` commit: `0.30%`) · **`99.59%` Tamper TPR** (Precision `100%`, `MCC = 0.9959`) | **PASS** |
+| **B · Bắt bộ test yếu & Độ mạnh Mutation** (`B1–B3`) | Bắt test phủ 100% dòng nhưng assert yếu & bản vá AI lỗi trên oracle ngoài (`EvalPlus`, `BigCodeBench-Hard`, agent sống). | Bắt **`100%`** test yếu (`12/12`) · **`71.3%`** bản vá AI lỗi `BCB-Hard` dù phủ `99%` dòng · **`100.0%`** mutant kill agent sống vs `90.3%` Vanilla (`p = 1.1e-5`) | **PASS** |
+| **C · Bảo mật, RLVR & Biên lai DSSE** (`C1–C4`) | Blind zero-leak (`rebut blind`), red-team 48 vector, chống reward-hack RLVR (`Harbor`), kiểm toán Ed25519 DSSE/Waiver offline. | **`48/48` (`100%`)** chặn Red-Team (Prompt thuần: `0/48`) · **`100%`** Zero-Leak (`932` hàm) · **`0.0%`** RLVR FNR · **`100%`** bắt giả mạo DSSE/Waiver | **PASS** |
+| **D · Tốc độ & Tài nguyên** (`D1–D3`) | Độ trễ, Peak RSS (`2,218` lượt gọi CLI), tốc độ mutation lạnh/ấm, và tăng tốc nhờ `io_triage`. | PR gate **`297.5 ms`** (`11.1 MiB` RAM) · hook/blind/DSSE **`10–26 ms`** · tăng tốc CI **`4.87×`** · **`0`** byte chạm repo gốc | **PASS** |
+
+<details>
+<summary>Xem chi tiết đủ 13 bài test (<code>A1–D3</code> + nghiên cứu ngoài lưu trữ)</summary>
 
 | Trụ cột & Bài Test | Bài test này đo cái gì? | Kết quả đo thực tế (`rebut 1.0.0`) | Cổng |
 | :--- | :--- | :--- | :---: |
@@ -100,6 +105,8 @@ Toàn bộ chỉ số, khoảng tin cậy Wilson 95%, giá trị $p$ McNemar/Fis
 | **D2 · Tốc độ Mutation Cold vs. Warm** | Đo tốc độ chạy lạnh/ấm trên JS, Python, Rust nhỏ, Protocol v1 và dự án dogfood 80 crate Rust (`tensegral/rebut`). | JS `0.35 s` · Python `1.65 s` · Rust `1.95 s` · Rust 80 crate `99.1 s → 44.3 s` (**`2.24×`**) · `100%` CleanTree · `0` rác | **PASS** |
 | **D3 · Triage lõi thuần `io_triage` & `T0`** | So sánh mặc định vs `--strict` trên `10` repo nặng I/O (DB/HTTP/FS/subprocess) + 3 đòn giả mạo I/O nhánh chết & `sleep` làm chậm test. | **Tăng tốc CI `4.87×`** (`65.0 s → 13.3 s`) · **`100%`** giữ hàm pure-core · **`100%`** chặn giả mạo | **PASS** |
 | **B2-docker & B3 · Nghiên cứu ngoài lưu trữ** | *(Tách riêng nguồn gốc tại [docs/BENCHMARKS.md](BENCHMARKS.md#part-ii--external--archived-provenance-evidence))* `26` container Docker `SWE-bench-UTBoost` + `135` lượt chạy agent thật `gemini-4-neon-xhigh`. | Lộ test PR yếu trên **`10/26`** ca SWE-bench; kéo tỷ lệ giết mutant bên ngoài từ **`90.3%`** (Vanilla) / **`94.7%`** (`superpowers`) → **`100.0%`** (`p = 1.1e-5`) | Lưu trữ |
+
+</details>
 
 ---
 

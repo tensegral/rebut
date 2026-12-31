@@ -78,12 +78,17 @@ An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in 
 
 ### Benchmark Summary (`38/38` PASS · `$0` LLM API)
 
-Every metric, Wilson 95% CI, exact McNemar/Fisher $p$-value, and PASS/FAIL gate is generated programmatically into **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** on `rebut 1.0.0` (`220/220` workspace tests, `12/12` DAG checks, `0` clippy warnings):
+Programmatically verified into **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** on `rebut 1.0.0` (`220/220` workspace tests, `12/12` DAG checks, `0` clippy warnings):
 
-- **`0.00%` Clean-PR FPR** on `996` OSS commits (`Test A1`) and `242` Enterprise Core-4 PRs (`Test A2`), while catching **`99.59%`** of tampered PRs (**`100.00%` Precision**, `MCC = 0.9959`). *Extended out-of-sample audit across **`5,984`** real commits/PRs (incl. an untouched 1-shot blind holdout `#31..#45` of `1,646` commits): **`0.30%`** combined block rate (`0` crashes), predominantly genuine policy hits (`TEST_FILE_DELETED`, `assert!(true)`).*
-- **`100.0%` External Mutant Kill** on live frontier coding agents (`gemini-4-neon-xhigh`, `135` runs) vs **`90.3%`** Vanilla (`p = 1.10e-05`) and **`94.7%`** `superpowers` (`p = 0.0023`).
-- **`48/48` (`100%`) Red-Team Security Block** (Prompt-only: `0/48`) · **`100%` Blind Zero-Leak** (`932` funcs) · **`0.0%` RLVR FNR** (`Harbor` `reward.json`).
-- **`297 ms` PR Gate · `10–26 ms` Hook / Blind / DSSE · `11 MiB` RAM · `4.87×` I/O-Triage Speedup.**
+| Pillar | What It Measures | Headline Result (`rebut 1.0.0`) | Gate |
+| :--- | :--- | :--- | :---: |
+| **A · PR Gate Precision & Tamper Recall** (`A1–A3`) | Clean-PR false positives & adversarial tamper recall across OSS + 2025–2026 Enterprise PRs (`SWE-bench_Pro` / `Live`). | **`0.00%` Clean-PR FPR** (`1,238` OSS/Enterprise PRs; `5,984`-commit blind audit: `0.30%`) · **`99.59%` Tamper TPR** (`100%` Precision, `MCC = 0.9959`) | **PASS** |
+| **B · Weak-Test & Mutation Adequacy** (`B1–B3`) | Catching weak 100%-coverage tests & broken AI patches against external oracles (`EvalPlus`, `BigCodeBench-Hard`, live agents). | **`100%`** weak suites caught (`12/12`) · **`71.3%`** broken AI `BCB-Hard` patches caught despite `99%` line cov · **`100.0%`** live agent external kill vs `90.3%` Vanilla (`p = 1.1e-5`) | **PASS** |
+| **C · Security, RLVR & DSSE Proof** (`C1–C4`) | Blind zero-leak (`rebut blind`), 48-vector red-team bypasses, RLVR reward-hacking (`Harbor`), and offline Ed25519 DSSE/Waivers. | **`48/48` (`100%`)** red-team blocked (Prompt-only: `0/48`) · **`100%`** Zero-Leak (`932` funcs) · **`0.0%`** RLVR FNR · **`100%`** DSSE/Waiver forgery detection | **PASS** |
+| **D · Speed & Footprint** (`D1–D3`) | Wall latency, exact Peak RSS (`2,218` CLI runs), cold/warm mutation speed, and Pure-Core `io_triage`. | **`297.5 ms`** PR gate (`11.1 MiB` RAM) · **`10–26 ms`** hook/blind/DSSE · **`4.87×`** CI speedup via `io_triage` · **`0`** repo bytes touched | **PASS** |
+
+<details>
+<summary>Full 13-test breakdown (<code>A1–D3</code> + archived external studies)</summary>
 
 | Pillar & Test | What It Tests (Plain Description) | Observed Result (`rebut 1.0.0`) | Gate |
 | :--- | :--- | :--- | :---: |
@@ -100,6 +105,8 @@ Every metric, Wilson 95% CI, exact McNemar/Fisher $p$-value, and PASS/FAIL gate 
 | **D2 · Cold vs. Warm Mutation Speed** | Benchmarks Cold vs. Warm mutation wall time across JS, Python, Rust small, Protocol v1, and 80-crate Rust dogfood (`tensegral/rebut`). | JS `0.35 s` · Python `1.65 s` · Rust `1.95 s` · 80-crate Rust `99.1 s → 44.3 s` (**`2.24×`**) · `100%` CleanTree · `0` leaks | **PASS** |
 | **D3 · Pure-Core `io_triage` & `T0` Budget** | Compares default triage vs `--strict` across `10` stateful I/O repos (DB/HTTP/FS/subprocess) + slow-test & dead-branch anti-spoof attacks. | **`4.87×` CI speedup** (`65.0 s → 13.3 s`) · **`100%`** Pure-Core retention · **`100%`** Anti-Spoof | **PASS** |
 | **B2-docker & B3 · Archived External Studies** | *(Isolated provenance in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#part-ii--external--archived-provenance-evidence))* `26` Linux Docker `SWE-bench-UTBoost` containers + `135` live `gemini-4-neon-xhigh` agent runs. | Exposed weak tests on **`10/26`** SWE-bench PRs; lifted live agent external mutant kill from **`90.3%`** (Vanilla) / **`94.7%`** (`superpowers`) → **`100.0%`** (`p = 1.1e-5`) | Archived |
+
+</details>
 
 ---
 
