@@ -263,7 +263,7 @@ def generate_markdown_report(out_md: Path) -> tuple[bool, list[dict[str, Any]]]:
     a("| :--- | :--- | :--- | :--- | :---: |")
     for lbl, scope, obj, prov in [
         ("pillar_a_accuracy.json", "Pillar A (Tests A1–A3)", pa, "Fresh Local (`$0`)"),
-        ("pillar_b_mutation.json", "Pillar B (Test B1)", pb1, "Fresh Local (`$0`)"),
+        ("pillar_b_mutation.json", "Pillar B (Test B1)", pb1, "Fresh Linux CI (`$0`)" if (pb1 and str((pb1.get("meta") or {}).get("os", "")).startswith("Linux")) else "Fresh Local (`$0`)"),
         ("pillar_b_evalplus.json", "Pillar B (Test B2-evalplus)", pb2e, "Fresh Local (`$0`)"),
         ("pillar_b_frontier.json", "Pillar B (Test B2-frontier)", pb2f, "Fresh Local (`$0`)"),
         ("pillar_c_security_trust.json", "Pillar C (Tests C1–C4)", pc, "Fresh Local (`$0`)"),
