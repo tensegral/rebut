@@ -29,7 +29,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-REBUT_VERSION = os.environ.get("REBUT_VERSION", "1.0.1")
+REBUT_VERSION = os.environ.get("REBUT_VERSION", "1.1.0")
 REBUT_SHA256 = os.environ.get("REBUT_SHA256", "").strip().lower()
 REBUT_ASSET = "rebut-linux-x86_64-musl"
 

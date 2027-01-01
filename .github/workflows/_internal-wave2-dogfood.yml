@@ -119,3 +119,10 @@ jobs:
           python3 examples/rlvr_starter/smoke_test.py
           python3 benchmarks/pillar_b_mutation.py --rebut-bin target/release/rebut --out /tmp/pillar_b_linux.json
           python3 -c "import json; d=json.load(open('/tmp/pillar_b_linux.json')); b=d['test_b1_live_sandboxes']; s=b['summary']; rt=b['runtimes_available']; print('LINUX TEST B1:', rt, 'projects=', s['projects_executed'], 'runtime_wit=', s['runtime_witnessed_survivors'], '/', s['total_survivors'], f\"({s['runtime_witness_coverage_pct']}%)\", 'all_pass=', d['all_hypotheses_passed']); assert all(rt.values()), f'Missing runtimes: {rt}'; assert d['all_hypotheses_passed']"
+
+      - name: Upload Linux Core-4 Pillar B Receipt (incl. Go & TS)
+        uses: actions/upload-artifact@v4
+        with:
+          name: pillar-b-linux-v110
+          path: /tmp/pillar_b_linux.json
+          retention-days: 7

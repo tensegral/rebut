@@ -14,7 +14,7 @@ FROM python:3.11-slim-trixie
 
 SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
 
-ARG REBUT_VERSION=1.0.1
+ARG REBUT_VERSION=1.1.0
 ARG REBUT_SHA256=""
 ARG TARGETARCH
 

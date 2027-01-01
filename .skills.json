@@ -3,7 +3,7 @@
   "skills": [
     {
       "name": "rebut",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "description": "Neutral deterministic verification kernel & Ed25519 DSSE receipt standard for AI-written code and tests.",
       "path": "skills/rebut",
       "entry": "SKILL.md",

@@ -1,4 +1,4 @@
-# Quickstart Guide (`rebut` v1.0.1)
+# Quickstart Guide (`rebut` v1.1.0)
 
 Choose the adoption tier that fits your workflow:
 1. **Tier 1 (CI PR Gate):** Add the GitHub Action (`< 10 s` static anti-tamper + 4-stage co-deletion + hunk `CodeGuard`, 0 runtime deps).
@@ -67,9 +67,9 @@ Installs `skills/rebut/SKILL.md` (which invokes bare `rebut verify` and `rebut b
 ---
 
 ## Option C: Standalone CLI (`rebut` on `PATH`)
-Download a prebuilt release binary (SHA-256 verified against `SHA256SUMS.txt`) from [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) (`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`) and place it on your `PATH`, or build from source (requires Rust `1.88+`):
+Download a prebuilt release binary (SHA-256 verified against `SHA256SUMS.txt`) from [GitHub Releases (`v1.1.0`)](https://github.com/tensegral/rebut/releases/tag/v1.1.0) (`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`) and place it on your `PATH`, or build from source (requires Rust `1.88+`):
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
+cargo install --git https://github.com/tensegral/rebut --tag v1.1.0
 # Or from a local clone:
 cargo build --release --locked
 ./target/release/rebut --version

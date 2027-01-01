@@ -2,7 +2,7 @@
 
 All notable changes to **Rebut** (`tensegral/rebut`) will be documented in this file.
 
-## [Unreleased / 1.1.0]
+## [1.1.0] - 2027-01-02
 
 ### Added
 - **5-Minute RLVR Starter Kit (`examples/rlvr_starter/`):** Drop-in templates for **Harbor** (`harbor/Dockerfile` using `python:3.11-slim-trixie` + static `rebut-linux-x86_64-musl` + `harbor/verifier/test.sh` with `EXIT`-trap fail-closed `reward.json` and same-UID signing-key isolation guard), **Modal** (`modal/modal_eval.py`, `modal>=1.0`), and **Daytona** (`daytona/daytona_eval.py`, `daytona>=0.20`), backed by a clean-vs-poisoned Python sample task (`sample_task/workspace/` isolated from sibling `gold.diff`) and 1-command local smoke test (`smoke_test.py [--docker]`).

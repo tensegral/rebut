@@ -16,7 +16,7 @@ Verifies:
 Usage:
     python examples/rlvr_starter/smoke_test.py
     python examples/rlvr_starter/smoke_test.py --docker
-    python examples/rlvr_starter/smoke_test.py --docker --rebut-version 1.0.1
+    python examples/rlvr_starter/smoke_test.py --docker --rebut-version 1.1.0
 """
 
 from __future__ import annotations
@@ -456,7 +456,7 @@ def verify_harbor_docker(rebut_version: str) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Verify the Rebut 5-minute RLVR Starter Kit locally.")
     parser.add_argument("--docker", action="store_true", help="Also build and run the Harbor Dockerfile end-to-end.")
-    parser.add_argument("--rebut-version", default="1.0.1", help="Release version for --docker build-arg (default: 1.0.1).")
+    parser.add_argument("--rebut-version", default="1.1.0", help="Release version for --docker build-arg (default: 1.1.0).")
     args = parser.parse_args()
 
     rebut_bin = find_rebut_binary()
