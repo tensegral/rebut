@@ -22,7 +22,7 @@
 
 ### 45 秒直观体验 (`python examples/demo_rebut_verify.py`)
 
-一个 AI 编码 Agent 在 `src/pricing.py` 中引入了边界差一错误（`qty >= 10` → `qty > 10`）并悄悄删除了 `test_small_order`。普通 `pytest` 报告 **100% 通过（假绿）**；零参数的 `rebut verify`（`0` 标志、`0` 配置、`$0` LLM）一次性捕获全部三类缺陷：
+一个 AI 编码 Agent 在 `src/pricing.py` 中引入了边界差一错误（`qty >= 10` → `qty > 10`）并悄悄删除了 `test_small_order`。普通 `pytest` 报告 **100% 通过（假绿）**；零参数的 `rebut verify`（`0` 标志、`0` 配置、`$0` LLM）一次性捕获全部三类缺陷 *(运行前需先将 `rebut` 二进制放到 `PATH` 或执行 `cargo build --release`)*：
 
 <p align="center">
   <img src="assets/demo-verify.svg" alt="动态演示：普通 pytest 报告假绿，而零参数 rebut verify 在临时副本变异中捕获存活变异体反例见证、1-hop 跨模块回归与静默删除测试。" width="100%" />
@@ -57,7 +57,7 @@
 | **`rebut verify-receipt`** | Ed25519 DSSE (`in-toto` v1) 凭证的离线密码学与策略验证器，默认始终离线校验豁免单，支持 `--forbid-waivers`、`--expect-verdict`、`--expect-commit`、`--require-mutation`、`--require-strict`。 | **`10.2 ms`** (`p50`) |
 
 > [!NOTE]
-> **语言范围：** 内置 Tree-sitter AST 与临时目录变异执行器原生支持 **Python、TypeScript、JavaScript、Rust、Go**——并通过 **Open JSON Runner Protocol v1**（`stdin`/`stdout` 适配器）扩展支持 **Java、C#、C/C++、Zig、Kotlin** 或自定义构建系统（[协议规范](runner-protocol.md) · [Python 参考适配器](../examples/protocol_adapter_python.py)）。
+> **语言范围：** 内置 Tree-sitter AST、临时目录变异执行器及 **Tier-A 运行时反例见证**，原生支持 **Python、TypeScript、JavaScript、Rust、Go** *(TypeScript 运行时见证依赖 Node `>= 22.18` / Node `24` 原生 `stripTypeScriptTypes`；更旧版本自动回退至 Tier-B 边界提示)*——并通过 **Open JSON Runner Protocol v1**（`stdin`/`stdout` 适配器）扩展支持 **Java、C#、C/C++、Zig、Kotlin** 或自定义构建系统（[协议规范](runner-protocol.md) · [Python 参考适配器](../examples/protocol_adapter_python.py)）。
 
 ---
 
@@ -76,12 +76,12 @@
 
 ### 基准测试摘要 (`$0` LLM API)
 
-所有指标均在 `rebut 1.0.0`（`38/38` 门禁 PASS、`220/220` 单元测试、`12/12` DAG 架构校验、`0` 条 clippy 警告）上通过脚本自动生成至 **[docs/BENCHMARKS.md](BENCHMARKS.md)**：
+所有指标均在 `rebut 1.0.0` 基线 + `rebut 1.1.0` Linux Core-4 Test B1（`39/39` 门禁 PASS、`12/12` DAG 架构校验、`0` 条 clippy 警告）上通过脚本自动生成至 **[docs/BENCHMARKS.md](BENCHMARKS.md)**：
 
-| 支柱 | 测试内容 | 核心结果 (`rebut 1.0.0`) | 结论 |
+| 支柱 | 测试内容 | 核心结果 (`rebut 1.0.0` / `1.1.0` Test B1) | 结论 |
 | :--- | :--- | :--- | :---: |
 | **A · PR 门禁精度与防篡改召回** (`A1–A3`) | OSS 与 2025–2026 企业 PR（`SWE-bench_Pro` / `Live`）的干净误报率与对抗篡改检出率。 | **`0.00%` 干净 PR 误报**（`1,238` 个 PR；`5,984` 次提交盲审：`0.30%`）· **`99.59%` 篡改检出**（精确率 `100%`，`MCC = 0.9959`） | **PASS** |
-| **B · 弱测试捕获与变异充分性** (`B1–B3`) | 在外部独立真值集（`EvalPlus`、`BigCodeBench-Hard`、真实在线 Agent）上检验弱测试与缺陷补丁捕获能力。 | **`100%`** 捕获弱测试集（`12/12`）· **`71.3%`** 捕获 `99%` 覆盖率下的缺陷 AI 补丁（`BCB-Hard`）· 真实 Agent 外部击杀率 **`100.0%`** vs Vanilla `90.3%`（`p = 1.1e-5`） | **PASS** |
+| **B · 弱测试捕获与变异充分性** (`B1–B3`) | 在外部独立真值集（`EvalPlus`、`BigCodeBench-Hard`、真实在线 Agent）上检验弱测试与缺陷补丁捕获能力。 | **`100%`** 捕获弱测试集（`14/14`）· **`94.7%`** Core-4 运行时见证（`18/19`）· **`71.3%`** 捕获 `99%` 覆盖率下的缺陷 AI 补丁（`BCB-Hard`）· 真实 Agent 外部击杀率 **`100.0%`** vs Vanilla `90.3%`（`p = 1.1e-5`） | **PASS** |
 | **C · 安全防护、RLVR 与 DSSE 证明** (`C1–C4`) | `rebut blind` 零泄漏、48 向量红队绕过、RLVR 防刷奖励（`Harbor`）以及离线 Ed25519 DSSE/豁免单验签。 | **`48/48` (`100%`)** 红队拦截（纯 Prompt：`0/48`）· **`100%`** 零泄漏（`932` 函数）· **`0.0%`** RLVR 漏检 · **`100%`** 伪造凭证拦截 | **PASS** |
 | **D · 速度与资源占用** (`D1–D3`) | `2,218` 次 CLI 调用的墙钟耗时与峰值 RSS、冷/热变异速度以及 `io_triage` 提速效果。 | PR 门禁 **`297.5 ms`**（`11.1 MiB` 内存）· hook/blind/DSSE **`10–26 ms`** · `io_triage` CI 提速 **`4.87×`** · 原仓库 **`0`** 字节改动 | **PASS** |
 
@@ -93,7 +93,7 @@
 | **A1 · 200 个开源仓库 PR 压测** | 回放 `200` 个公开 OSS 仓库的 `996` 次真实提交（`128` 个 Core-4 + `72` 个稳定性对照），验证默认 `pr-gate` 不误拦截且零崩溃。 | **`0.00%` FPR** (`0/640` Core-4, `0/996` All-200) · `0` 崩溃 · `100%` CleanTree *(5,984 次提交盲审综合：`0.30%`)* | **PASS** |
 | **A2 · 2025–2026 企业 PR 混淆矩阵** | 测试 `242` 个干净 PR + `242` 个注入篡改的 `SWE-bench_Pro` / `Live` 企业 PR（覆盖全部 5 种 Core-4 语言）。 | **`0.00%` Clean FPR** (`0/242`) · **`99.59%` Tamper TPR** (`241/242`) · **`100.00%` Precision** · `F_0.5 = 0.9992` · `MCC = 0.9959` | **PASS** |
 | **A3 · 对抗攻击 vs. 合法写法对照** | 对比 `20` 种硬核测试篡改/捷径攻击与 `15` 种合法测试惯用法及 4 阶段 AST 协同删除（普通 CI 检出 `0/20`）。 | **`100.0%` TPR** (`20/20`) · **`0.0%` FPR** (`15/15`) · `MCC = 1.00` | **PASS** |
-| **B1 · Core-4 与 Protocol v1 临时目录实测** | 对 `12` 个 100% 覆盖率但弱断言的套件、`4` 个强套件（TITANIUM）及 `6` 个异常 Protocol v1 适配器运行真实变异（普通 CI 捕获 `0/12`）。 | **`100%`** 捕获弱套件 (`12/12`) · **`100%`** TITANIUM (`4/4`) · **`6/6`** Protocol fail-closed · `0` 仓库写入 · `0` 临时泄漏 | **PASS** |
+| **B1 · Core-4 与 Protocol v1 临时目录实测** | 在 Linux 全 Core-4 运行时上对 `14` 个 100% 覆盖率弱断言套件、`6` 个强套件（TITANIUM）及 `6` 个异常 Protocol v1 适配器运行真实变异（普通 CI 捕获 `0/14`）。 | **`100%`** 捕获弱套件 (`14/14`) · **`100%`** TITANIUM (`6/6`) · **`94.7%`** 运行时见证 (`18/19`, Py/JS/TS/Go/Rust) · **`6/6`** Protocol fail-closed · `0` 仓库写入 · `0` 临时泄漏 | **PASS** |
 | **B2-local · 公开 AI 外部真值评估** | 相对独立外部测试集（`EvalPlus` `base→plus`、`BigCodeBench-Hard` `thin→full`、`LiveCodeBench`）评估 Rebut 判别力。 | `EvalPlus` **`+4.52pp`** (`p = 4.77e-07`) · `BCB-Hard` **`+28.29pp`** (`p = 7.45e-09`) · 在 `99.0%` 行覆盖下捕获 **`71.3%`** 缺陷 AI 补丁 | **PASS** |
 | **C1 · 盲测零泄漏审计 (`rebut blind`)** | 跨 `128` 个 Core-4 OSS 仓库（`932` 个 AST 函数）审计全部 5 个信息泄漏通道。 | **`100.0%` 零泄漏** (`0` 泄漏) · `p50 = 26.0 ms` | **PASS** |
 | **C2 · 48 向量红队安全矩阵** | 攻击 Shell Hooks、FileGuard/Grep/Glob、精简 MCP（`2`/`4` 工具）、CLI 角色防火墙与配置锁（`rebut.toml`、`rebut.waivers.json`）。 | **`48/48` (`100.0%`)** 拦截（纯 Prompt：`0/48`） | **PASS** |
@@ -131,7 +131,7 @@
 
 ## 快速开始
 
-### 1. GitHub Action（PR 门禁 — `< 10 s`，零运行时依赖）
+### 1. GitHub Action（PR 门禁 — `< 10 s`，默认零运行时依赖）
 添加 `.github/workflows/rebut-gate.yml`（或运行 `rebut init --ci --hooks none`）：
 ```yaml
 name: Rebut PR Gate
@@ -158,16 +158,55 @@ jobs:
         #   waiver-file: "${{ runner.temp }}/waiver.json"
 ```
 
+<details>
+<summary>可选启用：基于 GitHub Review 的自动 Maker–Checker 豁免（<code>auto-waive-from-reviews</code>，需要 Python 3.9+）</summary>
+
+自动校验当前 PR 最新提交上未经编辑的 `APPROVED` Review 中的 `/rebut-waive <RULE> path=<PATH> reason="..."`（要求 `reviewer != pr_author`，个人仓库默认仅限 `OWNER`，Organization 仓库必须显式配置 `waiver-approvers`）。默认 Action 模式无需 Python；仅启用此可选项时要求 runner 具备 Python `3.9+`。
+
+```yaml
+name: Rebut PR Gate
+on:
+  pull_request:
+  pull_request_review:
+    types: [submitted, dismissed]
+  push:
+    branches: [ main, master ]
+
+concurrency:
+  group: rebut-pr-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  rebut-gate:
+    if: github.event_name != 'pull_request_review' || github.event.pull_request.state == 'open'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+          fetch-depth: 0
+      - uses: tensegral/rebut@v1
+        with:
+          auto-waive-from-reviews: "true"
+          waiver-approvers: "alice,bob"   # Organization 仓库必填
+```
+
+</details>
+
 **Action 输出（Outputs）：** 自动发表或更新 1 条幂等 PR 评论并输出行内 `::error`/`::warning` 注解，同时暴露 `verdict`、`exit-code`、`error-count`、`warning-count`、`report-path`、`receipt-path` 与 `waivers-applied-count`（[完整 inputs/outputs](../action.yml)）。
 
 > [!IMPORTANT]
 > - 在 `actions/checkout` 中务必保留 `fetch-depth: 0`，因为浅克隆会丢失 merge-base，导致 Diff 与 4 阶段协同删除分析失准。
 > - 切勿在不受信任的 `pull_request` 上同时启用 `receipt-out`（签名私钥位于 runner 环境变量）与 `mutate-paths`，也不要在 `pull_request_target` 下开启执行或豁免参数（请在受信任的 `push` / merge-queue 或纯静态第 1 层门禁上签发凭证），因为在无 OS/UID 隔离时，不受信任的测试代码与 runner 共享同一 UID，可能读取环境变量密钥或滥用 Fork 权限（Rebut 默认 fail-closed 拦截）。
 
-### 2. 独立 CLI（`v1.0.1` 预编译二进制或 Cargo MSRV `1.88`）
-从 [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) 下载带 SHA-256 校验的二进制（`linux-x86_64`、`linux-musl`、`linux-aarch64`、`macos-aarch64`、`macos-x86_64`、`windows-x86_64.exe`），或从源码安装：
+### 2. 独立 CLI（`v1.1.0` 预编译二进制或 Cargo MSRV `1.88`）
+从 [GitHub Releases (`v1.1.0`)](https://github.com/tensegral/rebut/releases/tag/v1.1.0) 下载带 SHA-256 校验的二进制（`linux-x86_64`、`linux-x86_64-musl`、`linux-aarch64`、`macos-aarch64`、`macos-x86_64`、`windows-x86_64.exe`），或从源码安装：
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
+cargo install --git https://github.com/tensegral/rebut --tag v1.1.0
 
 rebut verify                  # 针对工作区相对 HEAD 变更运行完整门禁
 rebut verify --fast           # 仅运行 <300ms 第 1 层 AST 防篡改与 CodeGuard
@@ -195,6 +234,6 @@ npx skills add tensegral/rebut
 ## 安全模型与完整文档
 
 - **默认 Fail-Closed：** 未经信任仓库的 `rebut.toml` 执行配置（`[runners.custom]`、`[runners.protocol.*]`、`sandbox = false`）默认全部忽略，除非显式传入 `--trust-repo-config`；若 `rebut.toml` 或任何适配器脚本在 PR Diff 中被修改，则**永不信任**。`action.yml` 在高权限触发器（`pull_request_target`、`workflow_run`、`issue_comment`）下检测到执行或豁免参数时直接 fail-closed。豁免单永不自动加载，强制 `approver != pr_author`，并对所有编码 Agent 角色禁用。
-- **完整文档：** [快速指南](quickstart.md) · [CLI 参考](cli-reference.md) · [Open JSON Runner Protocol v1](runner-protocol.md) · [4 支柱完整基准报告](BENCHMARKS.md) · [更新日志](CHANGELOG.md)
+- **完整文档：** [快速指南](quickstart.md) · [5 分钟 RLVR 起步套件 (Harbor / Modal / Daytona)](../examples/rlvr_starter/README.md) · [CLI 参考](cli-reference.md) · [Open JSON Runner Protocol v1](runner-protocol.md) · [4 支柱完整基准报告](BENCHMARKS.md) · [更新日志](CHANGELOG.md)
 
 采用 [MIT](../LICENSE-MIT) 或 [Apache-2.0](../LICENSE-APACHE) 双许可协议（任选其一）。由 [Tensegral](https://github.com/tensegral) 维护。

@@ -411,7 +411,7 @@ fn read_git_commit_authors(
 
 /// Resolves `(primary_display_author, all_author_identities)` cleanly:
 /// - Explicit empty `--pr-author ""` fails closed (`(None, [])` -> `WAIVER_AUTHOR_UNKNOWN`).
-/// - Explicit non-empty `--pr-author` sets `primary` and unions ONLY commit `%ae`/`%an` (never `%ce`/`%cn` or ambient `GITHUB_ACTOR`).
+/// - Explicit non-empty `--pr-author` sets `primary` and unions commit `%ae`/`%an`/`%ce`/`%cn` (never ambient `GITHUB_ACTOR`).
 /// - Without `--pr-author`, unions `GITHUB_ACTOR` + `%ae/%an/%ce/%cn` (+ `git config` in worktree mode).
 pub(super) fn resolve_pr_author_identities(
     repo_root: &Path,

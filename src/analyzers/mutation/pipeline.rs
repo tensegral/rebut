@@ -244,6 +244,7 @@ impl MicroMutationGate {
                 read_only,
                 jobs_override,
                 trust_repo_config,
+                enable_witness: mutation_check,
                 ..VerifyProofOptions::default()
             },
         )

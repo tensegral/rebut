@@ -287,7 +287,7 @@ def snapshot_rebut_temp_dirs() -> set[str]:
     try:
         for entry in tmp.iterdir():
             low = entry.name.lower()
-            if low.startswith("rebut_mut") or low.startswith("rebut_sandbox") or low.startswith("rebut-sandbox") or low.startswith("rebut_rlvr") or low.startswith("rebut_impact"):
+            if low.startswith("rebut_mut") or low.startswith("rebut_sandbox") or low.startswith("rebut-sandbox") or low.startswith("rebut_rlvr") or low.startswith("rebut_impact") or low.startswith("rebut_wit_"):
                 found.add(entry.name)
     except OSError:
         pass

@@ -248,7 +248,7 @@ fn harvest_python_boundary_seeds_from_tree(
     let mut strs: Vec<String> = Vec::new();
 
     let mut push_int = |v: i64| {
-        if v.abs() <= MAX_HARVESTED_MAGNITUDE && seen_ints.insert(v) && ints.len() < 16 {
+        if v.unsigned_abs() <= MAX_HARVESTED_MAGNITUDE as u64 && seen_ints.insert(v) && ints.len() < 16 {
             ints.push(v);
         }
     };
@@ -282,11 +282,11 @@ fn harvest_python_boundary_seeds_from_tree(
             let txt = node_text(node, original_code).replace(' ', "");
             if let Some(rest) = txt.strip_prefix('-') {
                 if let Ok(n) = rest.replace('_', "").parse::<i64>() {
-                    let neg = -n;
-                    if neg.abs() <= MAX_HARVESTED_MAGNITUDE {
+                    let neg = n.saturating_neg();
+                    if neg.unsigned_abs() <= MAX_HARVESTED_MAGNITUDE as u64 {
                         push_int(neg);
-                        push_int(neg - 1);
-                        push_int(neg + 1);
+                        push_int(neg.saturating_sub(1));
+                        push_int(neg.saturating_add(1));
                     }
                     continue;
                 } else if let Ok(f) = rest.replace('_', "").parse::<f64>() {

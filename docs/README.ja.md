@@ -22,7 +22,7 @@
 
 ### 45 秒デモ (`python examples/demo_rebut_verify.py`)
 
-AI コーディングエージェントが `src/pricing.py` にオフバイワンバグ（`qty >= 10` → `qty > 10`）を混入させ、`test_small_order` を密かに削除しました。通常の `pytest` は **100% グリーン（偽グリーン）**を返しますが、引数なしの `rebut verify`（フラグ `0`、設定 `0`、`$0` LLM）は 3 つの問題を一度に捕捉します：
+AI コーディングエージェントが `src/pricing.py` にオフバイワンバグ（`qty >= 10` → `qty > 10`）を混入させ、`test_small_order` を密かに削除しました。通常の `pytest` は **100% グリーン（偽グリーン）**を返しますが、引数なしの `rebut verify`（フラグ `0`、設定 `0`、`$0` LLM）は 3 つの問題を一度に捕捉します *(事前に `rebut` バイナリを `PATH` へ配置するか `cargo build --release` を実行してください)*：
 
 <p align="center">
   <img src="assets/demo-verify.svg" alt="アニメーションデモ：通常の pytest が偽グリーンを返す一方、引数なしの rebut verify が一時コピー上のミューテーションで反例ウィットネス、1-hop クロスモジュール回帰、テスト削除を検知。" width="100%" />
@@ -57,7 +57,7 @@ AI コーディングエージェントが `src/pricing.py` にオフバイワ�
 | **`rebut verify-receipt`** | Ed25519 DSSE (`in-toto` v1) レシートのオフライン暗号・ポリシー検証器。常時オフラインの Waiver 検証、`--forbid-waivers`、`--expect-verdict`、`--expect-commit`、`--require-mutation`、`--require-strict` を実装。 | **`10.2 ms`** (`p50`) |
 
 > [!NOTE]
-> **対応言語：** 組み込み Tree-sitter AST と一時ディレクトリ型ミューテーションランナーで **Python、TypeScript、JavaScript、Rust、Go** にネイティブ対応し、**Open JSON Runner Protocol v1**（`stdin`/`stdout` アダプタ）経由で **Java、C#、C/C++、Zig、Kotlin** や独自ビルドシステムにも拡張できます（[プロトコル仕様](runner-protocol.md) · [Python リファレンスアダプタ](../examples/protocol_adapter_python.py)）。
+> **対応言語：** 組み込み Tree-sitter AST、一時ディレクトリ型ミューテーションランナー、および **Tier-A 実行時反例ウィットネス**で **Python、TypeScript、JavaScript、Rust、Go** にネイティブ対応 *(TypeScript の実行時ウィットネスは Node `>= 22.18` / Node `24` の `stripTypeScriptTypes` を使用；旧版 Node では Tier-B 境界ヒントへフォールバック)* し、**Open JSON Runner Protocol v1**（`stdin`/`stdout` アダプタ）経由で **Java、C#、C/C++、Zig、Kotlin** や独自ビルドシステムにも拡張できます（[プロトコル仕様](runner-protocol.md) · [Python リファレンスアダプタ](../examples/protocol_adapter_python.py)）。
 
 ---
 
@@ -76,12 +76,12 @@ AI コーディングエージェントが `src/pricing.py` にオフバイワ�
 
 ### ベンチマーク概要 (`$0` LLM API)
 
-`rebut 1.0.0`（全 `38/38` ゲート PASS、ワークスペーステスト `220/220`、DAG 検証 `12/12`、clippy 警告 `0`）上でスクリプトにより自動検証された結果（詳細：**[docs/BENCHMARKS.md](BENCHMARKS.md)**）：
+`rebut 1.0.0` ベースライン＋`rebut 1.1.0` Linux Core-4 Test B1（全 `39/39` ゲート PASS、DAG 検証 `12/12`、clippy 警告 `0`）上でスクリプトにより自動検証された結果（詳細：**[docs/BENCHMARKS.md](BENCHMARKS.md)**）：
 
-| 柱 | 測定内容 | 主な結果 (`rebut 1.0.0`) | 判定 |
+| 柱 | 測定内容 | 主な結果 (`rebut 1.0.0` / `1.1.0` Test B1) | 判定 |
 | :--- | :--- | :--- | :---: |
 | **A · PR ゲート精度 & 改ざん検知** (`A1–A3`) | OSS および 2025–2026 企業 PR（`SWE-bench_Pro` / `Live`）におけるクリーン誤検知率と改ざん検出率。 | **`0.00%` Clean FPR**（`1,238` PR；`5,984` コミット盲検監査：`0.30%`）· **`99.59%` 改ざん検出**（適合率 `100%`, `MCC = 0.9959`） | **PASS** |
-| **B · 弱いテスト検出 & 変異十分性** (`B1–B3`) | 外部オラクル（`EvalPlus`、`BigCodeBench-Hard`、実エージェント実行）に対する弱テスト・欠陥パッチ検出能力。 | **`100%`** 弱スイート検出（`12/12`）· **`99%` 行カバレッジ**の欠陥 AI パッチを **`71.3%`** 検出（`BCB-Hard`）· 実エージェント撃破率 **`100.0%`** vs Vanilla `90.3%`（`p = 1.1e-5`） | **PASS** |
+| **B · 弱いテスト検出 & 変異十分性** (`B1–B3`) | 外部オラクル（`EvalPlus`、`BigCodeBench-Hard`、実エージェント実行）に対する弱テスト・欠陥パッチ検出能力。 | **`100%`** 弱スイート検出（`14/14`）· **`94.7%`** Core-4 実行時ウィットネス（`18/19`）· **`99%` 行カバレッジ**の欠陥 AI パッチを **`71.3%`** 検出（`BCB-Hard`）· 実エージェント撃破率 **`100.0%`** vs Vanilla `90.3%`（`p = 1.1e-5`） | **PASS** |
 | **C · セキュリティ、RLVR & DSSE 証明** (`C1–C4`) | `rebut blind` ゼロリーク、48 ベクトル・レッドチーム、RLVR 報酬ハック防止（`Harbor`）、Ed25519 DSSE/Waiver オフライン検証。 | **`48/48` (`100%`)** レッドチーム防御（プロンプトのみ：`0/48`）· **`100%`** ゼロリーク（`932` 関数）· **`0.0%`** RLVR 見逃し · **`100%`** 偽造検知 | **PASS** |
 | **D · 実行速度 & メモリ効率** (`D1–D3`) | `2,218` 回の CLI 実行レイテンシと実 Peak RSS、コールド／ウォーム変異速度、`io_triage` 高速化率。 | PR ゲート **`297.5 ms`**（`11.1 MiB` RAM）· hook/blind/DSSE **`10–26 ms`** · `io_triage` で CI **`4.87×`** 高速化 · 元リポジトリ変更 **`0`** バイト | **PASS** |
 
@@ -93,7 +93,7 @@ AI コーディングエージェントが `src/pricing.py` にオフバイワ�
 | **A1 · 200 OSS リポジトリ連続検証** | 公開 OSS `200` リポジトリの `996` 実コミット（Core-4 `128` + 安定性対照 `72`）を再生し、誤ブロック・クラッシュなしを確認。 | **`0.00%` FPR** (`0/640` Core-4, `0/996` All-200) · `0` クラッシュ · `100%` CleanTree *(5,984 コミット盲検：`0.30%`)* | **PASS** |
 | **A2 · 2025–2026 企業 PR 混同行列** | `SWE-bench_Pro` + `Live/MultiLang` のクリーン `242` PR ＋ 改ざん `242` PR（Core-4 全 5 言語）を評価。 | **`0.00%` Clean FPR** (`0/242`) · **`99.59%` Tamper TPR** (`241/242`) · **`100.00%` Precision** · `F_0.5 = 0.9992` · `MCC = 0.9959` | **PASS** |
 | **A3 · 攻撃 vs. 正常イディオム対照** | ハードなテスト改ざん攻撃 `20` 件と正当なテスト記法・4 段階コデリーション `15` 件を対比（通常 CI は `0/20`）。 | **`100.0%` TPR** (`20/20`) · **`0.0%` FPR** (`15/15`) · `MCC = 1.00` | **PASS** |
-| **B1 · Core-4 & Protocol v1 実機一時コピー検証** | 100% カバレッジ弱テスト `12` 件、強テスト TITANIUM `4` 件、壊れた Protocol v1 アダプタ `6` 件を実実行（通常 CI は `0/12`）。 | **`100%`** 弱テスト検出 (`12/12`) · **`100%`** TITANIUM (`4/4`) · **`6/6`** fail-closed · `0` 変更 · `0` リーク | **PASS** |
+| **B1 · Core-4 & Protocol v1 実機一時コピー検証** | Linux Core-4 全ランタイムで 100% カバレッジ弱テスト `14` 件、強テスト TITANIUM `6` 件、壊れた Protocol v1 アダプタ `6` 件を実実行（通常 CI は `0/14`）。 | **`100%`** 弱テスト検出 (`14/14`) · **`100%`** TITANIUM (`6/6`) · **`94.7%`** 実行時ウィットネス (`18/19`, Py/JS/TS/Go/Rust) · **`6/6`** fail-closed · `0` 変更 · `0` リーク | **PASS** |
 | **B2-local · 公開 AI 外部オラクル評価** | 独立オラクル（`EvalPlus`、`BigCodeBench-Hard`、`LiveCodeBench`）に対して循環評価なしで精度を計測。 | `EvalPlus` **`+4.52pp`** (`p = 4.77e-07`) · `BCB-Hard` **`+28.29pp`** (`p = 7.45e-09`) · `99.0%` 行カバレッジの欠陥 AI パッチを **`71.3%`** 検出 | **PASS** |
 | **C1 · ゼロリーク監査 (`rebut blind`)** | Core-4 OSS `128` リポジトリ（`932` AST 関数）で全 5 リークチャネルを監査。 | **`100.0%` Zero-Leak** (`0` リーク) · `p50 = 26.0 ms` | **PASS** |
 | **C2 · 48 ベクトル・レッドチーム** | Shell Hook、FileGuard/Grep/Glob、MCP（`2`/`4` ツール）、CLI ロールファイアウォール、設定ロックを攻撃。 | **`48/48` (`100.0%`)** 遮断（プロンプトのみ：`0/48`） | **PASS** |
@@ -131,7 +131,7 @@ AI コーディングエージェントが `src/pricing.py` にオフバイワ�
 
 ## クイックスタート
 
-### 1. GitHub Action（PR ゲート — `< 10 s`、ランタイム依存ゼロ）
+### 1. GitHub Action（PR ゲート — `< 10 s`、デフォルトでランタイム依存ゼロ）
 `.github/workflows/rebut-gate.yml` を追加（または `rebut init --ci --hooks none` を実行）：
 ```yaml
 name: Rebut PR Gate
@@ -158,16 +158,55 @@ jobs:
         #   waiver-file: "${{ runner.temp }}/waiver.json"
 ```
 
+<details>
+<summary>オプトイン：GitHub レビューによる自動 Maker–Checker Waiver（<code>auto-waive-from-reviews</code>、Python 3.9+ 必要）</summary>
+
+PR の最新コミットに対する未編集の `APPROVED` レビュー内 `/rebut-waive <RULE> path=<PATH> reason="..."` を自動検証します（`reviewer != pr_author`、個人リポジトリは `OWNER` のみ、Organization リポジトリでは `waiver-approvers` 必須）。デフォルトの Action は Python `0` 依存で、このオプトイン機能を有効化する場合のみランナーに Python `3.9+` が必要です。
+
+```yaml
+name: Rebut PR Gate
+on:
+  pull_request:
+  pull_request_review:
+    types: [submitted, dismissed]
+  push:
+    branches: [ main, master ]
+
+concurrency:
+  group: rebut-pr-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  rebut-gate:
+    if: github.event_name != 'pull_request_review' || github.event.pull_request.state == 'open'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+          fetch-depth: 0
+      - uses: tensegral/rebut@v1
+        with:
+          auto-waive-from-reviews: "true"
+          waiver-approvers: "alice,bob"   # Organization リポジトリでは必須
+```
+
+</details>
+
 **Action 出力（Outputs）：** 冪等な PR コメント 1 件とインライン `::error`/`::warning` 注釈を出力し、`verdict`、`exit-code`、`error-count`、`warning-count`、`report-path`、`receipt-path`、`waivers-applied-count` を公開します（[全 inputs/outputs](../action.yml)）。
 
 > [!IMPORTANT]
 > - `actions/checkout` では必ず `fetch-depth: 0` を維持してください。シャロークローンでは merge-base が欠落し、差分解析および 4 段階コデリーション判定が正確に行えません。
 > - 信頼できない `pull_request` 上で `receipt-out`（ランナー環境変数に署名鍵を保持）と `mutate-paths` を併用しないでください。また `pull_request_target` で実行系・Waiver 系入力を有効にしないでください（署名済みレシートは信頼できる `push`／マージキュー、または静的 Layer-1 ゲートで発行してください）。OS/UID 分離がない状態では、未信頼テストコードが同一ランナー UID で動作して環境変数シークレットを読み取ったり Fork 権限を悪用したりする恐れがあるためです（Rebut はデフォルトで fail-closed 停止します）。
 
-### 2. スタンドアロン CLI（`v1.0.1` バイナリまたは Cargo MSRV `1.88`）
-[GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) から SHA-256 検証済みバイナリ（`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`）を取得するか、ソースからインストールします：
+### 2. スタンドアロン CLI（`v1.1.0` バイナリまたは Cargo MSRV `1.88`）
+[GitHub Releases (`v1.1.0`)](https://github.com/tensegral/rebut/releases/tag/v1.1.0) から SHA-256 検証済みバイナリ（`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`）を取得するか、ソースからインストールします：
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
+cargo install --git https://github.com/tensegral/rebut --tag v1.1.0
 
 rebut verify                  # HEAD との差分に対して証明付きゲートを実行
 rebut verify --fast           # <300ms の Layer-1 AST 改ざん検知 & CodeGuard のみ
@@ -195,6 +234,6 @@ npx skills add tensegral/rebut
 ## セキュリティ方針とドキュメント
 
 - **デフォルト Fail-Closed：** 未信頼リポジトリの `rebut.toml` 実行設定（`[runners.custom]`、`[runners.protocol.*]`、`sandbox = false`）は `--trust-repo-config` を明示しない限り無視され、`rebut.toml` やアダプタが PR 差分で変更されている場合は**一切信頼しません**。`action.yml` は特権トリガー（`pull_request_target`, `workflow_run`, `issue_comment`）で実行・Waiver フラグが渡されると fail-closed で停止します。Waiver は自動読込されず `approver != pr_author` を必須とし、全コーディングエージェントロールから禁止されます。
-- **ドキュメント一覧：** [クイックスタート](quickstart.md) · [CLI リファレンス](cli-reference.md) · [Open JSON Runner Protocol v1](runner-protocol.md) · [4 本柱ベンチマーク完全報告](BENCHMARKS.md) · [変更履歴](CHANGELOG.md)
+- **ドキュメント一覧：** [クイックスタート](quickstart.md) · [5 分 RLVR スターター (Harbor / Modal / Daytona)](../examples/rlvr_starter/README.md) · [CLI リファレンス](cli-reference.md) · [Open JSON Runner Protocol v1](runner-protocol.md) · [4 本柱ベンチマーク完全報告](BENCHMARKS.md) · [変更履歴](CHANGELOG.md)
 
 [MIT](../LICENSE-MIT) または [Apache-2.0](../LICENSE-APACHE) のデュアルライセンスで提供されます。メンテナンス：[Tensegral](https://github.com/tensegral)。

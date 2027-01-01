@@ -283,6 +283,7 @@ pub fn sign_rlvr_report(
 
     let mut subjects: Vec<InTotoSubject> = Vec::new();
     if report.git_present
+        && report.git_hygiene_ok
         && let Some(h) = git_head_commit_sha(repo_path, true)
     {
         subjects.push(make_subject("git:head", "gitCommit", h));

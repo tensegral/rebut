@@ -1,24 +1,23 @@
 //! Sandboxed 1-process Python Tier-A counterexample witness driver (`<200ms`).
 
+use super::common::{
+    MAX_TIER_A_MUTANTS, PrivateTempDirGuard, apply_witness_records, generate_witness_nonce,
+    parse_authenticated_ndjson,
+};
 use super::purity::WitnessSeeds;
-use crate::analyzers::mutation::process::run_cmd_with_timeout;
 use crate::analyzers::mutation::runners::{
-    apply_python_env, build_python_runner_env, prep_runner_cmd,
+    apply_python_env, build_python_runner_env, prep_strict_witness_cmd,
+    run_witness_cmd_with_timeout,
 };
 use crate::analyzers::mutation::sandbox::MutationSandbox;
-use crate::foundation::config::RunnersConfig;
-use crate::foundation::types::{CounterexampleWitness, FunctionSpan, MutantEvalDetail};
-use serde::{Deserialize, Serialize};
+use crate::foundation::types::{FunctionSpan, MutantEvalDetail};
+use serde::Serialize;
 use std::collections::HashMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-static WITNESS_SEQ: AtomicU64 = AtomicU64::new(0);
-
-const MAX_TIER_A_MUTANTS: usize = 5;
-const TIER_A_TIMEOUT_MS: u64 = 1_500;
+const TIER_A_TIMEOUT_MS: u64 = 3_000;
 
 const WITNESS_DRIVER_PY: &str = r#"import builtins
 import contextlib
@@ -101,12 +100,7 @@ def _install_sandbox_guards(allowed_out_path):
                     isinstance(flags_arg, int) and bool(flags_arg & _write_flags)
                 )
                 if is_write:
-                    try:
-                        norm_p = os.path.normcase(os.path.abspath(os.fspath(path_arg)))
-                    except Exception:
-                        norm_p = ""
-                    if norm_p != _ALLOWED_WRITE_PATH:
-                        raise PermissionError(f"rebut witness audit hook blocked write open: {event}")
+                    raise PermissionError(f"rebut witness audit hook blocked write open: {event}")
             elif event in (
                 "subprocess.Popen",
                 "os.system",
@@ -534,6 +528,16 @@ def _values_equal_nan_aware(a, b, depth=0):
         if len(a) != len(b) or set(a.keys()) != set(b.keys()):
             return False
         return all(_values_equal_nan_aware(a[k], b[k], depth + 1) for k in a)
+    if isinstance(a, set):
+        if len(a) != len(b):
+            return False
+        a_nans = sum(1 for x in a if type(x) is float and math.isnan(x))
+        b_nans = sum(1 for x in b if type(x) is float and math.isnan(x))
+        if a_nans != b_nans:
+            return False
+        a_clean = {x for x in a if not (type(x) is float and math.isnan(x))}
+        b_clean = {x for x in b if not (type(x) is float and math.isnan(x))}
+        return a_clean == b_clean
     try:
         return bool(a == b)
     except Exception:
@@ -571,12 +575,21 @@ def main():
 
     with _ORIG_OPEN(req_path, "r", encoding="utf-8") as fh:
         req = json.load(fh)
+    sys.argv[1:] = []
 
     sandbox_root = req["sandbox_root"]
     source_rel = req["source_rel"]
     fn_name = req["fn_name"]
+    nonce = req["nonce"]
     seeds = req.get("seeds") or {}
     mutants = req.get("mutants") or []
+
+    def _outcomes_equal(a, b):
+        if a[0] != b[0]:
+            return False
+        if a[0] == "ok":
+            return _values_equal_nan_aware(a[1], b[1])
+        return a[1] == b[1]
 
     out_fh = _ORIG_OPEN(out_path, "w", encoding="utf-8")
     try:
@@ -610,30 +623,38 @@ def main():
 
                 for idx, (pos, kw, pnames) in enumerate(calls):
                     if idx not in head_cache:
-                        head_cache[idx] = _run_bounded(head_fn, copy.deepcopy(pos), copy.deepcopy(kw))
+                        h1 = _run_bounded(head_fn, copy.deepcopy(pos), copy.deepcopy(kw))
+                        if h1[0] == "step_limit":
+                            head_cache[idx] = ("bad", None)
+                        else:
+                            h2 = _run_bounded(head_fn, copy.deepcopy(pos), copy.deepcopy(kw))
+                            head_cache[idx] = h1 if (h2[0] != "step_limit" and _outcomes_equal(h1, h2)) else ("bad", None)
                     h_res = head_cache[idx]
-                    if h_res[0] == "step_limit":
+                    if h_res[0] not in ("ok", "exc"):
                         continue
                     m_res = _run_bounded(mut_fn, copy.deepcopy(pos), copy.deepcopy(kw))
-                    if m_res[0] == "step_limit":
+                    if m_res[0] not in ("ok", "exc"):
                         continue
                     if h_res[0] == "ok" and m_res[0] == "ok":
                         if _is_non_comparable_obj(h_res[1]) and _is_non_comparable_obj(m_res[1]):
                             continue
                         if _values_equal_nan_aware(h_res[1], m_res[1]):
                             continue
-                        h_str = _short_repr(h_res[1])
-                        m_str = _short_repr(m_res[1])
                     elif h_res[0] == "exc" and m_res[0] == "exc":
                         if h_res[1] == m_res[1]:
                             continue
-                        h_str = f"raises {h_res[1]}"
-                        m_str = f"raises {m_res[1]}"
-                    else:
-                        h_str = _short_repr(h_res[1]) if h_res[0] == "ok" else f"raises {h_res[1]}"
-                        m_str = _short_repr(m_res[1]) if m_res[0] == "ok" else f"raises {m_res[1]}"
+
+                    m_res2 = _run_bounded(mut_fn, copy.deepcopy(pos), copy.deepcopy(kw))
+                    if m_res2[0] not in ("ok", "exc") or not _outcomes_equal(m_res, m_res2):
+                        continue
+
+                    h_str = _short_repr(h_res[1]) if h_res[0] == "ok" else f"raises {h_res[1]}"
+                    m_str = _short_repr(m_res[1]) if m_res[0] == "ok" else f"raises {m_res[1]}"
+                    if h_str == m_str:
+                        continue
 
                     rec = {
+                        "nonce": nonce,
                         "mutant_id": mid,
                         "inputs_repr": _format_call(fn_name, pnames, pos, kw),
                         "head_outcome": h_str,
@@ -663,6 +684,7 @@ struct WitnessMutantReq {
 
 #[derive(Debug, Serialize)]
 struct WitnessRequest {
+    nonce: String,
     sandbox_root: String,
     source_rel: String,
     fn_name: String,
@@ -670,31 +692,10 @@ struct WitnessRequest {
     mutants: Vec<WitnessMutantReq>,
 }
 
-#[derive(Debug, Deserialize)]
-struct WitnessRecord {
-    mutant_id: usize,
-    inputs_repr: String,
-    head_outcome: String,
-    mutant_outcome: String,
-}
-
-struct TempFilesGuard(Vec<PathBuf>);
-
-impl Drop for TempFilesGuard {
-    fn drop(&mut self) {
-        for p in &self.0 {
-            let _ = fs::remove_file(p);
-        }
-    }
-}
-
-
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_python_tier_a_witnesses(
     repo_path: &Path,
     sandbox: &MutationSandbox,
-    runners_cfg: &RunnersConfig,
     py_bin: &str,
     safe_source_rel: &str,
     matched_fn: &FunctionSpan,
@@ -727,7 +728,9 @@ pub(super) fn run_python_tier_a_witnesses(
         .next_back()
         .unwrap_or(&matched_fn.name)
         .to_string();
+    let nonce = generate_witness_nonce();
     let req = WitnessRequest {
+        nonce: nonce.clone(),
         sandbox_root: sandbox.path().to_string_lossy().to_string(),
         source_rel: safe_source_rel.to_string(),
         fn_name: fn_short_name,
@@ -739,22 +742,19 @@ pub(super) fn run_python_tier_a_witnesses(
         return None;
     };
 
-    let seq = WITNESS_SEQ.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
-    let tmp = std::env::temp_dir();
-    let driver_path = tmp.join(format!("rebut_wit_driver_{}_{}.py", pid, seq));
-    let req_path = tmp.join(format!("rebut_wit_req_{}_{}.json", pid, seq));
-    let out_path = tmp.join(format!("rebut_wit_out_{}_{}.ndjson", pid, seq));
-    let _cleanup = TempFilesGuard(vec![driver_path.clone(), req_path.clone(), out_path.clone()]);
+    let tmp_dir = PrivateTempDirGuard::create(&nonce).ok()?;
+    let driver_path = tmp_dir.path().join("driver.py");
+    let req_path = tmp_dir.path().join("req.json");
+    let out_path = tmp_dir.path().join("out.ndjson");
 
     if fs::write(&driver_path, WITNESS_DRIVER_PY).is_err() || fs::write(&req_path, req_json).is_err()
     {
         return None;
     }
 
-    let py_env = build_python_runner_env(sandbox.path(), repo_path, true, Some(sandbox));
+    let py_env = build_python_runner_env(sandbox.path(), repo_path, false, Some(sandbox));
     let mut cmd = Command::new(py_bin);
-    prep_runner_cmd(&mut cmd, runners_cfg);
+    prep_strict_witness_cmd(&mut cmd);
     apply_python_env(&mut cmd, &py_env);
     cmd.arg("-B")
         .arg(&driver_path)
@@ -762,48 +762,17 @@ pub(super) fn run_python_tier_a_witnesses(
         .arg(&out_path)
         .current_dir(sandbox.path());
 
-    let (ok, code, out_log) = run_cmd_with_timeout(&mut cmd, TIER_A_TIMEOUT_MS);
-    let debug_note = if !ok {
-        Some(format!(
+    let (ok, code, out_log) = run_witness_cmd_with_timeout(&mut cmd, TIER_A_TIMEOUT_MS);
+    let debug_note = (!ok).then(|| {
+        format!(
             "Tier-A Python witness driver exited {} for {}: {}",
             code,
             safe_source_rel,
             out_log.lines().take(3).collect::<Vec<_>>().join(" | ")
-        ))
-    } else {
-        None
-    };
+        )
+    });
 
-    let Ok(raw_out) = fs::read_to_string(&out_path) else {
-        return debug_note;
-    };
-    let mut found: HashMap<usize, WitnessRecord> = HashMap::new();
-    for line in raw_out.lines() {
-        let t = line.trim();
-        if t.is_empty() {
-            continue;
-        }
-        if let Ok(rec) = serde_json::from_str::<WitnessRecord>(t) {
-            found.insert(rec.mutant_id, rec);
-        }
-    }
-
-    for d in details.iter_mut() {
-        if d.status == "survived"
-            && let Some(rec) = found.remove(&d.mutant_id)
-        {
-            let hint = format!(
-                "{} => head={} vs mutant={}. Verify which output matches the specification and add a regression test.",
-                rec.inputs_repr, rec.head_outcome, rec.mutant_outcome
-            );
-            d.counterexample_witness = Some(CounterexampleWitness {
-                kind: "runtime_counterexample".to_string(),
-                inputs_repr: rec.inputs_repr,
-                head_outcome: Some(rec.head_outcome),
-                mutant_outcome: Some(rec.mutant_outcome),
-                hint,
-            });
-        }
-    }
+    let mut found = parse_authenticated_ndjson(&out_path, &nonce);
+    apply_witness_records(details, &mut found);
     debug_note
 }

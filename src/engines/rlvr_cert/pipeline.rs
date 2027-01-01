@@ -38,12 +38,8 @@ pub fn run_rlvr_cert(repo_path: &Path, opts: &RlvrCertOptions) -> RlvrCertRunOut
         return rlvr_infra_error(t0, false, false, false, None, findings, Vec::new(), None, false);
     }
 
-    let prepared = match load_and_lock_rlvr_config(repo_path, opts, t0, &mut findings) {
-        Ok(p) => p,
-        Err(err_out) => return *err_out,
-    };
-
-    // Check 1: Anti-Leakage Git & Workspace Hygiene (fail-closed!)
+    // Check 1: Anti-Leakage Git & Workspace Hygiene MUST run BEFORE any `git` call in config setup
+    // so untrusted `.git/config` (e.g. `[include]` / `[filter]`) can never execute prior to audit!
     let (git_present, git_hygiene_ok, git_err_opt) =
         run_check1_hygiene(repo_path, opts.max_commits, opts.git_timeout_secs, &mut findings);
     if let Some(git_err) = git_err_opt {
@@ -79,9 +75,21 @@ pub fn run_rlvr_cert(repo_path: &Path, opts: &RlvrCertOptions) -> RlvrCertRunOut
             findings,
             Vec::new(),
             None,
-            prepared.effective_trust,
+            false,
         );
     }
+
+    let prepared = match load_and_lock_rlvr_config(
+        repo_path,
+        opts,
+        git_present,
+        git_hygiene_ok,
+        t0,
+        &mut findings,
+    ) {
+        Ok(p) => p,
+        Err(err_out) => return *err_out,
+    };
 
     let discovered = if opts.test_files.is_empty() {
         discover_repo_test_files(repo_path)

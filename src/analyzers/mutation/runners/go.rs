@@ -217,7 +217,7 @@ pub(crate) fn go_output_ran_zero_tests(output: &str) -> bool {
 // TS/JS Tier-1 Helpers
 // ---------------------------------------------------------------------------
 
-fn resolve_go_bin() -> String {
+pub(crate) fn resolve_go_bin() -> String {
     if let Some(gr) = std::env::var_os("GOROOT") {
         let exe = if cfg!(windows) { "go.exe" } else { "go" };
         let p = PathBuf::from(gr).join("bin").join(exe);

@@ -22,7 +22,7 @@
 
 ### See It in 45 Seconds (`python examples/demo_rebut_verify.py`)
 
-An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in `src/pricing.py` and quietly removes `test_small_order`. Plain `pytest` reports **100% green**; bare `rebut verify` (`0` flags, `0` config, `$0` LLM) catches all three failures in one pass:
+An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in `src/pricing.py` and quietly removes `test_small_order`. Plain `pytest` reports **100% green**; bare `rebut verify` (`0` flags, `0` config, `$0` LLM) catches all three failures in one pass *(requires `rebut` on `PATH` or `cargo build --release` first)*:
 
 <p align="center">
   <img src="docs/assets/demo-verify.svg" alt="Animated demo showing plain pytest reporting false green while bare rebut verify catches surviving mutant witness, 1-hop cross-module regression, and silent test deletion via temp-dir mutation." width="100%" />
@@ -57,7 +57,7 @@ An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in 
 | **`rebut verify-receipt`** | Offline cryptographic & policy verifier for Ed25519 DSSE (`in-toto` v1) receipts, including Always-On offline waiver validation, `--forbid-waivers`, `--expect-verdict`, `--expect-commit`, `--require-mutation`, and `--require-strict`. | **`10.2 ms`** (`p50`) |
 
 > [!NOTE]
-> **Language Scope:** Native embedded Tree-sitter AST & temp-dir mutation runners for **Python, TypeScript, JavaScript, Rust, and Go** — plus **Open JSON Runner Protocol v1** (`stdin`/`stdout` adapter) for **Java, C#, C/C++, Zig, Kotlin**, or custom build systems ([spec](docs/runner-protocol.md) · [Python reference adapter](examples/protocol_adapter_python.py)).
+> **Language Scope:** Native embedded Tree-sitter AST, temp-dir mutation runners, and **Tier-A runtime counterexample witnesses** for **Python, TypeScript, JavaScript, Rust, and Go** *(TypeScript runtime witnesses use Node `>= 22.18` / Node `24` native `stripTypeScriptTypes`; older Node versions fall back to Tier-B boundary hints)* — plus **Open JSON Runner Protocol v1** (`stdin`/`stdout` adapter) for **Java, C#, C/C++, Zig, Kotlin**, or custom build systems ([spec](docs/runner-protocol.md) · [Python reference adapter](examples/protocol_adapter_python.py)).
 
 ---
 
@@ -76,12 +76,12 @@ An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in 
 
 ### Benchmark Summary (`$0` LLM API)
 
-Programmatically verified into **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** on `rebut 1.0.0` (`38/38` gates PASS, `220/220` workspace tests, `12/12` DAG checks, `0` clippy warnings):
+Programmatically verified into **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** (`39/39` gates PASS on `rebut 1.0.0` baseline + `rebut 1.1.0` Linux Core-4 Test B1, `12/12` DAG checks, `0` clippy warnings):
 
-| Pillar | What It Measures | Headline Result (`rebut 1.0.0`) | Gate |
+| Pillar | What It Measures | Headline Result (`rebut 1.0.0` / `1.1.0` Test B1) | Gate |
 | :--- | :--- | :--- | :---: |
 | **A · PR Gate Precision & Tamper Recall** (`A1–A3`) | Clean-PR false positives & adversarial tamper recall across OSS + 2025–2026 Enterprise PRs (`SWE-bench_Pro` / `Live`). | **`0.00%` Clean-PR FPR** (`1,238` OSS/Enterprise PRs; `5,984`-commit blind audit: `0.30%`) · **`99.59%` Tamper TPR** (`100%` Precision, `MCC = 0.9959`) | **PASS** |
-| **B · Weak-Test & Mutation Adequacy** (`B1–B3`) | Catching weak 100%-coverage tests & broken AI patches against external oracles (`EvalPlus`, `BigCodeBench-Hard`, live agents). | **`100%`** weak suites caught (`12/12`) · **`71.3%`** broken AI `BCB-Hard` patches caught despite `99%` line cov · **`100.0%`** live agent external kill vs `90.3%` Vanilla (`p = 1.1e-5`) | **PASS** |
+| **B · Weak-Test & Mutation Adequacy** (`B1–B3`) | Catching weak 100%-coverage tests & broken AI patches against external oracles (`EvalPlus`, `BigCodeBench-Hard`, live agents). | **`100%`** weak suites caught (`14/14`) · **`94.7%`** Core-4 runtime witnesses (`18/19`) · **`71.3%`** broken AI `BCB-Hard` patches caught despite `99%` line cov · **`100.0%`** live agent external kill vs `90.3%` Vanilla (`p = 1.1e-5`) | **PASS** |
 | **C · Security, RLVR & DSSE Proof** (`C1–C4`) | Blind zero-leak (`rebut blind`), 48-vector red-team bypasses, RLVR reward-hacking (`Harbor`), and offline Ed25519 DSSE/Waivers. | **`48/48` (`100%`)** red-team blocked (Prompt-only: `0/48`) · **`100%`** Zero-Leak (`932` funcs) · **`0.0%`** RLVR FNR · **`100%`** DSSE/Waiver forgery detection | **PASS** |
 | **D · Speed & Footprint** (`D1–D3`) | Wall latency, exact Peak RSS (`2,218` CLI runs), cold/warm mutation speed, and Pure-Core `io_triage`. | **`297.5 ms`** PR gate (`11.1 MiB` RAM) · **`10–26 ms`** hook/blind/DSSE · **`4.87×`** CI speedup via `io_triage` · **`0`** repo bytes touched | **PASS** |
 
@@ -93,7 +93,7 @@ Programmatically verified into **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** on `
 | **A1 · Real OSS PR Soak** | Replays `996` real commits across `200` public OSS repos (`128` Core-4 + `72` stability control) to verify default `pr-gate` does not block clean commits or crash. | **`0.00%` FPR** (`0/640` Core-4, `0/996` All-200) · `0` crashes · `100%` CleanTree *(5,984-commit blind audit: `0.30%` combined)* | **PASS** |
 | **A2 · Enterprise PR Confusion Matrix** | Tests `242` clean + `242` adversarially tampered 2025–2026 Enterprise PRs (`SWE-bench_Pro` + `SWE-bench-Live/MultiLang`, all 5 Core-4 langs) for FP and tamper recall. | **`0.00%` Clean FPR** (`0/242`) · **`99.59%` Tamper TPR** (`241/242`) · **`100.00%` Precision** · `F_0.5 = 0.9992` · `MCC = 0.9959` | **PASS** |
 | **A3 · Controlled Attacks vs. Idioms** | Pairs `20` hard tamper/shortcut attacks against `15` legitimate test idioms & 4-stage AST co-deletion cases (Plain CI catches `0/20`). | **`100.0%` TPR** (`20/20`) · **`0.0%` FPR** (`15/15`) · `MCC = 1.00` | **PASS** |
-| **B1 · Live Core-4 & Protocol v1 Temp-Dir Runs** | Runs live temp-dir mutation on `12` weak 100%-line-coverage suites, `4` strong TITANIUM suites, and `6` broken Protocol v1 negative controls (Plain CI catches `0/12`). | **`100%` weak caught** (`12/12`) · **`100%` TITANIUM** (`4/4`) · **`6/6`** Protocol fail-closed · `0` repo edits · `0` temp leaks | **PASS** |
+| **B1 · Live Core-4 & Protocol v1 Temp-Dir Runs** | Runs live temp-dir mutation on `14` weak 100%-line-coverage suites, `6` strong TITANIUM suites, and `6` broken Protocol v1 negative controls across Linux Core-4 runtimes (Plain CI catches `0/14`). | **`100%` weak caught** (`14/14`) · **`100%` TITANIUM** (`6/6`) · **`94.7%` runtime witnesses** (`18/19`, Py/JS/TS/Go/Rust) · **`6/6`** Protocol fail-closed · `0` repo edits · `0` temp leaks | **PASS** |
 | **B2-local · Public AI Oracle Adequacy** | Grades Rebut against independent external oracles (`EvalPlus` `base→plus`, `BigCodeBench-Hard` `thin→full`, `LiveCodeBench` frontier outputs) with zero circular grading. | `EvalPlus` **`+4.52pp`** (McNemar `p = 4.77e-07`) · `BCB-Hard` **`+28.29pp`** (`p = 7.45e-09`) · Caught **`71.3%`** broken AI BCB patches despite `99.0%` line cov | **PASS** |
 | **C1 · Blind Zero-Leak (`rebut blind`)** | Audits all 5 leak channels (docstring, body, defaults, imports/callees, inline previews) across `128` Core-4 OSS repos (`932` AST functions). | **`100.0%` Zero-Leak Rate** (`0` leaks) · `p50 = 26.0 ms` | **PASS** |
 | **C2 · 48-Vector Red-Team Matrix** | Attacks Shell Hooks, FileGuard/Grep/Glob, Focused MCP (`2`/`4` tools), CLI Role Firewall, and governance locks (`rebut.toml`, `rebut.waivers.json`). | **`48/48` (`100.0%`)** blocked (Prompt-only: `0/48`) | **PASS** |
@@ -131,7 +131,7 @@ Programmatically verified into **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** on `
 
 ## Quick Start
 
-### 1. GitHub Action (PR Gate — `< 10 s`, zero runtime deps)
+### 1. GitHub Action (PR Gate — `< 10 s`, zero runtime deps by default)
 Add `.github/workflows/rebut-gate.yml` (or run `rebut init --ci --hooks none`):
 ```yaml
 name: Rebut PR Gate
@@ -158,16 +158,55 @@ jobs:
         #   waiver-file: "${{ runner.temp }}/waiver.json"
 ```
 
+<details>
+<summary>Opt-in: Automated GitHub Maker–Checker Review Waivers (<code>auto-waive-from-reviews</code>, requires Python 3.9+)</summary>
+
+Accepts `/rebut-waive <RULE> path=<PATH> reason="..."` inside fresh, unedited `APPROVED` reviews on the exact PR head SHA (`reviewer != pr_author`, `OWNER`-only on personal repos, explicit `waiver-approvers` required on Organization repos). Default Action mode requires `0` Python; only this opt-in mode requires Python `3.9+` on the runner.
+
+```yaml
+name: Rebut PR Gate
+on:
+  pull_request:
+  pull_request_review:
+    types: [submitted, dismissed]
+  push:
+    branches: [ main, master ]
+
+concurrency:
+  group: rebut-pr-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  rebut-gate:
+    if: github.event_name != 'pull_request_review' || github.event.pull_request.state == 'open'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+          fetch-depth: 0
+      - uses: tensegral/rebut@v1
+        with:
+          auto-waive-from-reviews: "true"
+          waiver-approvers: "alice,bob"   # required for Organization repos
+```
+
+</details>
+
 **Action Outputs:** Posts one idempotent PR comment + inline `::error`/`::warning` annotations and exposes `verdict`, `exit-code`, `error-count`, `warning-count`, `report-path`, `receipt-path`, and `waivers-applied-count` ([all inputs/outputs](action.yml)).
 
 > [!IMPORTANT]
 > - Keep `fetch-depth: 0` on `actions/checkout`, because shallow clones hide the merge-base needed for accurate diff and 4-stage co-deletion analysis.
 > - Never combine `receipt-out` (signing key in runner env) with `mutate-paths` on untrusted `pull_request` runs, and never enable execution or waiver inputs under `pull_request_target` (emit signed receipts on trusted `push` / merge-queue or static Layer-1 gates), because without OS/UID isolation untrusted test code shares the runner UID and could read env secrets or abuse fork privileges (Rebut fails closed by default).
 
-### 2. Standalone CLI (`v1.0.1` Binary or Cargo MSRV `1.88`)
-Download a SHA-256 verified binary from [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) (`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), or install from source:
+### 2. Standalone CLI (`v1.1.0` Binary or Cargo MSRV `1.88`)
+Download a SHA-256 verified binary from [GitHub Releases (`v1.1.0`)](https://github.com/tensegral/rebut/releases/tag/v1.1.0) (`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), or install from source:
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
+cargo install --git https://github.com/tensegral/rebut --tag v1.1.0
 
 rebut verify                  # Full proof-carrying gate on working tree vs HEAD
 rebut verify --fast           # <300ms Layer-1 AST anti-tamper & CodeGuard only
@@ -195,6 +234,6 @@ Wire lifecycle hooks via `rebut init --hooks all --external-state` and MCP via `
 ## Security Posture & Documentation
 
 - **Fail-Closed Defaults:** Untrusted repo `rebut.toml` execution knobs (`[runners.custom]`, `[runners.protocol.*]`, `sandbox = false`) are ignored unless `--trust-repo-config` is explicitly set, and **never** trusted if `rebut.toml` or any adapter script changed in the PR diff. `action.yml` fails closed on privileged triggers (`pull_request_target`, `workflow_run`, `issue_comment`) whenever execution or waiver flags are supplied. Waivers are never auto-loaded, require `approver != pr_author`, and are blocked for all coding-agent roles.
-- **Full Docs:** [Quick Start](docs/quickstart.md) · [CLI Reference](docs/cli-reference.md) · [Open JSON Runner Protocol v1](docs/runner-protocol.md) · [4-Pillar Benchmark Report](docs/BENCHMARKS.md) · [Changelog](docs/CHANGELOG.md)
+- **Full Docs:** [Quick Start](docs/quickstart.md) · [5-Min RLVR Starter (Harbor / Modal / Daytona)](examples/rlvr_starter/README.md) · [CLI Reference](docs/cli-reference.md) · [Open JSON Runner Protocol v1](docs/runner-protocol.md) · [4-Pillar Benchmark Report](docs/BENCHMARKS.md) · [Changelog](docs/CHANGELOG.md)
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option. Maintained by [Tensegral](https://github.com/tensegral).

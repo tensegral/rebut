@@ -22,7 +22,7 @@
 
 ### 45초 데모 (`python examples/demo_rebut_verify.py`)
 
-AI 코딩 에이전트가 `src/pricing.py`에 경계 오류(`qty >= 10` → `qty > 10`)를 넣고 `test_small_order`를 슬쩍 삭제했습니다. 일반 `pytest`는 **100% 통과(거짓 녹색)**를 보고하지만, 옵션 없는 `rebut verify`(`0` 플래그, `0` 설정, `$0` LLM)는 세 가지 결함을 한 번에 잡아냅니다:
+AI 코딩 에이전트가 `src/pricing.py`에 경계 오류(`qty >= 10` → `qty > 10`)를 넣고 `test_small_order`를 슬쩍 삭제했습니다. 일반 `pytest`는 **100% 통과(거짓 녹색)**를 보고하지만, 옵션 없는 `rebut verify`(`0` 플래그, `0` 설정, `$0` LLM)는 세 가지 결함을 한 번에 잡아냅니다 *(먼저 `rebut` 바이너리를 `PATH`에 두거나 `cargo build --release`를 실행하세요)*:
 
 <p align="center">
   <img src="assets/demo-verify.svg" alt="애니메이션 데모: 일반 pytest는 거짓 녹색을 보고하지만 기본 rebut verify는 임시 디렉터리 뮤테이션으로 반례 위트니스, 1-hop 모듈 간 회귀, 은밀한 테스트 삭제를 모두 포착합니다." width="100%" />
@@ -57,7 +57,7 @@ AI 코딩 에이전트가 `src/pricing.py`에 경계 오류(`qty >= 10` → `qty
 | **`rebut verify-receipt`** | Ed25519 DSSE (`in-toto` v1) 영수증 오프라인 암호·정책 검증기. 상시 오프라인 예외 승인(Waiver) 검증, `--forbid-waivers`, `--expect-verdict`, `--expect-commit`, `--require-mutation`, `--require-strict` 지원. | **`10.2 ms`** (`p50`) |
 
 > [!NOTE]
-> **지원 언어:** 내장 Tree-sitter AST 및 임시 디렉터리 뮤테이션 러너로 **Python, TypeScript, JavaScript, Rust, Go**를 네이티브 지원하며, **Open JSON Runner Protocol v1**(`stdin`/`stdout` 어댑터)으로 **Java, C#, C/C++, Zig, Kotlin** 또는 커스텀 빌드 시스템을 확장할 수 있습니다([프로토콜 명세](runner-protocol.md) · [Python 레퍼런스 어댑터](../examples/protocol_adapter_python.py)).
+> **지원 언어:** 내장 Tree-sitter AST, 임시 디렉터리 뮤테이션 러너 및 **Tier-A 런타임 반례 위트니스**로 **Python, TypeScript, JavaScript, Rust, Go**를 네이티브 지원합니다 *(TypeScript 런타임 위트니스는 Node `>= 22.18` / Node `24`의 `stripTypeScriptTypes`를 사용하며, 구버전 Node에서는 Tier-B 경계 힌트로 폴백합니다)* — 또한 **Open JSON Runner Protocol v1**(`stdin`/`stdout` 어댑터)으로 **Java, C#, C/C++, Zig, Kotlin** 또는 커스텀 빌드 시스템을 확장할 수 있습니다([프로토콜 명세](runner-protocol.md) · [Python 레퍼런스 어댑터](../examples/protocol_adapter_python.py)).
 
 ---
 
@@ -76,12 +76,12 @@ AI 코딩 에이전트가 `src/pricing.py`에 경계 오류(`qty >= 10` → `qty
 
 ### 벤치마크 요약 (`$0` LLM API)
 
-`rebut 1.0.0`(`38/38` 게이트 PASS, 워크스페이스 테스트 `220/220`, DAG 검증 `12/12`, clippy 경고 `0`)에서 스크립트로 자동 검증되어 **[docs/BENCHMARKS.md](BENCHMARKS.md)**에 기록되었습니다:
+`rebut 1.0.0` 기준선 + `rebut 1.1.0` Linux Core-4 Test B1(`39/39` 게이트 PASS, DAG 검증 `12/12`, clippy 경고 `0`)에서 스크립트로 자동 검증되어 **[docs/BENCHMARKS.md](BENCHMARKS.md)**에 기록되었습니다:
 
-| 축(Pillar) | 측정 대상 | 핵심 결과 (`rebut 1.0.0`) | 판정 |
+| 축(Pillar) | 측정 대상 | 핵심 결과 (`rebut 1.0.0` / `1.1.0` Test B1) | 판정 |
 | :--- | :--- | :--- | :---: |
 | **A · PR 게이트 정밀도 & 변조 탐지** (`A1–A3`) | OSS + 2025–2026 기업 PR(`SWE-bench_Pro` / `Live`)의 정상 PR 오탐률 및 적대적 변조 재현율. | **`0.00%` Clean FPR**(`1,238` PR; `5,984` 커밋 블라인드 감사: `0.30%`) · **`99.59%` 변조 탐지**(정밀도 `100%`, `MCC = 0.9959`) | **PASS** |
-| **B · 약한 테스트 포착 & 뮤테이션 충분성** (`B1–B3`) | 외부 독립 오라클(`EvalPlus`, `BigCodeBench-Hard`, 실제 에이전트) 대비 약한 테스트 및 결함 AI 패치 포착력. | **`100%`** 약한 스위트 포착(`12/12`) · **`99%` 커버리지** 결함 AI 패치 **`71.3%`** 포착(`BCB-Hard`) · 실제 에이전트 외부 제거율 **`100.0%`** vs Vanilla `90.3%`(`p = 1.1e-5`) | **PASS** |
+| **B · 약한 테스트 포착 & 뮤테이션 충분성** (`B1–B3`) | 외부 독립 오라클(`EvalPlus`, `BigCodeBench-Hard`, 실제 에이전트) 대비 약한 테스트 및 결함 AI 패치 포착력. | **`100%`** 약한 스위트 포착(`14/14`) · **`94.7%`** Core-4 런타임 위트니스(`18/19`) · **`99%` 커버리지** 결함 AI 패치 **`71.3%`** 포착(`BCB-Hard`) · 실제 에이전트 외부 제거율 **`100.0%`** vs Vanilla `90.3%`(`p = 1.1e-5`) | **PASS** |
 | **C · 보안, RLVR & DSSE 증명** (`C1–C4`) | `rebut blind` 제로 리크, 48-벡터 레드팀 우회, RLVR 보상 해킹(`Harbor`), 오프라인 Ed25519 DSSE/Waiver 검증. | **`48/48` (`100%`)** 레드팀 차단(프롬프트 단독: `0/48`) · **`100%`** 제로 리크(`932` 함수) · **`0.0%`** RLVR 미탐 · **`100%`** 위조 탐지 | **PASS** |
 | **D · 속도 & 리소스 효율** (`D1–D3`) | `2,218`회 CLI 호출 지연시간 및 실제 Peak RSS, 콜드/웜 뮤테이션 속도, `io_triage` 가속 효과. | PR 게이트 **`297.5 ms`**(`11.1 MiB` RAM) · hook/blind/DSSE **`10–26 ms`** · `io_triage` CI **`4.87×`** 가속 · 원본 저장소 수정 **`0`**바이트 | **PASS** |
 
@@ -93,7 +93,7 @@ AI 코딩 에이전트가 `src/pricing.py`에 경계 오류(`qty >= 10` → `qty
 | **A1 · 200 OSS 저장소 PR 부하 테스트** | 공개 OSS `200`개 저장소의 실제 커밋 `996`개(Core-4 `128` + 안정성 대조 `72`)를 재생하여 오탐 및 크래시 여부 검증. | **`0.00%` FPR** (`0/640` Core-4, `0/996` All-200) · `0` 크래시 · `100%` CleanTree *(5,984 커밋 블라인드 감사: `0.30%`)* | **PASS** |
 | **A2 · 2025–2026 기업 PR 혼동 행렬** | `SWE-bench_Pro` + `Live/MultiLang` 정상 PR `242`개 + 변조 PR `242`개(Core-4 5개 언어 전체) 평가. | **`0.00%` Clean FPR** (`0/242`) · **`99.59%` Tamper TPR** (`241/242`) · **`100.00%` Precision** · `F_0.5 = 0.9992` · `MCC = 0.9959` | **PASS** |
 | **A3 · 공격 vs. 정상 관용구 대조** | 강한 테스트 변조 공격 `20`건과 정상 테스트 관용구 및 4단계 공동 삭제 `15`건 비교(일반 CI는 `0/20`). | **`100.0%` TPR** (`20/20`) · **`0.0%` FPR** (`15/15`) · `MCC = 1.00` | **PASS** |
-| **B1 · Core-4 & Protocol v1 임시 복사본 실전** | 100% 커버리지 약한 테스트 `12`개, 강한 TITANIUM `4`개, 오류 Protocol v1 어댑터 `6`개 실측(일반 CI는 `0/12`). | **`100%`** 약한 테스트 포착 (`12/12`) · **`100%`** TITANIUM (`4/4`) · **`6/6`** fail-closed · `0` 수정 · `0` 잔여물 | **PASS** |
+| **B1 · Core-4 & Protocol v1 임시 복사본 실전** | Linux Core-4 전 런타임에서 100% 커버리지 약한 테스트 `14`개, 강한 TITANIUM `6`개, 오류 Protocol v1 어댑터 `6`개 실측(일반 CI는 `0/14`). | **`100%`** 약한 테스트 포착 (`14/14`) · **`100%`** TITANIUM (`6/6`) · **`94.7%`** 런타임 위트니스 (`18/19`, Py/JS/TS/Go/Rust) · **`6/6`** fail-closed · `0` 수정 · `0` 잔여물 | **PASS** |
 | **B2-local · 공개 AI 외부 오라클 평가** | 순환 평가 없이 독립 오라클(`EvalPlus`, `BigCodeBench-Hard`, `LiveCodeBench`)로 변별력 측정. | `EvalPlus` **`+4.52pp`** (`p = 4.77e-07`) · `BCB-Hard` **`+28.29pp`** (`p = 7.45e-09`) · `99.0%` 커버리지 결함 AI 패치 **`71.3%`** 포착 | **PASS** |
 | **C1 · 제로 리크 감사 (`rebut blind`)** | Core-4 OSS `128`개 저장소(`932`개 AST 함수)의 5개 정보 유출 채널 전수 감사. | **`100.0%` Zero-Leak** (`0` 유출) · `p50 = 26.0 ms` | **PASS** |
 | **C2 · 48-벡터 레드팀 보안 매트릭스** | Shell Hooks, FileGuard/Grep/Glob, MCP(`2`/`4` 도구), CLI 역할 방화벽, 설정 잠금 공격. | **`48/48` (`100.0%`)** 차단(프롬프트 단독: `0/48`) | **PASS** |
@@ -131,7 +131,7 @@ AI 코딩 에이전트가 `src/pricing.py`에 경계 오류(`qty >= 10` → `qty
 
 ## 빠른 시작
 
-### 1. GitHub Action (PR 게이트 — `< 10 s`, 런타임 의존성 없음)
+### 1. GitHub Action (PR 게이트 — `< 10 s`, 기본 런타임 의존성 없음)
 `.github/workflows/rebut-gate.yml` 추가(또는 `rebut init --ci --hooks none` 실행):
 ```yaml
 name: Rebut PR Gate
@@ -158,16 +158,55 @@ jobs:
         #   waiver-file: "${{ runner.temp }}/waiver.json"
 ```
 
+<details>
+<summary>선택 기능: GitHub 리뷰 기반 자동 Maker–Checker Waiver (<code>auto-waive-from-reviews</code>, Python 3.9+ 필요)</summary>
+
+현재 PR 헤드 커밋에 대한 미수정 `APPROVED` 리뷰의 `/rebut-waive <RULE> path=<PATH> reason="..."`을 자동 검증합니다(`reviewer != pr_author`, 개인 저장소는 `OWNER`만 허용, Organization 저장소는 `waiver-approvers` 필수). 기본 Action 모드는 Python이 불필요하며 이 선택 옵션을 켤 때만 러너에 Python `3.9+`가 필요합니다.
+
+```yaml
+name: Rebut PR Gate
+on:
+  pull_request:
+  pull_request_review:
+    types: [submitted, dismissed]
+  push:
+    branches: [ main, master ]
+
+concurrency:
+  group: rebut-pr-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  rebut-gate:
+    if: github.event_name != 'pull_request_review' || github.event.pull_request.state == 'open'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+          fetch-depth: 0
+      - uses: tensegral/rebut@v1
+        with:
+          auto-waive-from-reviews: "true"
+          waiver-approvers: "alice,bob"   # Organization 저장소 필수
+```
+
+</details>
+
 **Action 출력(Outputs):** 멱등 PR 코멘트 1개와 인라인 `::error`/`::warning` 주석을 게시하고 `verdict`, `exit-code`, `error-count`, `warning-count`, `report-path`, `receipt-path`, `waivers-applied-count`를 노출합니다([전체 inputs/outputs](../action.yml)).
 
 > [!IMPORTANT]
 > - `actions/checkout`에서 `fetch-depth: 0`을 유지하세요. 얕은 클론(shallow clone)은 merge-base를 숨겨 정확한 diff 및 4단계 공동 삭제 분석을 방해합니다.
 > - 신뢰할 수 없는 `pull_request`에서 `receipt-out`(러너 env에 서명 키 존재)과 `mutate-paths`를 함께 쓰지 말고 `pull_request_target`에서 실행/Waiver 옵션을 켜지 마세요(서명 영수증은 신뢰된 `push`/머지 큐 또는 정적 Layer-1 게이트에서 발급). OS/UID 격리가 없으면 신뢰되지 않은 테스트 코드가 같은 러너 UID로 실행되어 env 비밀키를 읽거나 포크 권한을 악용할 수 있습니다(Rebut은 기본 fail-closed로 차단합니다).
 
-### 2. 독립 CLI (`v1.0.1` 바이너리 또는 Cargo MSRV `1.88`)
-[GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1)에서 SHA-256 검증 바이너리(`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`)를 내려받거나 소스에서 설치하세요:
+### 2. 독립 CLI (`v1.1.0` 바이너리 또는 Cargo MSRV `1.88`)
+[GitHub Releases (`v1.1.0`)](https://github.com/tensegral/rebut/releases/tag/v1.1.0)에서 SHA-256 검증 바이너리(`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`)를 내려받거나 소스에서 설치하세요:
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
+cargo install --git https://github.com/tensegral/rebut --tag v1.1.0
 
 rebut verify                  # HEAD 대비 작업 트리 전체 증명 기반 게이트
 rebut verify --fast           # <300ms Layer-1 AST 변조 탐지 & CodeGuard 전용
@@ -195,6 +234,6 @@ npx skills add tensegral/rebut
 ## 보안 모델 및 문서
 
 - **기본 Fail-Closed:** 신뢰되지 않은 저장소의 `rebut.toml` 실행 설정(`[runners.custom]`, `[runners.protocol.*]`, `sandbox = false`)은 `--trust-repo-config`를 명시하지 않으면 무시되며, PR diff에서 `rebut.toml`이나 어댑터 스크립트가 변경된 경우 **절대 신뢰하지 않습니다**. `action.yml`은 특권 트리거(`pull_request_target`, `workflow_run`, `issue_comment`)에서 실행/Waiver 플래그가 주어지면 fail-closed로 종료합니다. Waiver는 자동 로드되지 않으며 `approver != pr_author`를 강제하고 모든 코딩 에이전트 역할에서 차단됩니다.
-- **전체 문서:** [빠른 안내](quickstart.md) · [CLI 레퍼런스](cli-reference.md) · [Open JSON Runner Protocol v1](runner-protocol.md) · [4-Pillar 전체 벤치마크 보고서](BENCHMARKS.md) · [변경 이력](CHANGELOG.md)
+- **전체 문서:** [빠른 안내](quickstart.md) · [5분 RLVR 스타터 (Harbor / Modal / Daytona)](../examples/rlvr_starter/README.md) · [CLI 레퍼런스](cli-reference.md) · [Open JSON Runner Protocol v1](runner-protocol.md) · [4-Pillar 전체 벤치마크 보고서](BENCHMARKS.md) · [변경 이력](CHANGELOG.md)
 
 [MIT](../LICENSE-MIT) 또는 [Apache-2.0](../LICENSE-APACHE) 듀얼 라이선스로 배포됩니다. 관리: [Tensegral](https://github.com/tensegral).

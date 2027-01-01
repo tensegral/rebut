@@ -83,6 +83,30 @@ pub(crate) fn prep_runner_cmd(cmd: &mut Command, runners_cfg: &RunnersConfig) {
     }
 }
 
+/// Strict fail-closed environment scrubbing for pure Tier-A witness drivers: unconditionally
+/// clears ambient/user allowlist env vars regardless of `runners_cfg.sandbox` or
+/// `trust_repo_config`, and strips runtime injection hooks (`NODE_OPTIONS`, `RUSTC_WRAPPER`, `GOFLAGS`, etc.).
+pub(crate) fn prep_strict_witness_cmd(cmd: &mut Command) {
+    apply_sandbox_env_allowlist(cmd, &[]);
+    for key in [
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "NODE_REPL_EXTERNAL_MODULE",
+        "RUSTFLAGS",
+        "CARGO_ENCODED_RUSTFLAGS",
+        "RUSTC_WRAPPER",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "GOFLAGS",
+        "GOENV",
+    ] {
+        cmd.env_remove(key);
+    }
+}
+
+pub(crate) fn run_witness_cmd_with_timeout(cmd: &mut Command, timeout_ms: u64) -> (bool, i32, String) {
+    run_cmd_with_timeout(cmd, timeout_ms)
+}
+
 pub(crate) fn resolve_on_path(bin_name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {

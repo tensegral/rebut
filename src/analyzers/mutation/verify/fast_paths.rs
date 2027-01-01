@@ -94,6 +94,7 @@ fn try_rust_schemata_fast(a: &VerifyFastPathsArgs<'_>, out: &mut VerifyFastPaths
     ) {
         RustSchemataRawOutcome::Completed {
             acc,
+            compile_ms,
             bin_baseline_ms,
             bin_timeout_ms,
             entry_trap_confirmed: et_ok,
@@ -114,6 +115,7 @@ fn try_rust_schemata_fast(a: &VerifyFastPathsArgs<'_>, out: &mut VerifyFastPaths
                 a.sb_tier.clone(),
                 "rust_schemata",
                 bin_baseline_ms,
+                Some(compile_ms),
                 bin_timeout_ms,
                 Some(sb),
                 a.runners_cfg,
@@ -223,6 +225,7 @@ fn try_py_batch_fast(a: &VerifyFastPathsArgs<'_>, out: &mut VerifyFastPathsOutco
                 a.sb_tier.clone(),
                 "python_inprocess",
                 out.baseline_ms,
+                None,
                 per_run_timeout_ms,
                 Some(sb),
                 a.runners_cfg,

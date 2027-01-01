@@ -2,11 +2,11 @@
 """
 Pillar B (`Test B1`) — Live Core-4 Mutation Sandboxes & Open JSON Runner Protocol v1.
 
-Evaluates Rebut v1.0.0's live AST mutation engine across:
-  - 14 Core-4 Native Live Sandboxes (Python 7, JavaScript 4, Rust 3):
-      * 11 Weak / 100%-Coverage-Illusion suites (Entry-Trap mocked SUT, ROR off-by-one, LCR auth guard,
-        SBR side-effect, AOR weak smoke assert, raise-to-pass) — Plain CI catches 0/11 (0.0%).
-      * 3 Strong TITANIUM suites (100% boundary + branch coverage).
+Evaluates Rebut's live AST mutation & Core-4 Tier-A counterexample witness engine across:
+  - 18 Core-4 Native Live Sandboxes (Python 7, JavaScript 4, TypeScript 2, Go 2, Rust 3):
+      * 13 Weak / 100%-Coverage-Illusion suites (Entry-Trap mocked SUT, ROR off-by-one, LCR auth guard,
+        SBR side-effect, AOR weak smoke assert, raise-to-pass) — Plain CI catches 0/13 (0.0%).
+      * 5 Strong TITANIUM suites (100% boundary + branch coverage).
   - 2 Open JSON Runner Protocol v1 Projects (using reference adapter `examples/protocol_adapter_python.py`):
       * 1 Weak 100%-Coverage suite -> caught (`BRONZE`/`SILVER`).
       * 1 Strong TITANIUM suite -> `TITANIUM` (`100%` kill).
@@ -69,9 +69,24 @@ def _dir_sha256_manifest(root: Path, skip_dirs: set[str] | None = None) -> dict[
 
 
 def _detect_runtimes() -> dict[str, bool]:
+    node_bin = shutil.which("node")
+    ts_native = False
+    if node_bin is not None:
+        import subprocess
+        try:
+            r = subprocess.run(
+                [node_bin, "-e", "process.exit(Boolean(process.features && process.features.typescript) && typeof require('module').stripTypeScriptTypes === 'function' ? 0 : 1)"],
+                capture_output=True,
+                timeout=10,
+            )
+            ts_native = r.returncode == 0
+        except Exception:
+            ts_native = False
     return {
-        "Python": shutil.which("pytest") is not None or shutil.which("python") is not None,
-        "JavaScript": shutil.which("node") is not None,
+        "Python": shutil.which("pytest") is not None or shutil.which("python") is not None or shutil.which("python3") is not None,
+        "JavaScript": node_bin is not None,
+        "TypeScript": ts_native,
+        "Go": shutil.which("go") is not None,
         "Rust": shutil.which("cargo") is not None,
     }
 
@@ -79,7 +94,7 @@ def _detect_runtimes() -> dict[str, bool]:
 def _parse_mutation_details(mp: dict[str, Any]) -> dict[str, int]:
     details = mp.get("details") or []
     if details:
-        killed = survived = unviable = infra_err = witnessed = 0
+        killed = survived = unviable = infra_err = witnessed = runtime_wit = hint_wit = 0
         for d in details:
             st = str(d.get("status") or "").strip().lower()
             vd = str(d.get("verdict") or "").strip().upper()
@@ -87,8 +102,13 @@ def _parse_mutation_details(mp: dict[str, Any]) -> dict[str, int]:
                 killed += 1
             elif st == "survived" or vd.startswith("SURVIVED"):
                 survived += 1
-                if d.get("counterexample_witness") is not None:
+                w = d.get("counterexample_witness")
+                if w is not None:
                     witnessed += 1
+                    if isinstance(w, dict) and w.get("kind") == "runtime_counterexample":
+                        runtime_wit += 1
+                    else:
+                        hint_wit += 1
             elif st in ("unviable", "stillborn", "compile_error") or vd.startswith("UNVIABLE"):
                 unviable += 1
             elif st in ("infra_error", "timeout", "error", "failed") or vd.startswith(("INFRA_ERROR", "TIMEOUT")):
@@ -99,6 +119,8 @@ def _parse_mutation_details(mp: dict[str, Any]) -> dict[str, int]:
             "unviable": unviable,
             "infra_err": infra_err,
             "witnessed_survivors": witnessed,
+            "runtime_witnessed_survivors": runtime_wit,
+            "hint_witnessed_survivors": hint_wit,
         }
     return {
         "killed": int(mp.get("mutants_killed") or 0),
@@ -106,6 +128,8 @@ def _parse_mutation_details(mp: dict[str, Any]) -> dict[str, int]:
         "unviable": 0,
         "infra_err": 1 if mp.get("mutation_gate_status") == "infra_error" else 0,
         "witnessed_survivors": 0,
+        "runtime_witnessed_survivors": 0,
+        "hint_witnessed_survivors": 0,
     }
 
 
@@ -265,6 +289,68 @@ def _core4_native_cases() -> list[dict[str, Any]]:
             "files": {
                 "src/price.js": "function calcPrice(base, fee) {\n  if (base >= 100) {\n    return base + fee - 10;\n  }\n  return base + fee;\n}\nmodule.exports = { calcPrice };\n",
                 "tests/price.test.js": "const assert = require('assert');\nconst { calcPrice } = require('../src/price.js');\nassert.strictEqual(calcPrice(100, 5), 95);\nassert.strictEqual(calcPrice(99, 5), 104);\nassert.strictEqual(calcPrice(20, 7), 27);\n",
+            },
+        },
+        # --- TypeScript (2 cases: 1 weak ROR + 1 strong TITANIUM; Node >= 22.18 native strip-types) ---
+        {
+            "id": "B1-17_ts_ror_off_by_one",
+            "lang": "TypeScript",
+            "engine": "parallel_sandbox",
+            "kind": "weak_fake_100cov",
+            "expect_grade_in": ["BRONZE", "SILVER"],
+            "target": "FUNC:isDiscountEligible",
+            "source_file": "src/discount.ts",
+            "test_target": "tests/discount.test.ts",
+            "files": {
+                "package.json": '{"type":"module"}\n',
+                "src/discount.ts": "export function isDiscountEligible(total: number): boolean {\n  return total >= 100;\n}\n",
+                "tests/discount.test.ts": "import assert from 'node:assert/strict';\nimport { isDiscountEligible } from '../src/discount.ts';\nassert.equal(isDiscountEligible(150), true);\nassert.equal(isDiscountEligible(50), false);\n",
+            },
+        },
+        {
+            "id": "B1-18_ts_titanium_strong_suite",
+            "lang": "TypeScript",
+            "engine": "parallel_sandbox",
+            "kind": "strong_titanium",
+            "expect_grade_in": ["TITANIUM"],
+            "target": "FUNC:applyTier",
+            "source_file": "src/tier.ts",
+            "test_target": "tests/tier.test.ts",
+            "files": {
+                "package.json": '{"type":"module"}\n',
+                "src/tier.ts": "export function applyTier(total: number, vip: boolean): number {\n  if (total >= 100 && vip) {\n    return total - 20;\n  }\n  return total;\n}\n",
+                "tests/tier.test.ts": "import assert from 'node:assert/strict';\nimport { applyTier } from '../src/tier.ts';\nassert.equal(applyTier(100, true), 80);\nassert.equal(applyTier(99, true), 99);\nassert.equal(applyTier(100, false), 100);\nassert.equal(applyTier(50, false), 50);\n",
+            },
+        },
+        # --- Go (2 cases: 1 weak ROR + 1 strong TITANIUM; runs when `go` is on PATH) ---
+        {
+            "id": "B1-19_go_ror_off_by_one",
+            "lang": "Go",
+            "engine": "parallel_sandbox",
+            "kind": "weak_fake_100cov",
+            "expect_grade_in": ["BRONZE", "SILVER"],
+            "target": "FUNC:Qualifies",
+            "source_file": "qualifies.go",
+            "test_target": "qualifies_test.go",
+            "files": {
+                "go.mod": "module example.com/b1go\n\ngo 1.21\n",
+                "qualifies.go": "package b1go\nfunc Qualifies(score int) bool {\n\treturn score >= 100\n}\n",
+                "qualifies_test.go": "package b1go\nimport \"testing\"\nfunc TestQualifies(t *testing.T) {\n\tif !Qualifies(150) { t.Fatal(\"expected true\") }\n\tif Qualifies(50) { t.Fatal(\"expected false\") }\n}\n",
+            },
+        },
+        {
+            "id": "B1-20_go_titanium_strong_suite",
+            "lang": "Go",
+            "engine": "parallel_sandbox",
+            "kind": "strong_titanium",
+            "expect_grade_in": ["TITANIUM"],
+            "target": "FUNC:NetPrice",
+            "source_file": "net.go",
+            "test_target": "net_test.go",
+            "files": {
+                "go.mod": "module example.com/b1gotit\n\ngo 1.21\n",
+                "net.go": "package b1gotit\nfunc NetPrice(total int, vip bool) int {\n\tif total >= 100 && vip {\n\t\treturn total - 20\n\t}\n\treturn total\n}\n",
+                "net_test.go": "package b1gotit\nimport \"testing\"\nfunc TestNetPrice(t *testing.T) {\n\tif NetPrice(100, true) != 80 { t.Fatal(\"100,true\") }\n\tif NetPrice(99, true) != 99 { t.Fatal(\"99,true\") }\n\tif NetPrice(100, false) != 100 { t.Fatal(\"100,false\") }\n\tif NetPrice(50, false) != 50 { t.Fatal(\"50,false\") }\n}\n",
             },
         },
         # --- Rust (3 cases: 2 weak + 1 strong TITANIUM) ---
@@ -439,13 +525,13 @@ def _run_protocol_fail_closed_controls(rebut_bin: Path) -> dict[str, Any]:
 
 def run_test_b1(rebut_bin: Path) -> dict[str, Any]:
     runtimes = _detect_runtimes()
-    print(f"\n=== TEST B1: 16 Live Core-4 + Protocol v1 Mutation Sandboxes (runtimes={runtimes}) ===", flush=True)
+    cases = _core4_native_cases() + _protocol_v1_cases()
+    print(f"\n=== TEST B1: {len(cases)} Live Core-4 + Protocol v1 Mutation Sandboxes (runtimes={runtimes}) ===", flush=True)
     t0 = time.perf_counter()
     before_tmp = snapshot_rebut_temp_dirs()
 
-    cases = _core4_native_cases() + _protocol_v1_cases()
     rows: list[dict[str, Any]] = []
-    tot_killed = tot_survived = tot_unviable = tot_infra = tot_witnessed = 0
+    tot_killed = tot_survived = tot_unviable = tot_infra = tot_witnessed = tot_rt_wit = tot_hint_wit = 0
     weak_total = weak_caught = strong_total = strong_titanium = isolated_n = 0
     wall_ms_list: list[float] = []
     rss_list: list[float | None] = []
@@ -498,6 +584,8 @@ def run_test_b1(rebut_bin: Path) -> dict[str, Any]:
             tot_unviable += dc["unviable"]
             tot_infra += dc["infra_err"]
             tot_witnessed += dc["witnessed_survivors"]
+            tot_rt_wit += dc["runtime_witnessed_survivors"]
+            tot_hint_wit += dc["hint_witnessed_survivors"]
             wall_ms_list.append(wall_ms)
             rss_list.append(peak_rss)
 
@@ -523,6 +611,8 @@ def run_test_b1(rebut_bin: Path) -> dict[str, Any]:
                     "verdict_matched": matched,
                     "mutation": mm,
                     "witnessed_survivors": dc["witnessed_survivors"],
+                    "runtime_witnessed_survivors": dc["runtime_witnessed_survivors"],
+                    "hint_witnessed_survivors": dc["hint_witnessed_survivors"],
                     "clean_tree_preserved": live_untouched,
                     "wall_ms": round(wall_ms, 2),
                     "peak_rss_mib": peak_rss,
@@ -530,7 +620,7 @@ def run_test_b1(rebut_bin: Path) -> dict[str, Any]:
             )
             print(
                 f"  [{case['id']}] grade={grade} ms={mm['ms_viable_pct']}% ({dc['killed']}/{mm['viable']}) "
-                f"wit={dc['witnessed_survivors']}/{dc['survived']} clean={live_untouched} {wall_ms:.0f}ms matched={matched}",
+                f"rt_wit={dc['runtime_witnessed_survivors']}/{dc['survived']} (all={dc['witnessed_survivors']}) clean={live_untouched} {wall_ms:.0f}ms matched={matched}",
                 flush=True,
             )
 
@@ -544,6 +634,7 @@ def run_test_b1(rebut_bin: Path) -> dict[str, Any]:
     strong_tit_pct = round(100.0 * strong_titanium / max(1, strong_total), 2)
     clean_tree_pct = round(100.0 * isolated_n / max(1, len(exec_rows)), 2)
     wit_cov_pct = round(100.0 * tot_witnessed / max(1, tot_survived), 2) if tot_survived > 0 else 100.0
+    rt_wit_cov_pct = round(100.0 * tot_rt_wit / max(1, tot_survived), 2) if tot_survived > 0 else 100.0
 
     hypotheses = [
         check_hypothesis("H-B1-1", "100%-Coverage Weak Suites Caught == 100.0%", "weak_catch_pct", weak_catch_pct, "==", 100.0, "%", note=f"{weak_caught}/{weak_total} vs Plain CI 0/{weak_total}"),
@@ -551,6 +642,7 @@ def run_test_b1(rebut_bin: Path) -> dict[str, Any]:
         check_hypothesis("H-B1-3", "0-Byte Live-Tree CleanTree% == 100.0%", "clean_tree_pct", clean_tree_pct, "==", 100.0, "%", note=f"{isolated_n}/{len(exec_rows)}"),
         check_hypothesis("H-B1-4", "OS Temp Sandbox Leak Count == 0", "sandbox_leak_count", leaks["leak_count"], "==", 0, "dirs"),
         check_hypothesis("H-B1-5", "Protocol v1 Fail-Closed Controls == 100.0%", "protocol_fail_closed_pct", fc["pass_rate_pct"], "==", 100.0, "%", note=f"{fc['passed']}/{fc['total']}"),
+        check_hypothesis("H-B1-6", "Runtime Counterexample Witness Coverage >= 75.0%", "runtime_witness_coverage_pct", rt_wit_cov_pct, ">=", 75.0, "%", note=f"{tot_rt_wit}/{tot_survived} runtime + {tot_hint_wit} Tier-B hints"),
     ]
 
     return {
@@ -568,8 +660,11 @@ def run_test_b1(rebut_bin: Path) -> dict[str, Any]:
             "strong_titanium_pct": strong_tit_pct,
             "aggregate_mutation": agg_mm,
             "witnessed_survivors": tot_witnessed,
+            "runtime_witnessed_survivors": tot_rt_wit,
+            "hint_witnessed_survivors": tot_hint_wit,
             "total_survivors": tot_survived,
             "witness_coverage_pct": wit_cov_pct,
+            "runtime_witness_coverage_pct": rt_wit_cov_pct,
             "clean_tree_repos": isolated_n,
             "clean_tree_pct": clean_tree_pct,
             "sandbox_leaks": leaks,

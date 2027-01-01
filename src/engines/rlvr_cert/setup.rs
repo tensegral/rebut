@@ -29,6 +29,8 @@ pub(super) struct PreparedRlvrConfig {
 pub(super) fn load_and_lock_rlvr_config(
     repo_path: &Path,
     opts: &RlvrCertOptions,
+    git_present: bool,
+    git_hygiene_ok: bool,
     t0: Instant,
     findings: &mut Vec<PrGateFinding>,
 ) -> Result<PreparedRlvrConfig, Box<RlvrCertRunOutput>> {
@@ -40,18 +42,24 @@ pub(super) fn load_and_lock_rlvr_config(
                 err, "Fix invalid TOML in `rebut.toml`.",
             );
             return Err(Box::new(rlvr_infra_error(
-                t0, fs::symlink_metadata(repo_path.join(".git")).is_ok(), false, false, None,
+                t0, git_present, git_hygiene_ok, false, None,
                 std::mem::take(findings), Vec::new(), None, false,
             )));
         }
     };
-    let dirty_rebut_toml = is_rebut_toml_dirty_in_worktree(repo_path);
-    let mut cfg = if dirty_rebut_toml {
-        git_show_file_at_ref(repo_path, "HEAD", "rebut.toml")
+    // Never invoke `git` when `.git` is absent (avoid climbing into host parent repo) or when
+    // Check 1 marked `.git` unsafe (avoid executing untrusted `.git/config` directives).
+    let (dirty_rebut_toml, mut cfg) = if !git_present {
+        (false, disk_cfg.clone())
+    } else if !git_hygiene_ok {
+        (true, RebutConfig::default())
+    } else if is_rebut_toml_dirty_in_worktree(repo_path) {
+        let base_cfg = git_show_file_at_ref(repo_path, "HEAD", "rebut.toml")
             .and_then(|toml_src| RebutConfig::parse_toml_checked(&toml_src).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        (true, base_cfg)
     } else {
-        disk_cfg.clone()
+        (false, disk_cfg.clone())
     };
     let mut adapter_scripts = collect_adapter_scripts(repo_path, &cfg.runners);
     for p in collect_adapter_scripts(repo_path, &disk_cfg.runners) {
@@ -67,7 +75,11 @@ pub(super) fn load_and_lock_rlvr_config(
         })
     });
     let dirty_adapter = symlinked_adapter
-        || (!adapter_scripts.is_empty() && are_repo_paths_dirty_in_worktree(repo_path, &adapter_scripts));
+        || (git_present && !git_hygiene_ok)
+        || (git_present
+            && git_hygiene_ok
+            && !adapter_scripts.is_empty()
+            && are_repo_paths_dirty_in_worktree(repo_path, &adapter_scripts));
     let effective_trust = opts.trust_repo_config && !dirty_rebut_toml && !dirty_adapter;
     let mut trust_audit = cfg.runners.apply_trust_policy(effective_trust);
     if dirty_rebut_toml {

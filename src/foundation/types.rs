@@ -284,7 +284,7 @@ pub struct MutantSpec {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CounterexampleWitness {
-    /// "runtime_counterexample" (Tier A Python) | "boundary_gap_hint" (Tier B Polyglot/Stateful)
+    /// "runtime_counterexample" (Tier A Core-4: Python/JS/TS/Go/Rust) | "boundary_gap_hint" (Tier B fallback)
     pub kind: String,
     pub inputs_repr: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

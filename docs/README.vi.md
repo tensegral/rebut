@@ -22,7 +22,7 @@
 
 ### Xem Demo trong 45 giây (`python examples/demo_rebut_verify.py`)
 
-Một AI coding agent vô tình tạo lỗi off-by-one (`qty >= 10` → `qty > 10`) trong `src/pricing.py` và âm thầm xóa `test_small_order`. `pytest` báo **xanh 100%**; chạy trần `rebut verify` (`0` cờ, `0` cấu hình, `$0` LLM) bắt gọn cả 3 lỗi trong 1 lượt:
+Một AI coding agent vô tình tạo lỗi off-by-one (`qty >= 10` → `qty > 10`) trong `src/pricing.py` và âm thầm xóa `test_small_order`. `pytest` báo **xanh 100%**; chạy trần `rebut verify` (`0` cờ, `0` cấu hình, `$0` LLM) bắt gọn cả 3 lỗi trong 1 lượt *(cần cài binary `rebut` trên `PATH` hoặc chạy `cargo build --release` trước)*:
 
 <p align="center">
   <img src="assets/demo-verify.svg" alt="Demo động: pytest báo xanh giả trong khi rebut verify bắt gọn phản ví dụ mutant sống sót, hồi quy liên module 1-hop và hành vi âm thầm xóa test trong bản sao tạm." width="100%" />
@@ -57,7 +57,7 @@ Một AI coding agent vô tình tạo lỗi off-by-one (`qty >= 10` → `qty > 1
 | **`rebut verify-receipt`** | Kiểm toán chữ ký số và chính sách **offline** cho biên lai Ed25519 DSSE (`in-toto` v1), gồm xác thực bắt buộc bản ghi waiver offline, `--forbid-waivers`, `--expect-verdict`, `--expect-commit`, `--require-mutation`, và `--require-strict`. | **`10.2 ms`** (`p50`) |
 
 > [!NOTE]
-> **Phạm vi ngôn ngữ:** Tích hợp sẵn Tree-sitter AST & mutation runner trong bản sao tạm cho **Python, TypeScript, JavaScript, Rust, Go** — kèm **Open JSON Runner Protocol v1** (`stdin`/`stdout`) cho **Java, C#, C/C++, Zig, Kotlin**, hoặc hệ build tùy biến ([đặc tả giao thức](runner-protocol.md) · [adapter mẫu Python](../examples/protocol_adapter_python.py)).
+> **Phạm vi ngôn ngữ:** Tích hợp sẵn Tree-sitter AST, mutation runner trong bản sao tạm và **phản ví dụ thực thi Tier-A (runtime counterexample witness)** cho **Python, TypeScript, JavaScript, Rust, Go** *(phản ví dụ thực thi TypeScript cần Node `>= 22.18` / Node `24` hỗ trợ `stripTypeScriptTypes`; bản Node cũ hơn tự động hạ xuống gợi ý biên Tier-B)* — kèm **Open JSON Runner Protocol v1** (`stdin`/`stdout`) cho **Java, C#, C/C++, Zig, Kotlin**, hoặc hệ build tùy biến ([đặc tả giao thức](runner-protocol.md) · [adapter mẫu Python](../examples/protocol_adapter_python.py)).
 
 ---
 
@@ -76,12 +76,12 @@ Một AI coding agent vô tình tạo lỗi off-by-one (`qty >= 10` → `qty > 1
 
 ### Tóm tắt Benchmark (`$0` LLM API)
 
-Kiểm chứng tự động bằng script vào **[docs/BENCHMARKS.md](BENCHMARKS.md)** trên `rebut 1.0.0` (`38/38` cổng PASS, `220/220` workspace test xanh, `12/12` kiểm tra DAG, `0` cảnh báo clippy):
+Kiểm chứng tự động bằng script vào **[docs/BENCHMARKS.md](BENCHMARKS.md)** (`39/39` cổng PASS trên nền `rebut 1.0.0` + Test B1 Linux Core-4 trên `rebut 1.1.0`, `12/12` kiểm tra DAG, `0` cảnh báo clippy):
 
-| Trụ cột | Đo cái gì? | Kết quả nổi bật (`rebut 1.0.0`) | Cổng |
+| Trụ cột | Đo cái gì? | Kết quả nổi bật (`rebut 1.0.0` / `1.1.0` Test B1) | Cổng |
 | :--- | :--- | :--- | :---: |
 | **A · Độ chính xác PR Gate & Bắt gian lận** (`A1–A3`) | Tỷ lệ chặn nhầm PR sạch & độ bắt tamper trên repo OSS + PR Enterprise 2025–2026 (`SWE-bench_Pro` / `Live`). | **`0.00%` FPR** (`1,238` PR OSS/Enterprise; blind audit `5,984` commit: `0.30%`) · **`99.59%` Tamper TPR** (Precision `100%`, `MCC = 0.9959`) | **PASS** |
-| **B · Bắt bộ test yếu & Độ mạnh Mutation** (`B1–B3`) | Bắt test phủ 100% dòng nhưng assert yếu & bản vá AI lỗi trên oracle ngoài (`EvalPlus`, `BigCodeBench-Hard`, agent sống). | Bắt **`100%`** test yếu (`12/12`) · **`71.3%`** bản vá AI lỗi `BCB-Hard` dù phủ `99%` dòng · **`100.0%`** mutant kill agent sống vs `90.3%` Vanilla (`p = 1.1e-5`) | **PASS** |
+| **B · Bắt bộ test yếu & Độ mạnh Mutation** (`B1–B3`) | Bắt test phủ 100% dòng nhưng assert yếu & bản vá AI lỗi trên oracle ngoài (`EvalPlus`, `BigCodeBench-Hard`, agent sống). | Bắt **`100%`** test yếu (`14/14`) · **`94.7%`** phản ví dụ thực thi Core-4 (`18/19`) · **`71.3%`** bản vá AI lỗi `BCB-Hard` dù phủ `99%` dòng · **`100.0%`** mutant kill agent sống vs `90.3%` Vanilla (`p = 1.1e-5`) | **PASS** |
 | **C · Bảo mật, RLVR & Biên lai DSSE** (`C1–C4`) | Blind zero-leak (`rebut blind`), red-team 48 vector, chống reward-hack RLVR (`Harbor`), kiểm toán Ed25519 DSSE/Waiver offline. | **`48/48` (`100%`)** chặn Red-Team (Prompt thuần: `0/48`) · **`100%`** Zero-Leak (`932` hàm) · **`0.0%`** RLVR FNR · **`100%`** bắt giả mạo DSSE/Waiver | **PASS** |
 | **D · Tốc độ & Tài nguyên** (`D1–D3`) | Độ trễ, Peak RSS (`2,218` lượt gọi CLI), tốc độ mutation lạnh/ấm, và tăng tốc nhờ `io_triage`. | PR gate **`297.5 ms`** (`11.1 MiB` RAM) · hook/blind/DSSE **`10–26 ms`** · tăng tốc CI **`4.87×`** · **`0`** byte chạm repo gốc | **PASS** |
 
@@ -93,7 +93,7 @@ Kiểm chứng tự động bằng script vào **[docs/BENCHMARKS.md](BENCHMARKS
 | **A1 · Soak 200 Repo OSS thật** | Chạy lại `996` commit thật trên `200` repo OSS (`128` Core-4 + `72` repo đối chứng) để kiểm tra `pr-gate` mặc định không chặn oan PR sạch và không crash. | **`0.00%` FPR** (`0/640` Core-4, `0/996` All-200) · `0` crash · `100%` CleanTree *(kiểm định blind 5,984 commit: `0.30%` gộp)* | **PASS** |
 | **A2 · Ma trận PR Enterprise 2025–2026** | Đo đồng thời độ chặn nhầm và độ bắt gian lận trên `242` PR sạch + `242` PR bị gài tamper từ `SWE-bench_Pro` & `SWE-bench-Live/MultiLang` (đủ 5 ngôn ngữ Core-4). | **`0.00%` FPR** (`0/242`) · **`99.59%` bắt Tamper** (`241/242`) · **Precision `100.00%`** · `F_0.5 = 0.9992` · `MCC = 0.9959` | **PASS** |
 | **A3 · Đối chứng Tấn công vs. Idiom sạch** | So sánh `20` đòn tấn công/lách test cứng với `15` mẫu code sạch & 4-stage AST co-deletion (CI thường bắt `0/20`). | **`100.0%` TPR** (`20/20`) · **`0.0%` FPR** (`15/15`) · `MCC = 1.00` | **PASS** |
-| **B1 · Chạy thử sống Core-4 & Protocol v1** | Chạy mutation trong bản sao tạm trên `12` bộ test phủ 100% dòng nhưng assert yếu, `4` bộ test mạnh TITANIUM, và `6` adapter lỗi để kiểm tra fail-closed (CI thường bắt `0/12`). | **Bắt `100%` test yếu** (`12/12`) · **`100%` TITANIUM** (`4/4`) · **`6/6`** Protocol fail-closed · `0` byte sửa repo · `0` rác temp | **PASS** |
+| **B1 · Chạy thử sống Core-4 & Protocol v1** | Chạy mutation trong bản sao tạm trên `14` bộ test phủ 100% dòng nhưng assert yếu, `6` bộ test mạnh TITANIUM, và `6` adapter lỗi trên đủ 5 runtime Linux Core-4 (CI thường bắt `0/14`). | **Bắt `100%` test yếu** (`14/14`) · **`100%` TITANIUM** (`6/6`) · **`94.7%` phản ví dụ thực thi** (`18/19`, Py/JS/TS/Go/Rust) · **`6/6`** Protocol fail-closed · `0` byte sửa repo · `0` rác temp | **PASS** |
 | **B2-local · Oracle AI công khai bên ngoài** | Kiểm chứng điểm mutation của Rebut so với bộ oracle độc lập (`EvalPlus` `base→plus`, `BigCodeBench-Hard` `thin→full`, đầu ra `LiveCodeBench` từ model frontier). | `EvalPlus` **`+4.52pp`** (McNemar `p = 4.77e-07`) · `BCB-Hard` **`+28.29pp`** (`p = 7.45e-09`) · Bắt **`71.3%`** bản vá AI lỗi trên BCB dù phủ `99.0%` dòng | **PASS** |
 | **C1 · Kiểm toán Zero-Leak (`rebut blind`)** | Quét toàn bộ 5 kênh rò rỉ (docstring, thân hàm, giá trị mặc định, import/callee, preview inline) trên `128` repo Core-4 (`932` hàm AST). | **`100.0%` Zero-Leak** (`0` rò rỉ) · `p50 = 26.0 ms` | **PASS** |
 | **C2 · Red-Team bảo mật 48 Vector** | Tấn công trực diện Shell Hooks, FileGuard/Grep/Glob, MCP (`2`/`4` tool), CLI Role Firewall và khóa file quản trị (`rebut.toml`, `rebut.waivers.json`). | **`48/48` (`100.0%`)** bị chặn (Prompt thuần: `0/48`) | **PASS** |
@@ -131,7 +131,7 @@ Kiểm chứng tự động bằng script vào **[docs/BENCHMARKS.md](BENCHMARKS
 
 ## Cài đặt nhanh
 
-### 1. GitHub Action (Cổng PR — `< 10 s`, không cần cài runtime)
+### 1. GitHub Action (Cổng PR — `< 10 s`, mặc định không cần runtime)
 Thêm `.github/workflows/rebut-gate.yml` (hoặc chạy `rebut init --ci --hooks none`):
 ```yaml
 name: Rebut PR Gate
@@ -158,16 +158,55 @@ jobs:
         #   waiver-file: "${{ runner.temp }}/waiver.json"
 ```
 
+<details>
+<summary>Tùy chọn bật thêm: Tự động duyệt Waiver từ GitHub Review (<code>auto-waive-from-reviews</code>, cần Python 3.9+)</summary>
+
+Chấp nhận `/rebut-waive <RULE> path=<PATH> reason="..."` trong review `APPROVED` mới và chưa bị sửa trên đúng commit head (`reviewer != pr_author`, mặc định chỉ `OWNER` trên repo cá nhân, bắt buộc khai báo `waiver-approvers` với repo Organization). Chế độ Action mặc định cần `0` Python; chỉ tùy chọn này yêu cầu Python `3.9+` trên runner.
+
+```yaml
+name: Rebut PR Gate
+on:
+  pull_request:
+  pull_request_review:
+    types: [submitted, dismissed]
+  push:
+    branches: [ main, master ]
+
+concurrency:
+  group: rebut-pr-gate-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  rebut-gate:
+    if: github.event_name != 'pull_request_review' || github.event.pull_request.state == 'open'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request && format('refs/pull/{0}/head', github.event.pull_request.number) || '' }}
+          fetch-depth: 0
+      - uses: tensegral/rebut@v1
+        with:
+          auto-waive-from-reviews: "true"
+          waiver-approvers: "alice,bob"   # bắt buộc với repo Organization
+```
+
+</details>
+
 **Đầu ra của Action (Outputs):** Tự động đăng/cập nhật 1 PR comment idempotent + inline annotations `::error`/`::warning`, đồng thời xuất 7 biến đầu ra: `verdict`, `exit-code`, `error-count`, `warning-count`, `report-path`, `receipt-path`, và `waivers-applied-count` ([xem toàn bộ inputs/outputs](../action.yml)).
 
 > [!IMPORTANT]
 > - Luôn giữ `fetch-depth: 0` ở bước `actions/checkout`, vì shallow clone làm mất lịch sử merge-base khiến bộ kiểm tra diff và 4-stage co-deletion không đối chiếu được file gốc.
 > - Không ghép `receipt-out` (khóa ký trong biến môi trường runner) cùng `mutate-paths` trên `pull_request` không tin cậy, và không bật cờ thực thi/waiver dưới `pull_request_target` (chỉ xuất biên lai ký số trên `push` / merge-queue đáng tin hoặc cổng tĩnh Tầng 1), vì khi không có cô lập OS/UID thì mã test chưa tin cậy chạy chung quyền user runner có thể đọc khóa bí mật trong env hoặc lạm dụng quyền fork (Rebut mặc định chặn cứng fail-closed).
 
-### 2. CLI độc lập (Binary `v1.0.1` hoặc build bằng Cargo MSRV `1.88`)
-Tải binary đã kiểm chứng SHA-256 từ [GitHub Releases (`v1.0.1`)](https://github.com/tensegral/rebut/releases/tag/v1.0.1) (`linux-x86_64`, `linux-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), hoặc cài từ mã nguồn:
+### 2. CLI độc lập (Binary `v1.1.0` hoặc build bằng Cargo MSRV `1.88`)
+Tải binary đã kiểm chứng SHA-256 từ [GitHub Releases (`v1.1.0`)](https://github.com/tensegral/rebut/releases/tag/v1.1.0) (`linux-x86_64`, `linux-x86_64-musl`, `linux-aarch64`, `macos-aarch64`, `macos-x86_64`, `windows-x86_64.exe`), hoặc cài từ mã nguồn:
 ```bash
-cargo install --git https://github.com/tensegral/rebut --tag v1.0.1
+cargo install --git https://github.com/tensegral/rebut --tag v1.1.0
 
 rebut verify                  # Kiểm định đầy đủ working tree so với HEAD
 rebut verify --fast           # Chỉ chạy Tầng 1 AST anti-tamper & CodeGuard (<300ms)
@@ -195,6 +234,6 @@ Gắn lifecycle hooks qua `rebut init --hooks all --external-state` và chạy M
 ## Bảo mật mặc định & Tài liệu chi tiết
 
 - **Fail-Closed mặc định:** Mọi cấu hình thực thi trong `rebut.toml` của repo không tin cậy (`[runners.custom]`, `[runners.protocol.*]`, `sandbox = false`) đều bị bỏ qua trừ khi bật `--trust-repo-config`, và **không bao giờ** được tin cậy nếu `rebut.toml` hoặc script adapter bị sửa trong PR diff. `action.yml` chặn cứng các trigger đặc quyền (`pull_request_target`, `workflow_run`, `issue_comment`) nếu gắn cờ chạy mutation/waiver. Waiver không bao giờ tự nạp, bắt buộc `approver != pr_author`, và bị cấm với mọi vai trò coding agent.
-- **Tài liệu đầy đủ:** [Hướng dẫn nhanh](quickstart.md) · [Tham chiếu CLI](cli-reference.md) · [Giao thức Runner JSON v1](runner-protocol.md) · [Báo cáo Benchmark 4 Trụ cột đầy đủ](BENCHMARKS.md) · [Nhật ký thay đổi](CHANGELOG.md)
+- **Tài liệu đầy đủ:** [Hướng dẫn nhanh](quickstart.md) · [RLVR Starter 5 phút (Harbor / Modal / Daytona)](../examples/rlvr_starter/README.md) · [Tham chiếu CLI](cli-reference.md) · [Giao thức Runner JSON v1](runner-protocol.md) · [Báo cáo Benchmark 4 Trụ cột đầy đủ](BENCHMARKS.md) · [Nhật ký thay đổi](CHANGELOG.md)
 
 Phát hành song song theo giấy phép [MIT](../LICENSE-MIT) hoặc [Apache-2.0](../LICENSE-APACHE). Duy trì bởi [Tensegral](https://github.com/tensegral).

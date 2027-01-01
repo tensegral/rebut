@@ -791,10 +791,10 @@ pub(crate) fn artifact_matches_cargo_plan(
     false
 }
 
-pub(crate) fn acquire_cargo_mut_lock(
+pub(crate) fn acquire_cargo_mut_lock_with_timeout(
     orig_repo: &Path,
     mut_target: &Path,
-    runners_cfg: &RunnersConfig,
+    timeout_ms: u64,
 ) -> Result<FileLockGuard, String> {
     if let Err(e) = fs::create_dir_all(mut_target) {
         return Err(format!(
@@ -804,13 +804,21 @@ pub(crate) fn acquire_cargo_mut_lock(
         ));
     }
     let lock_path = resolve_rust_mut_target_lock_path(orig_repo, mut_target);
-    let cargo_lock_timeout_ms = runners_cfg.max_timeout_ms.max(MIN_CARGO_WARMUP_TIMEOUT_MS);
     FileLockGuard::try_acquire_at_path_with_stale(
         lock_path,
-        std::time::Duration::from_millis(cargo_lock_timeout_ms),
+        std::time::Duration::from_millis(timeout_ms),
         std::time::Duration::from_secs(600),
     )
     .map_err(|err| format!("Failed to acquire Cargo mutation target lock: {}", err))
+}
+
+pub(crate) fn acquire_cargo_mut_lock(
+    orig_repo: &Path,
+    mut_target: &Path,
+    runners_cfg: &RunnersConfig,
+) -> Result<FileLockGuard, String> {
+    let cargo_lock_timeout_ms = runners_cfg.max_timeout_ms.max(MIN_CARGO_WARMUP_TIMEOUT_MS);
+    acquire_cargo_mut_lock_with_timeout(orig_repo, mut_target, cargo_lock_timeout_ms)
 }
 
 pub(crate) fn sanitize_rust_rel_path(run_root: &Path, file_part: &str) -> Option<String> {

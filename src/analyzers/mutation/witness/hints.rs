@@ -50,7 +50,7 @@ fn test_references_literal(test_content: &str, lit: &str) -> bool {
     false
 }
 
-/// Deterministic Tier-B fallback for stateful classes and all non-Python languages.
+/// Deterministic Tier-B fallback for stateful, I/O-bound, or custom-type targets across all languages.
 pub(crate) fn build_boundary_gap_hint(
     detail: &MutantEvalDetail,
     test_file_rel: &str,

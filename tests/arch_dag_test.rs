@@ -9,7 +9,7 @@
 //!   intra-Layer-1 DAG + Core-4 crate check + 0 pre-TS maskers check.
 //! - Wave 4: `analyzers::mutation` unified + Core-4 purity + Open JSON Runner Protocol v1.
 //! - Wave 5: 100% of `src/` locked (4 layers, zero legacy root files, zero `lib.rs` shims,
-//!   Intra-Layer-2 leaf-only DAG, non-mutation transitive guard, `<= 59,000` prod LOC ceiling).
+//!   Intra-Layer-2 leaf-only DAG, non-mutation transitive guard, `<= 64,000` prod LOC ceiling).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -23,7 +23,7 @@ const MAX_LIB_RS_PROD_LOC: usize = 60;
 const MAX_MAIN_RS_PROD_LOC: usize = 40;
 const MAX_FN_LOC: usize = 250;
 const MAX_LEAF_FAN_OUT: usize = 6;
-const MAX_TOTAL_SRC_PROD_LOC: usize = 59_000;
+const MAX_TOTAL_SRC_PROD_LOC: usize = 64_000;
 
 const LAYER0_EXPECTED_FILES: &[(&str, usize)] = &[
     // Tier 0A (0 internal deps)
@@ -1926,7 +1926,7 @@ fn test_wave5_zero_legacy_root_files_and_zero_shims() {
         expected_dirs, pub_ext_mods
     );
 
-    // Total `src/**/*.rs` production LOC ceiling (`W5-D3`: <= 59,000 prod LOC).
+    // Total `src/**/*.rs` production LOC ceiling (`<= 64,000` prod LOC after Wave 3 polyglot witnesses).
     let (enforced_files, known_ids) = collect_all_enforced_files();
     let mut total_prod_loc = 0usize;
     for (path, mod_path, is_mod_rs) in &enforced_files {
