@@ -477,15 +477,16 @@ def _strip_html_comments_line(line: str, in_comment: bool) -> tuple[str, bool]:
     return "".join(out), in_comment
 
 
-def _parse_directive_args(rest: str) -> tuple[str, str, str]:
+def _parse_directive_args_with_error(rest: str) -> tuple[str, str, str, str | None]:
     """
     Tokenize `<RULE> path=<PATH> reason="<TEXT>"` (accepting path/reason in either order).
-    Malformed directives still return a tuple (with empty invalid fields) so `waivers.rs`
-    reports explicit fail-closed `WAIVER_*` diagnostics in the PR comment.
+    Returns `(rule, path, reason, syntax_error)`. Malformed directives still return a tuple
+    (with empty invalid reason) so `waivers.rs` reports explicit fail-closed `WAIVER_*`
+    diagnostics in the PR comment while `auto_waiver.py` emits a clear syntax notice.
     """
     s = rest.strip()
     if not s:
-        return ("", "", "")
+        return ("", "", "", 'missing arguments; expected `<RULE> path=<PATH> reason="<text>"`')
 
     i = 0
     n = len(s)
@@ -493,10 +494,10 @@ def _parse_directive_args(rest: str) -> tuple[str, str, str]:
         i += 1
     rule = s[:i]
     if "=" in rule:
-        return ("", "", "")
+        return ("", "", "", f"expected `<RULE>` first before `{rule}`")
 
     parsed: dict[str, str] = {}
-    malformed = False
+    syntax_err: str | None = None
 
     while i < n:
         while i < n and s[i].isspace():
@@ -506,14 +507,22 @@ def _parse_directive_args(rest: str) -> tuple[str, str, str]:
         key_start = i
         while i < n and s[i] not in "= \t":
             i += 1
-        key = s[key_start:i].lower()
-        if i >= n or s[i] != "=" or key not in {"path", "reason"} or key in parsed:
-            malformed = True
+        raw_tok = s[key_start:i]
+        key = raw_tok.lower()
+        if i >= n or s[i] != "=":
+            syntax_err = (
+                f"unexpected trailing token `{raw_tok}` (keep punctuation inside quotes)"
+                if parsed
+                else f"missing `=` after token `{raw_tok}`"
+            )
+            break
+        if key not in {"path", "reason"} or key in parsed:
+            syntax_err = f"unknown or duplicate argument `{raw_tok}=` (only `path=` and `reason=` are allowed)"
             break
         i += 1
         if i >= n:
             parsed[key] = ""
-            malformed = True
+            syntax_err = f"missing value after `{key}=`"
             break
         if s[i] == '"':
             i += 1
@@ -533,8 +542,11 @@ def _parse_directive_args(rest: str) -> tuple[str, str, str]:
                     break
                 chars.append(ch)
                 i += 1
-            if not closed or (i < n and not s[i].isspace()):
-                malformed = True
+            if not closed:
+                syntax_err = f"unclosed double quote in `{key}=`"
+                break
+            if i < n and not s[i].isspace():
+                syntax_err = f"unexpected characters immediately after closing quote in `{key}=`"
                 break
             parsed[key] = "".join(chars)
         else:
@@ -544,19 +556,24 @@ def _parse_directive_args(rest: str) -> tuple[str, str, str]:
             parsed[key] = s[val_start:i]
 
     path_val = parsed.get("path", "").strip()
-    reason_val = "" if malformed else parsed.get("reason", "").strip()
-    return (rule.strip(), path_val, reason_val)
+    reason_val = "" if syntax_err is not None else parsed.get("reason", "").strip()
+    return (rule.strip(), path_val, reason_val, syntax_err)
 
 
-def parse_waive_directives(body: str) -> list[tuple[str, str, str]]:
+def _parse_directive_args(rest: str) -> tuple[str, str, str]:
+    rule, path_val, reason_val, _ = _parse_directive_args_with_error(rest)
+    return (rule, path_val, reason_val)
+
+
+def parse_waive_directives_with_errors(body: str) -> list[tuple[str, str, str, str | None]]:
     """
-    Extract explicit top-level `/rebut-waive ...` directives from a review body.
-    Normalizes CRLF/CR to LF and skips CommonMark fenced code blocks, 4-space/tab
-    indented code blocks, Markdown blockquotes, and HTML comments without leaking
-    comment state across blockquotes or indented closing `-->`.
+    Extract explicit top-level `/rebut-waive ...` directives from a review body along with
+    optional syntax-error diagnostics. Normalizes CRLF/CR to LF and skips CommonMark fenced
+    code blocks, 4-space/tab indented code blocks, Markdown blockquotes, and HTML comments
+    without leaking comment state across blockquotes or indented closing `-->`.
     """
     normalized = (body or "").replace("\r\n", "\n").replace("\r", "\n")
-    directives: list[tuple[str, str, str]] = []
+    directives: list[tuple[str, str, str, str | None]] = []
     fence_char = ""
     fence_len = 0
     in_html_comment = False
@@ -599,9 +616,14 @@ def parse_waive_directives(body: str) -> list[tuple[str, str, str]]:
         m_dir = DIRECTIVE_PREFIX_RE.match(cleaned)
         if m_dir:
             rest = m_dir.group(1) or ""
-            directives.append(_parse_directive_args(rest))
+            directives.append(_parse_directive_args_with_error(rest))
 
     return directives
+
+
+def parse_waive_directives(body: str) -> list[tuple[str, str, str]]:
+    """Extract top-level `/rebut-waive ...` directives as `(rule, path, reason)` 3-tuples."""
+    return [(r, p, reas) for (r, p, reas, _) in parse_waive_directives_with_errors(body)]
 
 
 def build_waiver_file(
@@ -628,7 +650,7 @@ def build_waiver_file(
             raise AutoWaiverError(
                 f"Active approved review by `{approver}` is missing a valid positive review ID (fail-closed)."
             ) from exc
-        directives = parse_waive_directives(str(rev.get("body") or ""))
+        directives = parse_waive_directives_with_errors(str(rev.get("body") or ""))
         if not directives:
             continue
         sub_dt = parse_rfc3339_utc(str(rev.get("submitted_at") or ""))
@@ -638,7 +660,12 @@ def build_waiver_file(
             )
         expires_utc = (sub_dt + timedelta(hours=ttl_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        for idx, (rule, path_val, reason_val) in enumerate(directives, start=1):
+        for idx, (rule, path_val, reason_val, syntax_err) in enumerate(directives, start=1):
+            if syntax_err is not None:
+                notices.append(
+                    f"Malformed `/rebut-waive` directive #{idx} in review #{rid} by `{approver}`: {syntax_err}. "
+                    'Expected: `/rebut-waive <RULE> path=<PATH> reason="<text >= 12 chars>"`.'
+                )
             waivers.append(
                 {
                     "id": f"gh-review-{rid}-{idx}",

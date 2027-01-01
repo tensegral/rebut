@@ -257,6 +257,33 @@ class TestDirectiveParserAndCaps(unittest.TestCase):
             ],
         )
 
+    def test_malformed_trailing_token_emits_syntax_notice_and_fails_closed(self) -> None:
+        bad_body = '/rebut-waive TEST_FILE_DELETED path=tests/old.py reason="Intentional test deletion verified" .'
+        wf, notices = auto_waiver.build_waiver_file(
+            [_mk_review(77, "owner1", assoc="OWNER", body=bad_body)],
+            HEAD_SHA,
+            "alice",
+            allowlist=None,
+        )
+        assert wf is not None
+        self.assertEqual(wf["waivers"][0]["reason"], "")
+        self.assertTrue(
+            any("Malformed `/rebut-waive` directive #1" in n and "unexpected trailing token `.`" in n for n in notices),
+            f"Expected explicit syntax notice, got: {notices}",
+        )
+
+        # Punctuation INSIDE the quotes parses cleanly with zero syntax notices.
+        good_body = '/rebut-waive TEST_FILE_DELETED path=tests/old.py reason="Intentional test deletion verified."'
+        wf_ok, notices_ok = auto_waiver.build_waiver_file(
+            [_mk_review(78, "owner1", assoc="OWNER", body=good_body)],
+            HEAD_SHA,
+            "alice",
+            allowlist=None,
+        )
+        assert wf_ok is not None
+        self.assertEqual(wf_ok["waivers"][0]["reason"], "Intentional test deletion verified.")
+        self.assertEqual(notices_ok, [])
+
     def test_ignores_fences_indented_blockquotes_and_html_comment_edge_cases(self) -> None:
         body = "\n".join(
             [
