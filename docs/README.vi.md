@@ -6,10 +6,9 @@
 
 <br />
 
-**Nhân kiểm định tất định bằng Rust (`$0` LLM) và chuẩn biên lai mật mã Ed25519 DSSE (`in-toto` v1).**  
-Chứng minh bộ test do AI hoặc lập trình viên viết thực sự bắt được lỗi — trước khi bạn merge PR hay train mô hình RLVR.
+**Một file binary Rust duy nhất bắt gọn các AI coding agent xóa lén test, viết assertion rỗng, hoặc để lọt bản vá lỗi dù đạt 99% line coverage — không cần LLM.**
 
-**1 binary Rust · Core-4 (`Python`, `TS/JS`, `Rust`, `Go`) + Giao thức JSON v1 · 4 lệnh mặt tiền · PR gate `~300 ms` · `11 MiB` RAM · `$0` LLM**
+**Core-4 (`Python`, `TS/JS`, `Rust`, `Go`) + Giao thức JSON v1 · 4 lệnh mặt tiền · PR gate `~300 ms` · `11 MiB` RAM · `$0` LLM**
 
 [WHAT](#what--rebut-là-gì) · [WHY](#why--tại-sao-cần-rebut-điểm-mạnh--benchmark) · [WHEN](#when--khi-nào-nên-dùng-và-khi-nào-không) · [Cài đặt nhanh](#cài-đặt-nhanh) · [Benchmark đầy đủ](BENCHMARKS.md)
 
@@ -19,7 +18,7 @@ Chứng minh bộ test do AI hoặc lập trình viên viết thực sự bắt 
 
 ## WHAT — Rebut là gì?
 
-**Rebut** là một file binary Rust duy nhất, chạy **ngoài quyền ghi của coding agent** để kiểm định toàn vẹn bộ test, chạy mutation testing khoanh đúng diff trong thư mục tạm cách ly (`0` byte chạm vào repo gốc), chứng nhận môi trường RLVR, và ký biên lai kiểm toán **Ed25519 DSSE (`in-toto` v1)** xác thực offline — ở chi phí **`$0` LLM**.
+**Rebut** là một file binary Rust duy nhất, chạy **ngoài quyền ghi của coding agent** để bắt gian lận bộ test và chứng minh test thực sự bắt được lỗi bằng mutation khoanh đúng diff trong bản sao tạm (`0` byte chạm vào repo gốc) — ở chi phí **`$0` LLM**. Cho quy trình CI và RLVR, công cụ còn hỗ trợ tách ngữ cảnh viết test (`rebut blind`), chứng nhận task RLVR (`rebut audit-rlvr`), và ký biên lai kiểm toán offline (`rebut verify-receipt`).
 
 ### Xem Demo trong 45 giây (`python examples/demo_rebut_verify.py`)
 
@@ -75,9 +74,9 @@ Một AI coding agent vô tình tạo lỗi off-by-one (`qty >= 10` → `qty > 1
 2. **Mutation Testing khoanh đúng Diff nhanh, cách ly + Phản ví dụ cụ thể:** Chỉ đột biến phần logic thuần vừa sửa trong bản sao tạm (`0` byte chạm repo gốc), tự bỏ qua lớp keo I/O (`4.87×` nhanh hơn trong CI), và in ra đúng đầu vào làm lệch kết quả (`head=100 vs mut=90`).
 3. **Tách vai cứng & Bằng chứng mật mã offline:** `rebut blind` đạt **`100%` zero-leak** (`128` repo), bộ firewall Shell/File/MCP chặn **`48/48`** đòn lách luật, và `rebut verify-receipt` xác thực chữ ký Ed25519 offline chỉ trong **`10.2 ms`**.
 
-### Tóm tắt Benchmark (`38/38` PASS · `$0` LLM API)
+### Tóm tắt Benchmark (`$0` LLM API)
 
-Kiểm chứng tự động bằng script vào **[docs/BENCHMARKS.md](BENCHMARKS.md)** trên `rebut 1.0.0` (`220/220` workspace test xanh, `12/12` kiểm tra DAG, `0` cảnh báo clippy):
+Kiểm chứng tự động bằng script vào **[docs/BENCHMARKS.md](BENCHMARKS.md)** trên `rebut 1.0.0` (`38/38` cổng PASS, `220/220` workspace test xanh, `12/12` kiểm tra DAG, `0` cảnh báo clippy):
 
 | Trụ cột | Đo cái gì? | Kết quả nổi bật (`rebut 1.0.0`) | Cổng |
 | :--- | :--- | :--- | :---: |

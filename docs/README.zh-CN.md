@@ -6,10 +6,9 @@
 
 <br />
 
-**中立的 `$0`-LLM Rust 确定性验证内核与 Ed25519 DSSE (`in-toto` v1) 凭证标准。**  
-在合并 PR 或训练 RLVR 模型之前，证明 AI 或人类编写的测试确实能捕获真实 Bug。
+**单一 Rust 二进制工具，专抓 AI 编码 Agent 悄悄删测试、弱化断言，或带着 99% 行覆盖率放过缺陷补丁——无需任何 LLM。**
 
-**单一 Rust 二进制 · Core-4 (`Python`, `TS/JS`, `Rust`, `Go`) + Open JSON Protocol v1 · 4 个主命令 · `~300 ms` PR 门禁 · `11 MiB` 内存 · `$0` LLM**
+**Core-4 (`Python`, `TS/JS`, `Rust`, `Go`) + Open JSON Protocol v1 · 4 个主命令 · `~300 ms` PR 门禁 · `11 MiB` 内存 · `$0` LLM**
 
 [WHAT](#what--rebut-是什么) · [WHY](#why--为什么选择-rebut核心优势与基准测试) · [WHEN](#when--何时使用-rebut以及何时不应单独依赖) · [快速开始](#快速开始) · [完整基准报告](BENCHMARKS.md)
 
@@ -19,7 +18,7 @@
 
 ## WHAT — Rebut 是什么？
 
-**Rebut** 是一个单一的确定性 Rust 二进制工具，运行在**编码 Agent 的写入边界之外**，用于验证测试完整性、在隔离的临时副本中执行按 Diff 限定的变异测试（`0` 字节修改原仓库）、认证 RLVR 训练环境，并签发可离线验证的 **Ed25519 DSSE (`in-toto` v1)** 审计凭证——全程 **`$0` LLM 成本**。
+**Rebut** 是一个单一的确定性 Rust 二进制工具，运行在**编码 Agent 的写入边界之外**，用于拦截静默测试篡改，并在隔离的临时副本中通过按 Diff 限定的变异测试证明测试确实能抓到真实 Bug（`0` 字节修改原仓库）——全程 **`$0` LLM 成本**。面向 CI 合规与 RLVR 流水线，它还提供盲测签名提取（`rebut blind`）、RLVR 任务认证（`rebut audit-rlvr`）与离线凭证验签（`rebut verify-receipt`）。
 
 ### 45 秒直观体验 (`python examples/demo_rebut_verify.py`)
 
@@ -75,9 +74,9 @@
 2. **快速、隔离的 Diff 范围变异 + 具象反例见证：** 仅在临时副本中变异变更的纯逻辑代码块（`0` 字节修改原仓库），自动跳过重 I/O 胶水代码（CI 提速 **`4.87×`**），并打印精确的反例输入与输出差异（`head=100 vs mut=90`）。
 3. **严格角色隔离与离线密码学证明：** `rebut blind` 实现 **`100%` 零泄漏** Maker–Checker 隔离（`128` 个仓库），Shell/文件/MCP 防火墙拦截 **`48/48`** 绕过攻击，`rebut verify-receipt` 仅需 **`10.2 ms`** 离线验签。
 
-### 基准测试摘要 (`38/38` PASS · `$0` LLM API)
+### 基准测试摘要 (`$0` LLM API)
 
-所有指标均在 `rebut 1.0.0`（`220/220` 单元测试、`12/12` DAG 架构校验、`0` 条 clippy 警告）上通过脚本自动生成至 **[docs/BENCHMARKS.md](BENCHMARKS.md)**：
+所有指标均在 `rebut 1.0.0`（`38/38` 门禁 PASS、`220/220` 单元测试、`12/12` DAG 架构校验、`0` 条 clippy 警告）上通过脚本自动生成至 **[docs/BENCHMARKS.md](BENCHMARKS.md)**：
 
 | 支柱 | 测试内容 | 核心结果 (`rebut 1.0.0`) | 结论 |
 | :--- | :--- | :--- | :---: |

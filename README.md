@@ -6,10 +6,9 @@
 
 <br />
 
-**Neutral `$0`-LLM Rust verification kernel and Ed25519 DSSE (`in-toto` v1) receipt standard.**  
-Proves AI- and human-written tests actually catch bugs — before you merge a PR or train an RLVR model.
+**A single Rust binary that catches AI coding agents deleting tests, weakening assertions, or passing broken patches with 99% line coverage — no LLM required.**
 
-**1 Rust binary · Core-4 (`Python`, `TS/JS`, `Rust`, `Go`) + Open JSON Protocol v1 · 4 commands · `~300 ms` PR gate · `11 MiB` RAM · `$0` LLM**
+**Core-4 (`Python`, `TS/JS`, `Rust`, `Go`) + Open JSON Protocol v1 · 4 commands · `~300 ms` PR gate · `11 MiB` RAM · `$0` LLM**
 
 [WHAT](#what--what-is-rebut) · [WHY](#why--why-rebut-strengths--benchmarks) · [WHEN](#when--when-to-use-rebut-and-when-not-to) · [Quick Start](#quick-start) · [Full Benchmarks](docs/BENCHMARKS.md)
 
@@ -19,7 +18,7 @@ Proves AI- and human-written tests actually catch bugs — before you merge a PR
 
 ## WHAT — What is Rebut?
 
-**Rebut** is a single, deterministic Rust binary that sits **outside your coding agent's write boundary** to verify test integrity, run diff-scoped mutation testing in isolated temp copies (`0` bytes touched in your repo), certify RLVR environments, and emit offline-verifiable **Ed25519 DSSE (`in-toto` v1)** audit receipts — at **`$0` LLM cost**.
+**Rebut** is a single, deterministic Rust binary that sits **outside your coding agent's write boundary** to catch silent test tampering and prove your tests actually catch bugs via diff-scoped mutation in isolated temp copies (`0` bytes touched in your repo) — at **`$0` LLM cost**. For CI compliance and RLVR pipelines, it also separates test-authoring context (`rebut blind`), certifies RLVR tasks (`rebut audit-rlvr`), and signs offline-verifiable receipts (`rebut verify-receipt`).
 
 ### See It in 45 Seconds (`python examples/demo_rebut_verify.py`)
 
@@ -75,9 +74,9 @@ An AI coding agent introduces an off-by-one bug (`qty >= 10` → `qty > 10`) in 
 2. **Fast, Isolated Diff-Scoped Mutation + Concrete Witnesses:** Mutates only changed pure-core hunks in temp workspaces (`0` bytes written to your repo), automatically skips I/O-bound glue (`4.87×` CI speedup), and prints exact failing counterexamples (`head=100 vs mut=90`).
 3. **Hard Role Separation & Offline Cryptographic Proof:** `rebut blind` enforces **`100%` zero-leak** Maker–Checker authoring (`128` repos), shell/file/MCP firewalls block **`48/48`** bypasses, and `rebut verify-receipt` validates Ed25519 DSSE receipts offline in **`10.2 ms`**.
 
-### Benchmark Summary (`38/38` PASS · `$0` LLM API)
+### Benchmark Summary (`$0` LLM API)
 
-Programmatically verified into **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** on `rebut 1.0.0` (`220/220` workspace tests, `12/12` DAG checks, `0` clippy warnings):
+Programmatically verified into **[docs/BENCHMARKS.md](docs/BENCHMARKS.md)** on `rebut 1.0.0` (`38/38` gates PASS, `220/220` workspace tests, `12/12` DAG checks, `0` clippy warnings):
 
 | Pillar | What It Measures | Headline Result (`rebut 1.0.0`) | Gate |
 | :--- | :--- | :--- | :---: |
